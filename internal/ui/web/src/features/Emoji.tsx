@@ -1,10 +1,10 @@
 // Emoji: the full picker (search, categories, grid, skin tone) built on
 // frimousse with emoji data served from our own origin (offline is normal),
 // and the quick reactions row used on messages.
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from "react";
 import { Menu } from "@base-ui/react/menu";
 import { EmojiPicker as Picker, defaultEmojiDataResolver, useSkinTone, type EmojiData, type EmojiDataResolver, type EmojiPickerListComponents, type SkinTone } from "frimousse";
-import { IconChevronDown, IconDots, IconMoodPlus, IconSearch, IconX } from "@tabler/icons-react";
+import { IconChevronDown, IconClock, IconDots, IconMoodPlus, IconSearch, IconX } from "@tabler/icons-react";
 import { usePortal } from "../owned";
 import { reactionChoices } from "../reaction-preferences.mjs";
 import { skin as brand } from "../skin/brand";
@@ -29,19 +29,62 @@ function savedTone(): SkinTone {
 
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+const notLoaded = "Emoji couldn’t be loaded here. You can still type them with your keyboard.";
+const loading = <span className="an-late flex items-center gap-1.5">Loading emoji<span className="working-dot">.</span><span className="working-dot">.</span><span className="working-dot">.</span></span>;
+const noEmoji: EmojiData = { locale: "en", emojis: [], categories: [], skinTones: { light: "", "medium-light": "", medium: "", "medium-dark": "", dark: "" } };
+
 interface Section { label: string; emoji: string; row: number }
+
+// Frequently used is the first section of the one scrolling list, as in
+// Telegram Desktop, so browsing keeps the picker's whole height. Its cells
+// carry a mark: the same emoji further down is another cell, and only one of
+// them is ever active. Their label is the emoji itself (search is by words,
+// so a search never lists an emoji twice); names holds what to read out.
+const recentLabel = "Frequently used", recentMark = "recent:";
+const names = new Map<string, string>();
+const plain = (emoji: string) => emoji.replace(recentMark, "");
+const nameOf = (label: string) => names.get(label) ?? label;
+
+function withRecent(d: EmojiData, recent: string[]): EmojiData {
+  if (!recent.length) return d;
+  const wanted = new Set(recent);
+  for (const e of d.emojis) for (const v of [e.emoji, ...Object.values(e.skins ?? {})]) if (wanted.has(v)) names.set(v, e.label);
+  return {
+    ...d,
+    categories: [{ index: -1, label: recentLabel }, ...d.categories],
+    emojis: [...recent.map((e) => ({ emoji: recentMark + e, category: -1, label: e, version: 0, tags: [] })), ...d.emojis],
+  };
+}
+
+/** What fits: smaller cells only where every pointer is fine (CONTRACTS.md,
+ *  Access; the same query as `fine-only:`), 44px ones anywhere else. */
+interface Size { dense: boolean; columns: number }
+function sizeNow(): Size {
+  const dense = innerWidth >= 480 && matchMedia("(pointer: fine) and (not (any-pointer: coarse))").matches;
+  return { dense, columns: dense ? 10 : innerWidth < 440 ? 7 : innerWidth < 480 ? 8 : 9 };
+}
+const maxRecentRows = 5;
+/** A third of the rows in view, so most of the picker is there to browse. */
+function recentRows(height: number, dense: boolean) {
+  const rows = Math.floor((height - (dense ? 130 : 156) - 64) / (dense ? 36 : 44)); // less search, tabs, footer and two headings
+  return Math.max(1, Math.min(maxRecentRows, Math.round(rows / 3)));
+}
 
 // frimousse uses these as component types. Defining them per render
 // replaced the pressed cell before its click when the picker refreshed.
 const listParts: EmojiPickerListComponents = {
   CategoryHeader: ({ category, ...props }) => (
-    <div {...props} className="bg-surface/95 px-3 pt-2.5 pb-1 text-[14px] font-semibold text-muted">{category.label}</div>
+    <div {...props} className="flex h-8 items-end bg-surface/95 px-3 pb-1 text-[14px] font-semibold text-muted">{category.label}</div>
   ),
   Row: ({ children, ...props }) => <div {...props} className="px-2">{children}</div>,
-  Emoji: function EmojiCell({ emoji, ...props }) {
+  Emoji: function EmojiCell({ emoji, onClick, ...props }) {
+    // The picker can open with an emoji under the pointer: the second click of
+    // a double click on what opened it chooses nothing.
+    const cell = { ...props, onClick: (e: MouseEvent<HTMLButtonElement>) => { if (e.detail < 2) onClick?.(e); } };
     return (
-      <button {...props} className="grid h-11 w-[calc(100%/var(--frimousse-list-columns))] shrink-0 place-items-center rounded-xl data-[active]:bg-sunken">
-        <span className="text-[26px] leading-none transition-transform duration-150 [[data-active]>&]:scale-115 motion-reduce:scale-100!">{emoji.emoji}</span>
+      <button {...cell} aria-label={nameOf(emoji.label)} data-recent={emoji.emoji.startsWith(recentMark) ? "" : undefined}
+        className="grid h-11 in-data-dense:h-9 w-[calc(100%/var(--frimousse-list-columns))] shrink-0 place-items-center rounded-xl data-[active]:bg-sunken">
+        <span className="text-[26px] in-data-dense:text-[24px] leading-none transition-transform duration-150 [[data-active]>&]:scale-115 motion-reduce:scale-100!">{plain(emoji.emoji)}</span>
       </button>
     );
   },
@@ -78,25 +121,42 @@ export function EmojiPicker({ onPick, onClose }: { onPick: (emoji: string) => vo
   const [search, setSearch] = useState("");
   const [current, setCurrent] = useState(0);
   const viewport = useRef<HTMLDivElement>(null);
-  const columns = useMemo(() => (innerWidth < 440 ? 7 : 8), []);
-  const parts = useMemo(() => (data ? sections(data, columns) : []), [data, columns]);
-  const [frequent] = useState(() => reactionChoices([], columns * 2));
+  const root = useRef<HTMLDivElement>(null);
+  const [{ dense, columns }, setSize] = useState(sizeNow);
+  const [rows, setRows] = useState(maxRecentRows);
+  const [saved] = useState(() => reactionChoices([], 64));
+  const frequent = useMemo(() => saved.slice(0, rows * columns), [saved, rows, columns]);
   const [version] = useState(emojiVersion);
 
-  // The default resolver fetches, caches and drops emoji this device cannot
-  // draw; we keep a copy to place the category tabs. A failed load shows an
-  // empty picker with words, not an error in the console.
-  const resolve = useCallback<EmojiDataResolver>(async (locale, options) => {
-    try {
-      const d = await defaultEmojiDataResolver(locale, options);
-      setData(d);
-      return d;
-    } catch (e) {
-      if (options.signal?.aborted) throw e;
-      setFailed(true);
-      return { locale, emojis: [], categories: [], skinTones: { light: "", "medium-light": "", medium: "", "medium-dark": "", dark: "" } };
-    }
+  // The window, the anchor's room and a phone's keyboard all change the height.
+  useLayoutEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const measure = () => {
+      const now = sizeNow();
+      setSize((was) => (was.dense === now.dense && was.columns === now.columns ? was : now));
+      setRows(recentRows(el.clientHeight, now.dense));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    addEventListener("resize", measure);
+    return () => { ro.disconnect(); removeEventListener("resize", measure); };
   }, []);
+
+  // The default resolver fetches, caches and drops emoji this device cannot
+  // draw. Frequently used shows at once, before the rest has loaded. A failed
+  // load shows words, not an error in the console.
+  useEffect(() => {
+    const c = new AbortController();
+    Promise.resolve(defaultEmojiDataResolver("en", { emojibaseUrl: emojiBase, emojiVersion: version, signal: c.signal }))
+      .then(setData).catch(() => { if (!c.signal.aborted) setFailed(true); });
+    return () => c.abort();
+  }, [version]);
+  const shown = useMemo(() => withRecent(data ?? noEmoji, frequent), [data, frequent]);
+  const parts = useMemo(() => (data ? sections(shown, columns) : []), [data, shown, columns]);
+  const ready = !!data || failed;
+  const resolve = useCallback<EmojiDataResolver>(() => (ready || frequent.length ? shown : new Promise(() => {})), [ready, frequent, shown]);
 
   const metrics = () => {
     const list = viewport.current?.querySelector("[frimousse-list]");
@@ -140,13 +200,15 @@ export function EmojiPicker({ onPick, onClose }: { onPick: (emoji: string) => vo
     if (e.key === "Escape" && onClose) { e.stopPropagation(); onClose(); }
   };
 
+  // frimousse asks for its data again only when an option changes, so this one
+  // names what is shown: how many frequent ones fit, and whether the rest came.
   return (
-    <Picker.Root locale="en" emojibaseUrl={emojiBase} emojiVersion={version} resolveEmojiData={resolve} columns={columns} skinTone={tone}
+    <Picker.Root ref={root} data-dense={dense ? "" : undefined} locale="en" emojibaseUrl={frequent.length + (ready ? " and all" : "")} emojiVersion={version} resolveEmojiData={resolve} columns={columns} skinTone={tone}
       style={version ? { "--frimousse-emoji-font": emojiFont } as CSSProperties : undefined}
-      onEmojiSelect={(e) => onPick(e.emoji)} onKeyDown={keys} aria-label="Emoji"
-      className="flex h-[min(430px,70dvh,calc(var(--an-viewport-h,100dvh)_-_24px))] max-h-[var(--available-height,100dvh)] w-[min(408px,calc(100vw-24px))] flex-col overflow-hidden rounded-2xl bg-surface text-ink stroke shadow-pop">
+      onEmojiSelect={(e) => onPick(plain(e.emoji))} onKeyDown={keys} aria-label="Emoji"
+      className="flex h-[min(886px,calc(var(--an-viewport-h,100dvh)_-_24px))] max-[480px]:h-[min(886px,70dvh,calc(var(--an-viewport-h,100dvh)_-_24px))] data-dense:h-[min(740px,calc(var(--an-viewport-h,100dvh)_-_24px))] max-h-[var(--available-height,100dvh)] w-[min(452px,calc(100vw-24px))] data-dense:w-[408px] flex-col overflow-hidden rounded-2xl bg-surface text-ink stroke shadow-pop">
       <div className="flex items-center gap-1.5 p-2 pb-1">
-        <label className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-full bg-canvas px-3.5 stroke focus-within:border-agent-ink">
+        <label className="flex h-11 in-data-dense:h-10 min-w-0 flex-1 items-center gap-2 rounded-full bg-canvas px-3.5 stroke focus-within:border-agent-ink">
           <IconSearch size={18} stroke={2.2} className="shrink-0 text-muted" aria-hidden="true" />
           <Picker.Search value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search emoji" aria-label="Search emoji"
             style={{ fontSize: 15, outline: "none" }} className="h-full min-w-0 flex-1 bg-transparent placeholder:text-muted [&::-webkit-search-cancel-button]:hidden" />
@@ -160,35 +222,26 @@ export function EmojiPicker({ onPick, onClose }: { onPick: (emoji: string) => vo
       </div>
 
       {choosingTone ? <ToneRow tone={tone} onChoose={chooseTone} />
-        : !search && parts.length > 0 && <CategoryTabs parts={parts} current={current} onJump={jump} />}
-
-      {!search && !choosingTone && frequent.length > 0 && (
-        <div role="group" aria-label="Frequently used emoji" className="max-h-[30%] min-h-0 overflow-y-auto border-b border-hairline px-2 pb-1">
-          <div className="px-1 pt-1 text-[14px] font-semibold text-muted">Frequently used</div>
-          <div className="grid" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
-            {frequent.map((e) => <button key={e} type="button" aria-label={"Choose " + e} onClick={() => onPick(e)}
-              className="grid size-11 shrink-0 place-items-center rounded-xl text-[26px] hover:bg-sunken">{e}</button>)}
-          </div>
-        </div>
-      )}
+        : !search && parts.length > 0 && <CategoryTabs parts={parts} current={current} onJump={jump} dense={dense} />}
 
       {/* At least a sticky category heading plus one whole 44px row, so a
           short space (the taller composer leaves less above a message) still
-          shows a complete emoji; Frequently used gives up its room first. */}
+          shows a complete emoji. */}
       <Picker.Viewport ref={viewport} onScroll={scrolled} className="relative min-h-[4.75rem] flex-1 outline-none">
         <Picker.Loading className="absolute inset-0 grid place-items-center text-[14px] text-muted">
-          <span className="an-late flex items-center gap-1.5">Loading emoji<span className="working-dot">.</span><span className="working-dot">.</span><span className="working-dot">.</span></span>
+          {loading}
         </Picker.Loading>
         <Picker.Empty className="absolute inset-0 grid place-items-center px-6 text-center text-[14px] text-muted">
-          {({ search }) => failed ? "Emoji couldn’t be loaded here. You can still type them with your keyboard." : <>No emoji for “{search}”.</>}
+          {({ search }) => failed ? notLoaded : !data ? loading : <>No emoji for “{search}”.</>}
         </Picker.Empty>
         <Picker.List className="select-none pb-2" components={listParts} />
+        {!data && frequent.length > 0 && !search && <div className="px-3 text-[14px] text-muted">{failed ? notLoaded : loading}</div>}
       </Picker.Viewport>
 
-      <div className="flex h-12 shrink-0 items-center gap-2.5 border-t border-hairline px-3.5 [@media(max-height:480px)]:hidden" aria-hidden="true">
+      <div className="flex h-12 in-data-dense:h-9 shrink-0 items-center gap-2.5 border-t border-hairline px-3.5 [@media(max-height:480px)]:hidden" aria-hidden="true">
         <Picker.ActiveEmoji>
           {({ emoji }) => emoji
-            ? <><span className="text-[26px] leading-none">{emoji.emoji}</span><span className="truncate text-[14px] font-semibold text-text-2 first-letter:uppercase">{emoji.label}</span></>
+            ? <><span className="text-[26px] in-data-dense:text-[24px] leading-none">{plain(emoji.emoji)}</span><span className="truncate text-[14px] font-semibold text-text-2 first-letter:uppercase">{nameOf(emoji.label)}</span></>
             : <span className="text-[14px] text-muted">Pick one, or search by name</span>}
         </Picker.ActiveEmoji>
       </div>
@@ -196,12 +249,11 @@ export function EmojiPicker({ onPick, onClose }: { onPick: (emoji: string) => vo
   );
 }
 
-const TAB = 44; // every category tab is a full 44px target
-
-/** CategoryTabs: one tab per category while they all fit at 44px; when the
+/** CategoryTabs: one tab per category while they all fit at 44px (36px with
+ *  only fine pointers); when the
  *  picker is too narrow (phones), the last tabs move into a "More" menu, so
  *  nothing scrolls sideways and no tab is cut. */
-function CategoryTabs({ parts, current, onJump }: { parts: Section[]; current: number; onJump: (i: number) => void }) {
+function CategoryTabs({ parts, current, onJump, dense }: { parts: Section[]; current: number; onJump: (i: number) => void; dense: boolean }) {
   const portal = usePortal();
   const [box, setBox] = useState<HTMLDivElement | null>(null);
   const [fit, setFit] = useState(parts.length);
@@ -209,17 +261,17 @@ function CategoryTabs({ parts, current, onJump }: { parts: Section[]; current: n
     if (!box) return;
     const measure = () => {
       const s = getComputedStyle(box);
-      setFit(Math.max(2, Math.floor((box.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight)) / TAB)));
+      setFit(Math.max(2, Math.floor((box.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight)) / (dense ? 36 : 44))));
     };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(box);
     return () => ro.disconnect();
-  }, [box]);
+  }, [box, dense]);
   const shown = parts.length > fit ? fit - 1 : parts.length;
   const rest = parts.slice(shown);
   const inRest = current >= shown;
-  const tab = (on: boolean) => "relative grid h-11 min-w-11 flex-1 place-items-center transition-[filter,opacity] duration-200 "
+  const tab = (on: boolean) => "relative grid h-11 min-w-11 in-data-dense:h-10 in-data-dense:min-w-9 flex-1 place-items-center transition-[filter,opacity] duration-200 "
     + (on ? "" : "opacity-60 grayscale-[.6] hover:opacity-100 hover:grayscale-0");
   const bar = <span aria-hidden="true" className="absolute inset-x-2.5 bottom-0 h-[3px] rounded-full bg-ink" />;
   return (
@@ -227,7 +279,7 @@ function CategoryTabs({ parts, current, onJump }: { parts: Section[]; current: n
       <div role="tablist" aria-label="Emoji categories" className="flex min-w-0 flex-[1_1_0]" style={{ flexGrow: shown }}>
         {parts.slice(0, shown).map((p, i) => (
           <button key={p.label} type="button" role="tab" aria-selected={i === current} aria-label={p.label} title={p.label} onClick={() => onJump(i)} className={tab(i === current)}>
-            <span aria-hidden="true" className="text-[22px] leading-none">{p.emoji}</span>
+            <SectionIcon part={p} />
             {i === current && bar}
           </button>
         ))}
@@ -237,7 +289,7 @@ function CategoryTabs({ parts, current, onJump }: { parts: Section[]; current: n
           <Menu.Trigger aria-label={"More categories" + (inRest ? ", now " + parts[current].label : "")} title="More categories"
             className={tab(inRest) + " flex-[1_1_0] rounded-xl data-[popup-open]:bg-sunken data-[popup-open]:opacity-100 data-[popup-open]:grayscale-0"}>
             <span aria-hidden="true" className="flex items-center gap-px">
-              {inRest ? <><span className="text-[22px] leading-none">{parts[current].emoji}</span><IconChevronDown size={14} stroke={2.6} className="text-text-2" /></>
+              {inRest ? <><SectionIcon part={parts[current]} /><IconChevronDown size={14} stroke={2.6} className="text-text-2" /></>
                 : <IconDots size={22} stroke={2.4} className="text-text-2" />}
             </span>
             {inRest && bar}
@@ -248,7 +300,7 @@ function CategoryTabs({ parts, current, onJump }: { parts: Section[]; current: n
                 {rest.map((p, j) => (
                   <Menu.Item key={p.label} onClick={() => onJump(shown + j)}
                     className="flex min-h-11 cursor-pointer items-center gap-3 rounded-xl px-2.5 outline-none select-none data-[highlighted]:bg-sunken">
-                    <span aria-hidden="true" className="text-[22px] leading-none">{p.emoji}</span>
+                    <SectionIcon part={p} />
                     <span className={"font-semibold first-letter:uppercase " + (shown + j === current ? "" : "text-text-2")}>{p.label}</span>
                   </Menu.Item>
                 ))}
@@ -260,6 +312,10 @@ function CategoryTabs({ parts, current, onJump }: { parts: Section[]; current: n
     </div>
   );
 }
+
+const SectionIcon = ({ part }: { part: Section }) => part.label === recentLabel
+  ? <IconClock size={22} stroke={2} aria-hidden="true" className="text-text-2" />
+  : <span aria-hidden="true" className="text-[22px] leading-none">{part.emoji}</span>;
 
 function ToneButton({ tone, open, onToggle }: { tone: SkinTone; open: boolean; onToggle: () => void }) {
   const [, , variations] = useSkinTone("✋");

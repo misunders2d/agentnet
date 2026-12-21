@@ -1301,7 +1301,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
 
       <Popover.Root open={emojiOpen} onOpenChange={setEmojiOpen} handle={emojiHandle}>
         <Popover.Portal container={portal}>
-          <Popover.Positioner anchor={emojiButton} side="top" align="end" sideOffset={12} collisionPadding={12} className="z-40">
+          <Popover.Positioner anchor={emojiButton} side="top" align="end" sideOffset={12} collisionPadding={12} collisionAvoidance={{ fallbackAxisSide: "none" }} className="z-40">
             <Popover.Popup finalFocus={field} aria-label="Emoji"
               className="origin-[var(--transform-origin)] outline-none transition-[transform,opacity] duration-200 ease-out-soft data-[ending-style]:scale-95 data-[ending-style]:opacity-0 motion-reduce:transition-opacity">
               <EmojiPicker onPick={(e) => { insert(e); setEmojiOpen(false); }} onClose={() => setEmojiOpen(false)} />

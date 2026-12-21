@@ -925,7 +925,7 @@ try {
    const glyph=grid&&el.matches('button[role=gridcell][frimousse-emoji]')&&el.closest('[data-an-control="'+picker+'"]')&&el.textContent.trim();
    observeOwnHandler=(id,event)=>{
     if(!pressed?.eventPhase)return;
-    if(grid?glyph&&id===picker+'#onEmojiSelect'&&event?.emoji===glyph:
+    if(grid?glyph&&id===picker+'#onEmojiSelect'&&event?.emoji?.replace('recent:','')===glyph:
        id===control_id+'#'+handlerName&&(event?.nativeEvent??event)===pressed&&event.currentTarget===el){
      t.activation_handler=id;t.handler_fired=true;t.handler_at??=performance.now();
     }

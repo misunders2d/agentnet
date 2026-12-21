@@ -8633,3 +8633,45 @@ Reused flows: existing tab, sheet and Details components; no new state or
 requests apart from one cached My agents room read. Not verified here: the
 installed Tauri/WebView2 apps, Android, and the agentnet-skins gallery skins
 (the skins gate runs before release).
+
+## More emoji on the first look (MEL-953, December 21, 2026) — unreleased
+
+The picker opened at a fixed 408×430 with frequently used pinned above a
+separately scrolling grid: 2 frequent and 2 whole category rows of 8 at every
+desktop size. It now fills the room beside its button and is one scrolling
+grid.
+
+Reference read: Telegram Desktop `46bf7781` (v5.10.7), and the same constants
+at the already recorded `a8de5f92`: `chat_helpers.style` (`emojiPanWidth`,
+`emojiPanMinHeight`/`MaxHeight`, `desiredSize`), `core/core_settings.h`
+(`kRecentEmojiLimit`), `emoji_list_widget.cpp` (Recent is the first section of
+the one scroll) and `tabbed_panel.cpp` (`updateContentHeight`). Reused: one
+scroll with recents first, the clock tab, height from the available room, about
+37px cells. Adapted: a 740px cap (886px with 44px touch targets), and recents
+take about a third of the visible rows, from one to five, so categories always
+show. The 64-entry reaction history and its ordering are unchanged.
+
+Whole visible rows, frequent + category × columns, with 54 saved emoji.
+Counts are the same in Comic and Office:
+
+| Window | Before | Reaction | Composer |
+|---|---|---|---|
+| 1502×910, 1878×1138 | 2+2×8 | 5+10×10 | 5+10×10 |
+| 1366×650 | 2+2×8 | 4+7×10 | 3+7×10 |
+| 939×569 | 2+2×8 | 3+6×10 | 3+5×10 |
+| 1502×910, touch laptop (44px) | not measured | 5+10×9 | 4+9×9 |
+| 390×844, touch | 2+2×7 | 3+5×7 | 3+5×7 |
+| 390×400, touch | 1+1×7 | 1+1×7 | 1+1×7 |
+
+`TestEmojiPickerLayoutRendered` checks these counts, target sizes and that
+the picker stays on screen in both skins, with real clicks, taps and keys. It
+covers resizing while open, category tabs, search, skin tone, the exact
+reaction sent, a short history, draft focus, a double click on More reactions,
+and saved emoji being usable while the rest loads or after it fails.
+`TestReactionPreferencesRendered` keeps the ordering, persistence and quick
+reaction checks. The layout test bounds input to visible grid at 1100 ms; in
+two local Chromium runs the opens took at most 504 ms (63–433 ms in the last).
+
+Not verified: WebKitGTK, WebView2, Android and physical devices, and 10× chat
+history. Pulp in agentnet-skins is built on Comic and needs a rebuild to get
+this; Classic has its own quick reactions and no full picker.

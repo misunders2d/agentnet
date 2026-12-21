@@ -181,7 +181,7 @@ if(variant==='long-links'){
  fixture.thread.messages.push({id:'nested-link',lid:'nested-link',from:'brin/desktop',dir:'in',kind:'message',body:'[![inner](https://links.example/inner)](https://links.example/outer)',at:'2026-10-05T10:04:00Z'});
  fixture.overview.group_invitations=[];
 }
-if(variant==='reactions'){
+if(variant==='reactions'||variant==='emoji-layout'){
  fixture.overview.group_invitations=[];fixture.thread.guests=[];
  const people=[{id:'brin',label:'Brin'},{id:'cora',label:'Cora'},{id:'dune',label:'Dune'}];
  const agent={id:'agent-mark',assistant:true,host:'brin/desktop',agent_id:'a'.repeat(32)};
@@ -189,6 +189,7 @@ if(variant==='reactions'){
   {emoji:'😂',by:people.slice(0,1)},{emoji:'👍',by:[...people,agent]},
   {emoji:'🎉',by:people.slice()},{emoji:'👀',by:[agent]}]});
  fixture.thread.messages=[fixture.thread.messages[0]];
+ if(variant==='emoji-layout'){const base=fixture.thread.messages[0];fixture.thread.messages=[...Array.from({length:24},(_,i)=>({...base,id:'earlier-'+i,lid:'earlier-'+i,at:new Date(Date.parse('2026-10-05T08:00:00Z')+i*240000).toISOString(),reactions:[],attachments:[],group_ref:{...base.group_ref,lid:'earlier-'+i},body:'Synthetic message '+(i+1)})),base];}
 }
 if(variant==='oks'){
  fixture.thread.kind='dm';fixture.thread.peer=${JSON.stringify(brin)};fixture.thread.guests=[];fixture.thread.members=[];
@@ -422,7 +423,7 @@ if(variant.startsWith('reply-agent-tag-')){
   fixture.finishReplyTag=refuse=>refuse?reject(Object.assign(Error('Fixture refused the question'),{status:409})):resolve({id:body.id,lid:body.id,state:'custody'});
  });
 }
-if(variant==='reactions'&&p==='/api/message/react'){
+if((variant==='reactions'||variant==='emoji-layout')&&p==='/api/message/react'){
  if(body.conv!==fixture.thread.id||body.id!=='context'||body.dir!=='in')throw Error('Unexpected reaction target');
  if(fixture.failReaction){fixture.failReaction=false;throw Error('Synthetic reaction failed');}
  if(fixture.holdReaction)await new Promise(resolve=>{window.finishReaction=()=>{fixture.holdReaction=false;resolve();};});
@@ -583,7 +584,7 @@ const server=http.createServer((req,res)=>{if(req.url==='/native-result'&&req.me
   browser=await chromium.launch({headless:true,executablePath:process.env.AGENTNET_CHROMIUM||undefined,args:process.env.AGENTNET_CPU_ONLY==='1'?['--disable-gpu']:undefined});
 
   for(const skin of (process.env.AGENTNET_TEST_SKINS||'comic').split(','))for(const width of (process.env.AGENTNET_GUEST_INLINE==='1'?[1024,1279,390]:[1280,390])){
-  const openCase=async (variant,platform)=>{const phone=width===390;const context=await browser.newContext({viewport:{width,height:900},isMobile:phone,hasTouch:phone,reducedMotion:process.env.AGENTNET_GUI_INVITE_LABELS==='1'?'no-preference':'reduce'});await context.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());if(platform)await context.addInitScript(p=>Object.defineProperty(navigator,'platform',{get:()=>p}),platform);const page=await context.newPage();page.setDefaultTimeout(8000);page.on('pageerror',e=>errors.push(skin+': '+e.stack));if(process.env.AGENTNET_GUI_INVITE_LABELS==='1'||process.env.AGENTNET_GUEST_EVENTS==='1')page.on('console',m=>{if(m.type()==='error')errors.push(skin+': '+m.text());});if(process.env.AGENTNET_GUI_INVITE_LABELS==='1'||process.env.AGENTNET_GUEST_EVENTS==='1'){page.on('response',r=>{if(r.status()>=400)errors.push(skin+': HTTP '+r.status()+' '+r.url());});page.on('requestfailed',r=>errors.push(skin+': '+r.url()+' '+r.failure()?.errorText));}await page.goto(origin+'/?skin='+skin+'&case='+variant);try{await page.waitForFunction(()=>window.ready);}catch(e){console.error(JSON.stringify({skin,width,variant,errors,text:await page.locator('body').innerText()}));throw e;}if(variant.startsWith('v32-direct-')||variant==='completion'||variant==='direct-files'||variant==='device-oks'||variant.startsWith('delivery-')||variant.startsWith('decline-invite-'))return {page,context};await page.evaluate(()=>openGroup());if(variant.startsWith('guest-events-')){await page.getByRole('log',{name:'Messages',exact:true}).waitFor();return {page,context};}try{await page.getByText(variant==='oks'?'Main flow conversation':'Selected warehouse context',{exact:false}).first().waitFor();}catch(e){console.error(JSON.stringify({errors,text:await page.locator('#skin').evaluate(e=>e.shadowRoot.innerText||e.shadowRoot.textContent)}));throw e;}return {page,context};};
+  const openCase=async (variant,platform,touch)=>{const phone=width===390;const context=await browser.newContext({viewport:{width,height:900},isMobile:phone,hasTouch:phone||!!touch,reducedMotion:process.env.AGENTNET_GUI_INVITE_LABELS==='1'?'no-preference':'reduce'});await context.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());if(platform)await context.addInitScript(p=>Object.defineProperty(navigator,'platform',{get:()=>p}),platform);const page=await context.newPage();page.setDefaultTimeout(8000);page.on('pageerror',e=>errors.push(skin+': '+e.stack));if(process.env.AGENTNET_GUI_INVITE_LABELS==='1'||process.env.AGENTNET_GUEST_EVENTS==='1')page.on('console',m=>{if(m.type()==='error')errors.push(skin+': '+m.text());});if(process.env.AGENTNET_GUI_INVITE_LABELS==='1'||process.env.AGENTNET_GUEST_EVENTS==='1'){page.on('response',r=>{if(r.status()>=400)errors.push(skin+': HTTP '+r.status()+' '+r.url());});page.on('requestfailed',r=>errors.push(skin+': '+r.url()+' '+r.failure()?.errorText));}await page.goto(origin+'/?skin='+skin+'&case='+variant);try{await page.waitForFunction(()=>window.ready);}catch(e){console.error(JSON.stringify({skin,width,variant,errors,text:await page.locator('body').innerText()}));throw e;}if(variant.startsWith('v32-direct-')||variant==='completion'||variant==='direct-files'||variant==='device-oks'||variant.startsWith('delivery-')||variant.startsWith('decline-invite-'))return {page,context};await page.evaluate(()=>openGroup());if(variant.startsWith('guest-events-')){await page.getByRole('log',{name:'Messages',exact:true}).waitFor();return {page,context};}try{await page.getByText(variant==='oks'?'Main flow conversation':'Selected warehouse context',{exact:false}).first().waitFor();}catch(e){console.error(JSON.stringify({errors,text:await page.locator('#skin').evaluate(e=>e.shadowRoot.innerText||e.shadowRoot.textContent)}));throw e;}return {page,context};};
 
 if(process.env.AGENTNET_REPLY_QUOTE==='1'){
  for(const room of ['group','dm']){
@@ -1206,6 +1207,132 @@ if(process.env.AGENTNET_TOPIC_INVITE_REGRESSION==='1'){
  }
  continue;
 }
+// MEL-953: how much choice the picker shows at once, counted from cells wholly
+// in view (not under the sticky heading), and what still works around it.
+if(process.env.AGENTNET_EMOJI_LAYOUT==='1'){
+ for(const touch of width===390?[true]:[false,true]){
+ const {page,context}=await openCase('emoji-layout','',touch);
+ try{
+  const phone=width===390,key='agentnet.messenger.reaction-usage.v1';
+  const saved=[...'👍😀🍎🍐🍊🍋🍌🍉🍇🍓🍒🍑🥝🍅🥕🌽🐶🐱🐭🐹🐰🦊🐻🐼🐨🐯🦁🐮🐷🐸🐵🐔🐧🐦🦆🦉🐴🦋🐌🐞🐢🐍🐙🦀🐠🐬🐳🚗🚕🚌🚑🚒🚲'];saved.splice(8,0,'👩🏽‍💻');
+  const history=n=>page.evaluate(([key,v])=>localStorage.setItem(key,v),[key,JSON.stringify(saved.slice(0,n).map((e,i)=>[e,99-i]))]);
+  const root=page.locator('[frimousse-root]'),cells=root.locator('[role="row"] [frimousse-emoji]'),recent=root.locator('[role="row"] [data-recent]');
+  const row=id=>page.locator('[data-mid="'+id+'"]'),lastReact=()=>page.evaluate(()=>fixture.requests.filter(r=>r.path==='/api/message/react').at(-1)?.body);
+  const seen=()=>root.evaluate(root=>{const vp=root.querySelector('[frimousse-viewport]'),v=vp.getBoundingClientRect(),p=root.getBoundingClientRect(),head=vp.querySelector('[frimousse-category-header]').getBoundingClientRect().height;
+   const rows=(sel)=>{const m=new Map();for(const e of vp.querySelectorAll('[role="row"] [frimousse-emoji]'+sel)){const r=e.getBoundingClientRect();if(r.top<v.top+head-.5||r.bottom>v.bottom+.5)continue;m.set(Math.round(r.top),(m.get(Math.round(r.top))||0)+1);}return [...m].sort((a,b)=>a[0]-b[0]).map(x=>x[1]);};
+   const c=vp.querySelector('[role="row"] [frimousse-emoji]').getBoundingClientRect();
+   return {window:innerWidth+'x'+innerHeight,recent:rows('[data-recent]'),category:rows(':not([data-recent])'),cell:[c.width,c.height],inside:p.top>=0&&p.left>=0&&p.right<=innerWidth&&p.bottom<=innerHeight,sideways:vp.scrollWidth>vp.clientWidth};});
+  const report=[];
+  // Input to the first painted grid, from the trusted click's own timestamp.
+  const timed=async(button)=>{
+   await page.evaluate(()=>{window.gridMs=null;const at=e=>{const sr=document.querySelector('#skin').shadowRoot,wait=()=>sr.querySelector('[role="row"] [frimousse-emoji]:not([data-recent])')?requestAnimationFrame(()=>{window.gridMs=performance.now()-e.timeStamp;}):requestAnimationFrame(wait);wait();};document.addEventListener('click',at,{capture:true,once:true});});
+   await button.click();await page.waitForFunction(()=>window.gridMs!==null);await settle(page);return page.evaluate(()=>window.gridMs);
+  };
+  const openReaction=async id=>{
+   const m=row(id);await m.evaluate(e=>e.scrollIntoView({block:e.dataset.mid==='context'?'end':'center'}));await settle(page);
+   if(phone)await m.getByLabel('Add a reaction',{exact:true}).click();else{await m.hover();await m.getByLabel(/^(Add a reaction|React)$/).first().click();}
+   return timed(page.getByRole('button',{name:'More reactions',exact:true}));
+  };
+  const openComposer=()=>timed(page.getByRole('button',{name:'Emoji',exact:true}));
+  const close=async()=>{await page.keyboard.press('Escape');await root.waitFor({state:'detached'});};
+  const check=async(name,ms,frequentRows,categoryRows,columns,target)=>{
+   const v=await seen();report.push({name,...v,gridMs:Math.round(ms*10)/10});
+   const shot=path.join(evidence,skin+'-emoji-'+name+'-'+v.window+'.png');await page.screenshot({path:shot});shots.push(shot);
+   assert(v.recent.length===frequentRows&&v.recent.every(n=>n===columns),name+': '+frequentRows+' whole frequent rows: '+JSON.stringify(v));
+   assert(v.category.length>=categoryRows&&v.category.every(n=>n===columns),name+': at least '+categoryRows+' whole category rows with them: '+JSON.stringify(v));
+   assert(v.inside&&!v.sideways&&v.cell.every(n=>n>=target),name+': in the window, '+target+'px targets: '+JSON.stringify(v));
+   assert(ms<1100,name+': grid within the local-feedback bound: '+ms);
+  };
+  await history(50);
+  if(phone){
+   for(const [w,h,f,c] of [[390,844,3,5],[360,740,2,4],[390,400,1,1]]){
+    await page.setViewportSize({width:w,height:h});await settle(page);
+    await check('reaction',await openReaction('context'),f,c,7,44);await close();
+    await check('composer',await openComposer(),f,c,7,44);await close();
+   }
+   await page.setViewportSize({width:390,height:844});await openReaction('context');await cells.filter({hasText:'😆'}).last().tap();
+   await page.waitForFunction(()=>fixture.requests.some(r=>r.path==='/api/message/react'));assert.equal((await lastReact()).emoji,'😆','A tap picks the exact category emoji');
+  }else if(touch){
+   // A laptop with a touch screen: the same rows at 44px, in a taller picker.
+   for(const [w,h,f,c,composer] of [[1502,910,5,10,[4,9]],[1366,650,3,6,[2,5]]]){
+    await page.setViewportSize({width:w,height:h});await settle(page);
+    await check('touch-reaction',await openReaction('context'),f,c,9,44);await close();
+    await check('touch-composer',await openComposer(),...composer,9,44);await close();
+   }
+  }else{
+   for(const [w,h,f,c,composer] of [[1502,910,5,10,[5,10]],[1878,1138,5,10,[5,10]],[1366,650,4,7,[3,7]],[939,569,3,6,[3,5]]]){
+    await page.setViewportSize({width:w,height:h});await settle(page);
+    await check('reaction-low',await openReaction('context'),f,c,10,36);await close();
+    if(w>=1024){await check('reaction-middle',await openReaction('earlier-16'),f,c,10,36);await close();}
+    await check('composer',await openComposer(),...composer,10,36);
+    const button=await page.getByRole('button',{name:'Emoji',exact:true}).boundingBox(),p=await root.boundingBox();
+    assert(p.y+p.height<=button.y,'The composer tools stay uncovered');await close();
+   }
+   // One scroll: browsing gets the whole height, and a tab reaches any category.
+   await page.setViewportSize({width:1502,height:910});await settle(page);await openReaction('context');
+   const tabs=root.getByRole('tablist',{name:'Emoji categories',exact:true});
+   assert.deepEqual(await tabs.getByRole('tab').evaluateAll(es=>[es.length,es[0].getAttribute('aria-label'),es[0].getAttribute('aria-selected')]),[10,'Frequently used','true']);
+   const flags=tabs.getByRole('tab').last();await flags.click();await settle(page);
+   assert.equal(await flags.getAttribute('aria-selected'),'true');let v=await seen();
+   assert(v.recent.length===0&&v.category.length>=15,'A category uses every row: '+JSON.stringify(v));
+   await tabs.getByRole('tab').first().click();await recent.first().waitFor();await settle(page);assert.equal((await seen()).recent.length,5);
+   // The same emoji is in both sections: only the one pointed at lights up, and search lists it once.
+   await cells.filter({hasText:'😀'}).last().hover();
+   assert.deepEqual(await root.locator('[role="row"] [data-active]').evaluateAll(es=>es.map(e=>[e.textContent,e.hasAttribute('data-recent')])),[['😀',false]]);
+   const search=root.getByRole('searchbox',{name:'Search emoji',exact:true});
+   await search.fill('grinning face');await recent.first().waitFor({state:'detached'});assert.equal(await cells.filter({hasText:'😀'}).count(),1);await search.fill('');await recent.first().waitFor();
+   // A new tone changes the categories, never a saved exact choice.
+   await root.getByRole('button',{name:'Skin tone',exact:true}).click();await root.getByRole('radio',{name:'dark',exact:true}).click();
+   await tabs.getByRole('tab').nth(2).click();await cells.filter({hasText:'👋🏿'}).first().waitFor();await tabs.getByRole('tab').first().click();
+   await recent.first().waitFor();assert.deepEqual(await recent.allTextContents(),saved.slice(0,50),'Exact saved emoji, in order');
+   await root.getByRole('button',{name:'Skin tone',exact:true}).click();await root.getByRole('radio',{name:'Default',exact:true}).click();
+   // Resizing while open keeps both sections, then the phone's sizes, and back.
+   for(const [w,h,f,c,columns,target] of [[1366,650,4,7,10,36],[1100,460,2,4,10,36],[1502,910,5,10,10,36]]){
+    await page.setViewportSize({width:w,height:h});
+    await page.waitForFunction(n=>document.querySelector('#skin').shadowRoot.querySelectorAll('[role="row"] [data-recent]').length===n,f*columns);
+    await settle(page);await check('resized',0,f,c,columns,target);
+   }
+   await close();
+   // A double click on More reactions: its second click lands on the grid that
+   // opened under the pointer, and must not react. The next click must.
+   await page.setViewportSize({width:1366,height:650});await settle(page);await row('earlier-16').evaluate(e=>e.scrollIntoView({block:'center'}));await settle(page);
+   await row('earlier-16').hover();await row('earlier-16').getByLabel(/^(Add a reaction|React)$/).first().click();
+   const reacts=()=>page.evaluate(()=>fixture.requests.filter(r=>r.path==='/api/message/react').length),before=await reacts();
+   const more=await page.getByRole('button',{name:'More reactions',exact:true}).boundingBox(),x=more.x+more.width/2,y=more.y+more.height/2;
+   await page.mouse.click(x,y);await cells.first().waitFor();await settle(page);
+   const under=await page.evaluate(([x,y])=>!!document.querySelector('#skin').shadowRoot.elementFromPoint(x,y).closest('[frimousse-emoji]'),[x,y]);
+   assert(under,'The grid opened under the pointer, so this checks the second click');
+   await page.mouse.down({clickCount:2});await page.mouse.up({clickCount:2});await settle(page);
+   assert(await root.isVisible()&&await reacts()===before,'The second click of a double click chooses nothing');
+   await cells.filter({hasText:'😆'}).click();await root.waitFor({state:'detached'});
+   await page.waitForFunction(n=>fixture.requests.filter(r=>r.path==='/api/message/react').length>n,before);assert.equal((await lastReact()).emoji,'😆');
+   await openReaction('earlier-16');await recent.filter({hasText:'👩🏽‍💻'}).click();await root.waitFor({state:'detached'});
+   // While the emoji data is still loading, or after it failed, saved choices are already there to pick.
+   for(const failing of [false,true]){
+    let release;const held=new Promise(r=>{release=r;});
+    await page.route('**/m/emoji/**',async r=>{if(failing)return r.abort();await held;return r.continue();});
+    await page.evaluate(()=>{for(const k of Object.keys(localStorage))if(k.startsWith('frimousse'))localStorage.removeItem(k);sessionStorage.clear();});
+    await page.reload();await page.waitForFunction(()=>window.ready);await page.evaluate(()=>openGroup());
+    await page.getByRole('button',{name:'Emoji',exact:true}).click();await recent.first().waitFor();
+    assert.equal(await cells.count(),30,'Only the saved choices so far');
+    if(failing)await root.getByText(/^Emoji couldn’t be loaded here\./).waitFor();
+    else{await root.getByText(/^Loading emoji/).waitFor();release();await cells.filter({hasText:'😆'}).first().waitFor();}
+    await recent.first().click();await root.waitFor({state:'detached'});await page.unroute('**/m/emoji/**');
+    assert.equal(await page.getByRole('form',{name:'Write a message',exact:true}).getByRole('textbox').inputValue(),'👍');
+    await page.getByRole('form',{name:'Write a message',exact:true}).getByRole('textbox').fill('');
+   }
+   await page.setViewportSize({width:1502,height:910});await history(3);await openComposer();v=await seen();assert(v.recent.join()==='3'&&v.category.length>=13,'A short history leaves its room to browse: '+JSON.stringify(v));
+   await cells.filter({hasText:'😆'}).click();await root.waitFor({state:'detached'});
+   const field=page.getByRole('form',{name:'Write a message',exact:true}).getByRole('textbox');assert.equal(await field.inputValue(),'😆');
+   assert(await field.evaluate(e=>e.getRootNode().activeElement===e),'The cursor returns to the draft');
+  }
+  assert(!await page.evaluate(()=>fixture.requests.some(r=>r.path==='/api/dm/send')),'Choosing an emoji never sends');
+  fs.writeFileSync(path.join(evidence,skin+'-emoji-counts-'+width+(touch?'-touch':'')+'.json'),JSON.stringify(report,null,1));
+  console.log(JSON.stringify(report.map(r=>[skin,r.name,r.window,r.recent.length+'+'+r.category.length+'x'+r.recent[0],r.gridMs])));
+ }catch(error){await page.screenshot({path:path.join(evidence,'emoji-layout-failure-'+width+'.png')}).catch(()=>{});throw error;}finally{await context.close();}
+ }
+ continue;
+}
 if(process.env.AGENTNET_REACTION_REGRESSION==='1'){
  const {page,context}=await openCase('reactions');
  try{
@@ -1252,51 +1379,52 @@ if(process.env.AGENTNET_REACTION_REGRESSION==='1'){
   await settle(page);let shot=path.join(evidence,skin+'-reactions-'+width+'.png');await page.screenshot({path:shot});shots.push(shot);
   if(skin==='comic'){
    await page.getByRole('button',{name:'More reactions',exact:true}).click();
-   const frequent=page.getByRole('group',{name:'Frequently used emoji',exact:true});await frequent.waitFor();
-   await page.locator('[frimousse-emoji]').filter({visible:true}).first().waitFor();await settle(page);
-   assert.deepEqual(await frequent.getByRole('button').allTextContents(),['👍','😂'],'Full picker puts frequently used exact emoji first');
-   assert(await frequent.evaluate(e=>e.scrollWidth<=e.clientWidth),'Frequent row fits phone');
+   const frequent=page.locator('[role="row"] [data-recent]');await page.locator('[role="row"] [frimousse-emoji]:not([data-recent])').first().waitFor();await settle(page);
+   assert.deepEqual(await page.locator('[role="row"] [frimousse-emoji]').evaluateAll(es=>es.slice(0,3).map(e=>e.textContent)),['👍','😂','😀'],'Full picker lists frequently used exact emoji first');
+   assert(await page.locator('[frimousse-viewport]').evaluate(e=>e.scrollWidth<=e.clientWidth),'Frequent row fits phone');
    shot=path.join(evidence,skin+'-full-reactions-'+width+'.png');await page.screenshot({path:shot});shots.push(shot);
    await closePicker();
    const many=['👍','😂','🎉','❤️','👀','🙏','😀','😎','👩🏽‍💻','🙌','🥳','🤔','💯','🔥','✨','🚀','✅','🌈','🍀','🌻'];
    const savedMany=JSON.stringify(many.map((e,i)=>[e,30-i]));
    await page.evaluate(([key,value])=>localStorage.setItem(key,value),[key,savedMany]);
    const priorPicker=page.locator('[frimousse-root]'),reaction=page.getByRole('dialog',{name:'React to this message',exact:true});
-   const picker=reaction.locator('[frimousse-root]'),recent=picker.getByRole('group',{name:'Frequently used emoji',exact:true});
+   const picker=reaction.locator('[frimousse-root]'),recent=picker.locator('[role="row"] [data-recent]');
    const full=async()=>{
     const quick=reaction.getByRole('button',{name:'React 👍',exact:true});
     await priorPicker.waitFor({state:'detached'});
     await message().getByLabel('Add a reaction',{exact:true}).click();
     await quick.or(picker).filter({visible:true}).first().waitFor();
     if(await quick.isVisible())await reaction.getByRole('button',{name:'More reactions',exact:true}).click();
-    await picker.waitFor({state:'visible'});await picker.locator('[frimousse-emoji]').filter({visible:true}).first().waitFor();await settle(page);
+    await picker.waitFor({state:'visible'});await picker.locator('[role="row"] [frimousse-emoji]:not([data-recent])').first().waitFor();await settle(page);
    };
    await full();
    const loadedFonts=await page.evaluate(async()=>{await document.fonts.ready;return [...document.fonts].filter(f=>f.status==='loaded').map(f=>f.family);});
    assert(loadedFonts.length>=2,'Both unchanged font families load in the rendered picker');
    fs.writeFileSync(path.join(evidence,'emoji-fonts-'+width+'.json'),JSON.stringify(loadedFonts,null,2));
-   const layout=await recent.evaluate(group=>{const g=group.getBoundingClientRect(),buttons=[...group.querySelectorAll('button')].map(e=>{const r=e.getBoundingClientRect();return {text:e.textContent,top:r.top,bottom:r.bottom,left:r.left,right:r.right,width:r.width,height:r.height};});return {width:g.width,scrollWidth:group.scrollWidth,visibleRows:[...new Set(buttons.filter(r=>r.top>=g.top&&r.bottom<=g.bottom+.5).map(r=>r.top))],buttons};});
+   const layout=await picker.locator('[frimousse-viewport]').evaluate(group=>{const g=group.getBoundingClientRect(),buttons=[...group.querySelectorAll('[role="row"] [data-recent]')].map(e=>{const r=e.getBoundingClientRect();return {text:e.textContent,top:r.top,bottom:r.bottom,left:r.left,right:r.right,width:r.width,height:r.height};});return {width:group.clientWidth,scrollWidth:group.scrollWidth,visibleRows:[...new Set(buttons.filter(r=>r.top>=g.top&&r.bottom<=g.bottom+.5).map(r=>r.top))],buttons};});
    shot=path.join(evidence,skin+'-multiple-recent-'+width+'.png');await page.screenshot({path:shot});shots.push(shot);
    fs.writeFileSync(path.join(evidence,'emoji-layout-'+width+'.json'),JSON.stringify(layout,null,2));
    assert(layout.visibleRows.length>=2,'Enough saved emoji show at least two complete visible rows');
-   assert.deepEqual(await recent.getByRole('button').allTextContents(),many.slice(0,(width<440?7:8)*2),'Multiple rows retain existing frequency order and a bounded choice count');
-   assert(layout.scrollWidth<=layout.width+.5&&layout.buttons.every(r=>r.width>=44&&r.height>=44),'Recent rows fit with 44px touch targets');
+   assert.deepEqual(await recent.allTextContents(),many,'Every saved emoji shows, in the existing frequency order');
+   const target=width===390?44:36;
+   assert(layout.scrollWidth<=layout.width+.5&&layout.buttons.every(r=>r.width>=target&&r.height>=target),'Recent rows fit with '+target+'px targets');
    assert.equal(await stored(),savedMany,'Opening the full picker never changes usage');
    const search=picker.getByRole('searchbox',{name:'Search emoji',exact:true});
-   await search.fill('smile');await recent.waitFor({state:'hidden'});await picker.locator('[frimousse-emoji]').filter({visible:true}).first().waitFor();
-   await search.fill('');await recent.waitFor();
+   await search.fill('smile');await recent.first().waitFor({state:'detached'});await picker.locator('[role="row"] [frimousse-emoji]').first().waitFor();
+   await search.fill('');await recent.first().waitFor();
    const categories=picker.getByRole('tablist',{name:'Emoji categories',exact:true});await categories.getByRole('tab').nth(1).click();assert.equal(await categories.getByRole('tab').nth(1).getAttribute('aria-selected'),'true');
-   const exact=recent.getByRole('button',{name:'Choose 👩🏽‍💻',exact:true});await page.keyboard.press('Tab');await exact.focus();
-   const keyboardFocus=await exact.evaluate(e=>({active:e.getRootNode().activeElement===e,outline:getComputedStyle(e).outlineStyle,focusVisible:e.matches(':focus-visible')}));
-   fs.writeFileSync(path.join(evidence,'emoji-focus-'+width+'.json'),JSON.stringify(keyboardFocus,null,2));
-   assert(keyboardFocus.active&&keyboardFocus.outline!=='none'&&keyboardFocus.focusVisible,'Second-row choice retains visible keyboard focus');
+   await categories.getByRole('tab',{name:'Frequently used',exact:true}).click();
+   // The arrow keys walk the frequent cells from the search field, as they do the rest of the grid.
+   const active=picker.locator('[role="row"] [data-active]');
+   await search.focus();for(const e of many.slice(0,many.indexOf('👩🏽‍💻')+1)){await page.keyboard.press('ArrowRight');await active.filter({hasText:e}).waitFor();}
+   assert.deepEqual(await active.evaluateAll(es=>es.map(e=>[e.textContent,e.hasAttribute('data-recent'),getComputedStyle(e).backgroundColor!=='rgba(0, 0, 0, 0)'])),[['👩🏽‍💻',true,true]],'Second-row choice is the one highlighted cell');
    await page.keyboard.press('Enter');await page.waitForFunction(()=>fixture.requests.filter(r=>r.path==='/api/message/react').at(-1)?.body.emoji==='👩🏽‍💻');
-   await full();assert.equal(await recent.getByRole('button',{name:'Choose 👩🏽‍💻',exact:true}).count(),1,'Exact toned/joined choice remains on reopen');await picker.getByRole('button',{name:'Close emoji',exact:true}).click();
+   await full();assert.equal(await recent.filter({hasText:'👩🏽‍💻'}).count(),1,'Exact toned/joined choice remains on reopen');await picker.getByRole('button',{name:'Close emoji',exact:true}).click();
    // The same component also inserts into the composer without sending.
    await priorPicker.waitFor({state:'detached'});
    await page.getByRole('button',{name:'Emoji',exact:true}).click();
    const composerPicker=page.getByRole('dialog',{name:'Emoji',exact:true}).locator('[frimousse-root]');await composerPicker.waitFor({state:'visible'});
-   await composerPicker.getByRole('group',{name:'Frequently used emoji',exact:true}).getByRole('button',{name:'Choose 👩🏽‍💻',exact:true}).click();assert.equal(await page.getByRole('form',{name:'Write a message',exact:true}).getByRole('textbox').inputValue(),'👩🏽‍💻');
+   await composerPicker.locator('[role="row"] [data-recent]').filter({hasText:'👩🏽‍💻'}).click();assert.equal(await page.getByRole('form',{name:'Write a message',exact:true}).getByRole('textbox').inputValue(),'👩🏽‍💻');
    assert(!await page.evaluate(()=>fixture.requests.some(r=>r.path==='/api/dm/send')),'Choosing a recent emoji inserts without sending');
    if(width===390){
     await page.setViewportSize({width,height:400});await full();
@@ -1316,9 +1444,9 @@ if(process.env.AGENTNET_REACTION_REGRESSION==='1'){
      await page.screenshot({path:path.join(evidence,'emoji-short-main-'+label+'.png')});
      assert(!failure,'Complete44px main emoji target: '+JSON.stringify(measured));return measured.emoji;
     };
-    const mainFirst=picker.locator('[frimousse-viewport] [frimousse-emoji][aria-label]:not([aria-label=""])').filter({visible:true}).first();
+    const mainFirst=picker.locator('[role="row"] [frimousse-emoji]:not([data-recent])').first();
     const pointerLabel=await mainFirst.getAttribute('aria-label');
-    const pointerButton=picker.getByRole('gridcell',{name:pointerLabel,exact:true});
+    const pointerButton=picker.locator('[role="row"] [frimousse-emoji]:not([data-recent])[aria-label="'+pointerLabel+'"]');
     const pointerEmoji=await completeMain(pointerButton,'pointer');await pointerButton.click();
     await page.waitForFunction(emoji=>{const r=fixture.requests.filter(r=>r.path==='/api/message/react').at(-1);return r?.body.emoji===emoji&&!r.body.remove;},pointerEmoji);
     await full();
@@ -1333,7 +1461,7 @@ if(process.env.AGENTNET_REACTION_REGRESSION==='1'){
     fs.writeFileSync(path.join(evidence,'emoji-short-selection.json'),JSON.stringify({pointerEmoji,keyboardEmoji},null,2));
     await page.keyboard.press('Escape');await page.setViewportSize({width,height:900});
    }
-   await page.evaluate(key=>localStorage.removeItem(key),key);await full();assert.equal(await recent.count(),0,'Empty history does not invent recent entries');await closePicker();
+   await page.evaluate(key=>localStorage.removeItem(key),key);await full();assert.equal(await recent.count(),0,'Empty history does not invent recent entries');assert.equal(await picker.getByRole('tab',{name:'Frequently used',exact:true}).count(),0);await closePicker();
    await page.evaluate(key=>localStorage.setItem(key,JSON.stringify([['👍',2],['😂',1]])),key);
   }
   const usage=await stored();await page.reload();await page.waitForFunction(()=>window.ready);await page.evaluate(()=>openGroup());await enter();await openPicker();
