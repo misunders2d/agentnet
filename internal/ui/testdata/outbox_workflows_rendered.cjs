@@ -24,6 +24,10 @@ function prepare({gone, files, offline, marked, titled, group, human, now, moved
     if (moved.listed) fixture.list();
     o.reminder_history = [past(gone, '', {conv:human}), past(moved.message, 'Kept in the chat of now', {conv:human})];
     fixture.bag.comicDrafts.drafts[human].files = Array.from({length:12}, (_, n) => { const file = new File(['bytes ' + n], 'order-' + n + '.txt', {type:'text/plain'}); return {key:'many-' + n, name:file.name, size:file.size, type:file.type, file}; });
+    // The desktop drop bridge starts with empty placeholders until file bytes arrive.
+    fixture.bag.comicDrafts.drafts[human].files.push(
+      {key:'reading', name:'reading.txt', file:new File([], 'reading.txt'), size:0, nativeReading:true},
+      {key:'failed', name:'interrupted.txt', file:new File([], 'interrupted.txt'), size:0, nativeError:'Interrupted'});
     fixture.moves = () => { fixture.intercept = p => p.startsWith('/api/dm?') && (p.includes(human) || p.includes(now)) ? structuredClone(shown) : undefined; };
     fixture.moves();
   }
@@ -170,7 +174,11 @@ function prepare({gone, files, offline, marked, titled, group, human, now, moved
         for (const b of [seen, back]) assert(b.y >= 0 && b.y + b.height <= height, 'the way on and the way back stay on screen'); assert((await t.saved.boundingBox()).height < height * .42, 'twelve files do not fill the pane');
         if (!n) await t.shot('named'); await t.open('Drafts'); await t.opening.waitFor({state:'detached', timeout:LOCAL_FEEDBACK_MS});
       }
-      await t.draft('Unsent order draft for Pi').click(); const file = t.saved.getByRole('button', {name:'Save order-11.txt', exact:true}), [download] = await Promise.all([page.waitForEvent('download'), file.click()]);
+      await t.draft('Unsent order draft for Pi').click();
+      await t.saved.getByText(/reading.txt · Adding file/).waitFor();
+      await t.saved.getByText(/interrupted.txt · File unavailable/).waitFor();
+      assert.equal(await t.saved.getByRole('button', {name:/^Save (interrupted|reading)\.txt/}).count(), 0);
+      const file = t.saved.getByRole('button', {name:'Save order-11.txt', exact:true}), [download] = await Promise.all([page.waitForEvent('download'), file.click()]);
       assert.equal(download.suggestedFilename(), 'order-11.txt'); assert.equal(require('node:fs').readFileSync(await download.path(), 'utf8'), 'bytes 11', 'its files can be taken out');
       await t.open('Reminders'); await t.opening.waitFor({state:'detached', timeout:LOCAL_FEEDBACK_MS}); let history = await t.history();
       await history.getByRole('listitem').first().getByRole('button').click(); await page.getByRole('status').filter({hasText:'That message was deleted.'}).waitFor(); await t.opening.waitFor({state:'detached', timeout:LOCAL_FEEDBACK_MS});

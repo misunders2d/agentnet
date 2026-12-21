@@ -132,6 +132,7 @@ await check('a chat that is part of another now is never shown, kept or read as 
   moves(f, a, b); const files = [{ key: 'k', name: 'order.pdf', size: 3, type: '', file: {} }], before = f.reads();
   s.setDraft(a, { text, files }); s.showTab('outbox', 'drafts');
   await s.open({ kind: 'dm', id: a }); const o = s.get().open;
+  assert(!f.calls.some(c => c.path === '/api/refresh' && c.body.id === a), 'no receipt refresh for a rejected destination');
   assert.equal(o.id, a, 'nobody is taken to the other chat'); assert.equal(s.get().dm, null); assert.equal(s.get().views[a], undefined);
   assert.equal(s.get().pending, null, 'not opening for ever'); assert.equal(s.get().failedOpen, o); assert.equal(s.get().movedOpen, b); assert.equal(s.get().toasts.length, 0);
   await s.retryOpen(o); assert.equal(s.get().movedOpen, b); await f.change(); assert.equal(s.get().toasts.length, 0); assert.equal(s.get().views[a], undefined);
@@ -158,6 +159,16 @@ await check('a late answer about another chat changes nothing', async (f, s) => 
   f.views.set(a, f.views.get(b)); slow(); await second; await tick();
   assert.equal(s.get().dm.id, a, 'the newer answer stays'); assert.equal(s.get().views[a].id, a);
 });
+await check('a stale success cannot reopen a draft after a newer response moved its chat', async (f, s) => {
+  await s.open({ kind: 'dm', id: a }); s.setDraft(a, { text });
+  const o = s.get().open, release = f.hold(a), first = s.loadOpen(o, true); await tick();
+  const back = moves(f, a, b); await s.loadOpen(o, true);
+  assert.equal(s.get().movedOpen, b); assert.equal(s.get().dm, null);
+  // Now the original request returns the view that was valid when it started.
+  back(); release(); await first; await tick();
+  assert.equal(s.get().dm, null); assert.equal(s.get().views[a], undefined);
+  assert.equal(s.get().movedOpen, b); assert.equal(s.draft(a).text, text);
+});
 await check('a reply sent to a device still opens its own thread', async (f, s) => {
   f.threads.set(agent, { id: agent, peer: 'owner/agent', topic: { id: other }, messages: [f.message(agent)] });
   await s.open({ kind: 'thread', id: agent }); assert.equal(s.get().thread.id, agent);
@@ -165,4 +176,5 @@ await check('a reply sent to a device still opens its own thread', async (f, s) 
   f.threads.set(mid, { id: other, peer: 'owner/agent', topic: { id: other }, messages: [f.message(other), f.message(mid)] });
   s.showTab('outbox', 'reminders'); await s.openMessage(mid, undefined, from); assert.equal(s.get().thread.id, other); assert.equal(s.get().messageLanding, null);
   await s.open({ kind: 'thread', id: mid }); assert.equal(s.get().thread.id, other); assert.equal(s.get().failedOpen, null);
+  assert(f.calls.some(c => c.path === '/api/refresh' && c.body.id === mid), 'a reply still refreshes its own thread receipts');
 });

@@ -1724,7 +1724,7 @@ export class Store {
       this.set({ tab: "chats", open: o, pending: o, failedOpen: null, dm: null, thread: null, typing: null });
     }
     await this.loadOpen(o, fresh);
-    if (this.state.open === o && !this.refreshed.has(o.id)) { // once per open: receipts the server still holds
+    if (this.state.open === o && this.state.views[o.id] && !this.refreshed.has(o.id)) { // once per open: receipts the server still holds
       this.refreshed.add(o.id);
       this.api.refresh(o.id).catch(() => {});
     }
@@ -2023,8 +2023,8 @@ export class Store {
       }
       // A newer same-ID load may already be kept. It still completes this
       // exact pending open; returning early would strand its focus/entry.
-      const v = this.state.views[o.id] || loaded;
-      if (!wanted()) return false; // another conversation was opened meanwhile
+      const v = this.state.views[o.id];
+      if (!v || !wanted()) return false; // a newer refusal evicted it, or we left
       const first = this.state.pending === o;
       const newHost = o.kind === "dm" && ((v as T.DMThread).agents || []).some((a) => !(this.state.dm?.agents || []).some((b) => b.host.address === a.host.address));
       // Only this entry's first committed fresh load arms deliberate reads.

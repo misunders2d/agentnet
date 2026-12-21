@@ -28,10 +28,12 @@ export function SavedDraft({ conv }: { conv: string }) {
         {text && <p className="mt-1 select-text whitespace-pre-wrap text-[16px] wrap-anywhere lg:text-[15px]">{text}</p>}
         {files.length > 0 && <ul>
           {files.map(f => <li key={f.key}>
-            <button type="button" title={"Save " + f.name} onClick={e => saveFile(f.file, f.name, e.currentTarget.parentElement!)}
-              className="-mx-2 flex min-h-11 max-w-full items-center gap-1.5 rounded-xl px-2 text-left text-[14px] font-semibold text-text-2 hover:bg-sunken hover:text-ink">
-              <IconPaperclip size={16} className="shrink-0" aria-hidden="true" /><span className="sr-only">Save </span><span className="truncate">{f.name}</span>
-            </button>
+            {f.nativeReading || f.nativeError || !f.file?.size
+              ? <span className="block py-2 wrap-anywhere">{f.name} · {f.nativeReading ? "Adding file…" : "File unavailable"}</span>
+              : <button type="button" title={"Save " + f.name} onClick={e => saveFile(f.file, f.name, e.currentTarget.parentElement!)}
+                  className="-mx-2 flex min-h-11 max-w-full items-center gap-1.5 rounded-xl px-2 text-left text-[14px] font-semibold text-text-2 hover:bg-sunken hover:text-ink">
+                  <IconPaperclip size={16} className="shrink-0" aria-hidden="true" /><span className="sr-only">Save </span><span className="truncate">{f.name}</span>
+                </button>}
           </li>)}
         </ul>}
       </div>
