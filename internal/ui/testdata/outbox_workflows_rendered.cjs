@@ -110,6 +110,12 @@ function prepare({gone, files, offline, marked, titled, group, human, now, moved
       assert.equal(await t.opening.getAttribute('aria-busy'), 'false'); assert.equal(await t.opening.locator('.an-sketch').count(), 0, 'a failed read shows no loading sketch'); await t.shot('failed');
       await page.evaluate(() => fixture.push()); await page.waitForTimeout(150); assert(await page.getByRole('alert').filter({hasText:'Fixture read refused'}).count() <= 1, 'later changes do not repeat the error');
       await page.evaluate(() => fixture.release()); await t.retry.click(); await page.locator('form[data-conv="' + ids.group + '"]').getByText('human-file-only.txt', {exact:true}).waitFor();
+      // Hover can prefetch this thread on desktop. Exercise a known warm
+      // destination there and keep a cold refusal on the narrow screen.
+      if (t.wide) {
+        await t.open('Drafts'); await t.draft('Unsent Pi research draft').click();
+        await page.locator('form[data-conv="' + ids.pi + '"]').waitFor();
+      }
       await t.open('Drafts'); await page.evaluate(() => fixture.fail('/api/thread?', 'no conversation with that id', 404)); await t.draft('Unsent Pi research draft').click();
       await page.getByText('This conversation isn’t on this device.').waitFor(); assert.equal(await t.retry.count(), 0, 'asking again cannot help'); assert.equal(await page.getByText('no conversation with that id').count(), 0, 'no raw error beside the true one'); assert.match(await t.saved.innerText(), /Unsent Pi research draft/); await t.shot('gone');
     };

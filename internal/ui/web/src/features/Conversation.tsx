@@ -108,7 +108,8 @@ function OpenView({ open }: { open: NonNullable<Open> }) {
   useEffect(() => setMoveOne(null), [open]);
   useEffect(() => setContinueTopic(false), [open.id, topic, newTopic]);
 
-  if (!t && !th) return <Loading o={open} />;
+  // An evicted view is fading out. Only the incoming pane owns the failure.
+  if (!t && !th) return leaving ? null : <Loading o={open} />;
 
   const title = t ? (t.kind === "group" ? t.title || "this group" : roomTitle(t)) : threadAgentName(ctx);
 
