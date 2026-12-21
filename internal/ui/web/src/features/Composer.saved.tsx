@@ -1,22 +1,38 @@
 // What was already written, while its conversation is still opening or cannot
-// open. It is shown to read and copy, not to edit: the composer needs the
-// loaded chat to know its topic, its agents and whether it may be written in.
+// open. It is shown to read, copy and save, not to edit: the composer needs
+// the loaded chat to know its topic, its agents and whether it may be written
+// in. Whether storage took it is said by the store, not promised here.
 import { IconPaperclip } from "@tabler/icons-react";
 import { useApp } from "../context";
 import { useStore } from "../store";
 import { decode } from "./Composer.mentions";
+import { save } from "./Message.files";
+
+function saveFile(file: File, name: string, into: HTMLElement) {
+  const url = URL.createObjectURL(file);
+  save(url, name, into);
+  setTimeout(() => URL.revokeObjectURL(url), 60_000); // the browser reads it after the click
+}
 
 export function SavedDraft({ conv }: { conv: string }) {
   const draft = useStore(useApp(), s => s.drafts[conv]);
   const text = draft ? decode(draft.text).text : "", files = draft?.files || [];
   if (!text && !files.length) return null;
   return (
-    <section aria-label="Your saved draft" className="shrink-0 border-t-[1.5px] border-outline bg-surface px-4 py-3 lg:px-6">
-      <p className="text-[14px] font-semibold text-text-2">Your draft is saved</p>
-      {text && <p tabIndex={0} className="mt-1 max-h-40 select-text overflow-y-auto whitespace-pre-wrap text-[16px] outline-none wrap-anywhere focus-visible:outline-3 focus-visible:outline-agent-ink lg:text-[15px]">{text}</p>}
-      {files.length > 0 && <ul className="mt-1 text-[14px] text-text-2">
-        {files.map(f => <li key={f.key} className="flex min-w-0 items-center gap-1.5"><IconPaperclip size={15} className="shrink-0" aria-hidden="true" /><span className="truncate select-text">{f.name}</span></li>)}
-      </ul>}
+    // At most two fifths of the pane, however long: the way back and the retry stay on screen.
+    <section aria-label="Your draft" className="flex max-h-[40%] shrink-0 flex-col border-t-[1.5px] border-outline bg-surface py-3">
+      <p className="shrink-0 px-4 text-[14px] font-semibold text-text-2 lg:px-6">Your draft</p>
+      <div role="group" aria-label="Draft text and files" tabIndex={0} className="min-h-0 overflow-y-auto px-4 outline-none focus-visible:outline-3 focus-visible:-outline-offset-3 focus-visible:outline-agent-ink lg:px-6">
+        {text && <p className="mt-1 select-text whitespace-pre-wrap text-[16px] wrap-anywhere lg:text-[15px]">{text}</p>}
+        {files.length > 0 && <ul>
+          {files.map(f => <li key={f.key}>
+            <button type="button" title={"Save " + f.name} onClick={e => saveFile(f.file, f.name, e.currentTarget.parentElement!)}
+              className="-mx-2 flex min-h-11 max-w-full items-center gap-1.5 rounded-xl px-2 text-left text-[14px] font-semibold text-text-2 hover:bg-sunken hover:text-ink">
+              <IconPaperclip size={16} className="shrink-0" aria-hidden="true" /><span className="sr-only">Save </span><span className="truncate">{f.name}</span>
+            </button>
+          </li>)}
+        </ul>}
+      </div>
     </section>
   );
 }

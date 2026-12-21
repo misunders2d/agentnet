@@ -124,3 +124,45 @@ await check('leaving a held reminder cancels it; rapid taps keep the last', asyn
   s.showTab('outbox', 'reminders'); s.set({ views: {} }); const late = f.hold(b), gone = s.openMessage(mid, { conv: b }, from); await tick();
   s.showTab('outbox', 'scheduled'); late(); await gone; await tick(); outbox(s, 'scheduled'); assert.equal(s.get().messageLanding, null);
 });
+
+// A recovered person's DMs are one chat: a read of an older one answers with
+// the id they are all kept under now. That is not the chat that was asked for.
+const moves = (f, from, to) => { const real = f.views.get(from); f.views.set(from, f.views.get(to)); return () => f.views.set(from, real); };
+await check('a chat that is part of another now is never shown, kept or read as itself', async (f, s) => {
+  moves(f, a, b); const files = [{ key: 'k', name: 'order.pdf', size: 3, type: '', file: {} }], before = f.reads();
+  s.setDraft(a, { text, files }); s.showTab('outbox', 'drafts');
+  await s.open({ kind: 'dm', id: a }); const o = s.get().open;
+  assert.equal(o.id, a, 'nobody is taken to the other chat'); assert.equal(s.get().dm, null); assert.equal(s.get().views[a], undefined);
+  assert.equal(s.get().pending, null, 'not opening for ever'); assert.equal(s.get().failedOpen, o); assert.equal(s.get().movedOpen, b); assert.equal(s.get().toasts.length, 0);
+  await s.retryOpen(o); assert.equal(s.get().movedOpen, b); await f.change(); assert.equal(s.get().toasts.length, 0); assert.equal(s.get().views[a], undefined);
+  s.showTab('outbox', 'drafts'); assert.equal(s.get().open, null, 'nothing unloaded stays behind Outbox');
+  assert.equal(await s.prefetch({ kind: 'dm', id: a }), null); assert.equal(s.get().views[a], undefined, 'a prefetch does not remember it either');
+  await s.open({ kind: 'dm', id: a }); assert.equal(s.get().movedOpen, b, 'an open after the prefetch says the same');
+  assert.equal(s.draft(a).text, text); assert.equal(s.draft(a).files[0].name, 'order.pdf'); assert.equal(s.draft(b).text, '', 'the draft is not retargeted');
+  assert.equal(f.reads(), before, 'nothing in either chat is marked read');
+  await s.open({ kind: 'dm', id: s.get().movedOpen }); assert.equal(s.get().dm.id, b); assert.equal(s.draft(b).text, ''); assert.equal(s.draft(a).text, text);
+});
+await check('a chat that becomes part of another while it is open closes its composer', async (f, s) => {
+  await s.open({ kind: 'dm', id: a }); s.setDraft(a, { text }); assert.equal(s.get().dm.id, a);
+  const back = moves(f, a, b); await f.reconnect(); assert.equal(s.get().dm, null); assert.equal(s.get().views[a], undefined); assert.equal(s.get().movedOpen, b); assert.equal(s.draft(a).text, text);
+  back(); await f.reconnect(); assert.equal(s.get().dm?.id, a, 'its own answer opens it again'); assert.equal(s.draft(a).text, text);
+});
+await check('a late answer about another chat changes nothing', async (f, s) => {
+  const back = moves(f, a, b), late = f.hold(a), first = s.open({ kind: 'dm', id: a }); await tick();
+  // The held call answers with what the host says when released: keep that the other chat.
+  const real = f.views.get(a); await s.open({ kind: 'dm', id: c }); late(); await first; await tick(); assert(real);
+  assert.equal(s.get().open.id, c); assert.equal(s.get().dm.id, c); assert.equal(s.get().views[a], undefined); assert.equal(s.get().toasts.length, 0);
+  // Retried and answered properly before the first answer comes.
+  const slow = f.hold(a), second = s.open({ kind: 'dm', id: a }); await tick(); const o = s.get().open;
+  back(); await s.retryOpen(o); assert.equal(s.get().dm.id, a);
+  f.views.set(a, f.views.get(b)); slow(); await second; await tick();
+  assert.equal(s.get().dm.id, a, 'the newer answer stays'); assert.equal(s.get().views[a].id, a);
+});
+await check('a reply sent to a device still opens its own thread', async (f, s) => {
+  f.threads.set(agent, { id: agent, peer: 'owner/agent', topic: { id: other }, messages: [f.message(agent)] });
+  await s.open({ kind: 'thread', id: agent }); assert.equal(s.get().thread.id, agent);
+  // The browser host names the thread by its first message.
+  f.threads.set(mid, { id: other, peer: 'owner/agent', topic: { id: other }, messages: [f.message(other), f.message(mid)] });
+  s.showTab('outbox', 'reminders'); await s.openMessage(mid, undefined, from); assert.equal(s.get().thread.id, other); assert.equal(s.get().messageLanding, null);
+  await s.open({ kind: 'thread', id: mid }); assert.equal(s.get().thread.id, other); assert.equal(s.get().failedOpen, null);
+});

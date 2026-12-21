@@ -169,7 +169,8 @@ export function ScheduleDialogs({pane,onPane,conv,dm,capture,reason,page=false,r
     <div className="relative flex min-w-0 items-start rounded-xl py-2.5 pl-2 hover:bg-sunken">
       <div className="min-w-0 flex-1">
         <p className={rowTitle}>{chatTitle(row)}</p>
-        <p className={rowText}>{maskSpoilers(shownWithoutMarker(row.body)).slice(0,180) || (row.files?.length ? row.files.length+" attachment"+(row.files.length===1?"":"s") : "Message")}</p>
+        {/* Why it needs review matters more than its second line. */}
+        <p className={row.state==="needs_review"?rowText.replace("line-clamp-2","line-clamp-1"):rowText}>{maskSpoilers(shownWithoutMarker(row.body)).slice(0,180) || (row.files?.length ? row.files.length+" attachment"+(row.files.length===1?"":"s") : "Message")}</p>
         <p className={rowMeta}><time className="whitespace-nowrap tnum" dateTime={row.due}>{when(row.due)}</time>{(act||row.state!=="pending")&&<span className={"whitespace-nowrap font-semibold "+(row.state==="needs_review"&&!act?"text-approval-ink":"")} role={act?"status":undefined}>{act?.text || status}</span>}{!!row.files?.length&&<span className="inline-flex items-center gap-1 whitespace-nowrap"><IconPaperclip size={14} aria-hidden="true"/>{row.files.length+" file"+(row.files.length===1?"":"s")}</span>}</p>
         {row.state==="needs_review"&&!expanded&&!act&&<p className="mt-0.5 line-clamp-2 break-words text-[14px] text-text-2">{reviewReason(row)}</p>}
       </div>

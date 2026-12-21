@@ -252,7 +252,7 @@ function PastRow({ r, from, deleted, when }: { r: PastReminder; from: string; de
   const row = useReturn<HTMLLIElement>(r.message);
   const lines = <>
     <span className={rowText + (deleted ? " italic" : " text-ink")}>{deleted ? DELETED : wordsOf(r, from)}</span>
-    <span className={rowMeta}><span>{when}</span>{(deleted || r.title) && <span className="min-w-0 truncate">{from}</span>}</span>
+    <span className={rowMeta}><span>{when}</span>{(deleted || r.title) && <span className="min-w-0 truncate">From {from}</span>}</span>
   </>;
   const box = "block min-h-11 w-full min-w-0 rounded-xl px-2 py-2 text-left text-text-2 ";
   return (
@@ -272,7 +272,7 @@ function ReminderRow({ r, from, text, deleted, onChange }: { r: T.ReminderView; 
     {/* When first: it is what the list is for. */}
     <span className={rowMeta}>
       <span className={"tnum " + (r.overdue ? "font-bold text-approval-ink" : "")}>{r.overdue ? "Due " + dueText(r.due) : cap(dueText(r.due))}</span>
-      {(deleted || r.title) && <span className="min-w-0 truncate">{from}</span>}
+      {(deleted || r.title) && <span className="min-w-0 truncate">From {from}</span>}
     </span>
   </>;
   const box = "block min-h-14 min-w-0 flex-1 rounded-xl px-2 py-2 text-left ";

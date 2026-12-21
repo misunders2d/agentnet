@@ -171,6 +171,9 @@ function Loading({ o }: { o: NonNullable<Open> }) {
   const groupPending = useStore(store, (s) => s.groupContextPending === o.id);
   const names = useAgentNames();
   const failed = useStore(store, s => s.failedOpen === o), gone = useStore(store, s => s.failedOpen === o && !!s.goneOpen);
+  // Its messages are part of another chat now. That chat opens only when asked, and a draft here is not carried into it.
+  const moved = useStore(store, s => s.failedOpen === o && s.movedOpen ? s.overview?.dms?.find(d => d.id === s.movedOpen) : undefined);
+  const drafted = useStore(store, s => !!s.drafts[o.id]?.text || !!s.drafts[o.id]?.files?.length);
   const [phase, setPhase] = useState<"opening" | "slow" | "retry">("opening");
   useEffect(() => {
     if (phase === "slow" || failed) return;
@@ -178,7 +181,7 @@ function Loading({ o }: { o: NonNullable<Open> }) {
     return () => clearTimeout(timer);
   }, [phase, failed, o.id]);
   // Its header is the chat list's: who it is with, where the real header puts it.
-  const item = useMemo(() => chatList(overview, names).find((i) => (o.kind === "dm" ? i.open.kind === "dm" && i.open.id === o.id : i.open.kind === "thread" && i.peer === o.peer)), [overview, names, o]);
+  const item = useMemo(() => chatList(overview, names).find((i) => (o.kind === "dm" ? i.open.kind === "dm" && i.open.id === (moved?.id || o.id) : i.open.kind === "thread" && i.peer === o.peer)), [overview, names, o, moved?.id]);
   const size = wide ? 48 : 36;
   const face = !item ? <span className="shrink-0 rounded-full bg-hairline" style={{ width: size, height: size }} />
     : item.kind === "agent" ? <AgentAvatar seed={item.avatarSeed} size={size} device={deviceKind(item.avatarSeed)} />
@@ -205,7 +208,7 @@ function Loading({ o }: { o: NonNullable<Open> }) {
           </span>
         </span>
       </header>
-      <div className="dots flex flex-1 flex-col justify-end gap-3 px-4 pb-6 lg:px-6">
+      <div className="dots flex min-h-0 flex-1 flex-col justify-end gap-3 overflow-hidden px-4 pb-6 lg:px-6">
         {!failed && rows.map(([w, mine], i) => (
           <span key={i} data-skeleton style={{ animationDelay: i * 90 + "ms" }}
             className={"an-sketch h-10 rounded-[20px] border-[1.5px] border-outline/30 shadow-[2px_2px_0_0_rgb(27_21_48/.08)] " + w + (mine ? " self-end rounded-br-md bg-mine" : " rounded-bl-md bg-surface")} />
@@ -213,7 +216,10 @@ function Loading({ o }: { o: NonNullable<Open> }) {
         {groupPending && <p role="status" className="mt-2 self-center text-[14px] text-text-2">Updating verified group details. Sending is paused until verification finishes.</p>}
         {!groupPending && (phase !== "opening" || failed) && (
           <p role="status" className="mt-2 self-center text-center text-[14px] text-text-2">
-            {gone ? "This conversation isn’t on this device." : phase === "retry" && !failed ? "Trying again…" : <>
+            {gone ? "This conversation isn’t on this device." : moved ? <>
+              These messages are part of your chat with {personName(moved.peer)} now.{drafted && " Your draft stays here, unsent."}{" "}
+              <button type="button" onClick={() => void store.open({ kind: "dm", id: moved.id })} className="min-h-11 font-semibold text-agent-ink underline underline-offset-2">Open that chat</button>
+            </> : phase === "retry" && !failed ? "Trying again…" : <>
               {failed ? "Couldn’t open this conversation." : "Still opening…"}{" "}
               <button type="button" onClick={() => { setPhase("retry"); void store.retryOpen(o); }} className="min-h-11 font-semibold text-agent-ink underline underline-offset-2">Try again</button>
             </>}

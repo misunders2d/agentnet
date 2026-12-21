@@ -372,7 +372,7 @@ function useFileBytes() {
 
 // save hands the file to the browser through a link clicked inside the
 // skin's own tree (never the page's body).
-function save(url: string, name: string, into: HTMLElement) {
+export function save(url: string, name: string, into: HTMLElement) {
   const a = document.createElement("a");
   a.href = url;
   a.download = name;

@@ -48,7 +48,7 @@ async function desktop(browser) {
   const list = await openReminders(p);
   assert.match(await list.textContent(), /1 due/, name + ': the list says one is due');
   const dueRow = list.getByRole('button', { name: /^The Denver pallets/ });
-  assert.match(await dueRow.textContent(), /Due today .*· From Laptop/, name + ': due row says when, then who');
+  assert.match(await dueRow.textContent(), /Due today .*From Laptop/, name + ': due row says when, then who');
   await snap('list');
   await noAddresses(p, name, 'chat list');
 

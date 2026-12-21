@@ -48,7 +48,7 @@ execFileSync(process.execPath,[path.join(web,'node_modules/@tailwindcss/cli/dist
 const css=fs.readFileSync(path.join(work,'style.css'));
 const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://fixture');if(u.pathname==='/entry.mjs'){res.setHeader('Content-Type','text/javascript');return res.end(js)}if(u.pathname==='/style.css'){res.setHeader('Content-Type','text/css');return res.end(css)}res.setHeader('Content-Type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Reminder changes fixture</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/style.css"><style>body{margin:0}#root,#app{height:100vh}nav,form{padding:12px}button{min-height:44px}textarea{border:1px solid;width:95%}</style><div id="root" class="an-root"><div id="app" class="an-app"></div><div id="portals"></div></div><script type="module" src="/entry.mjs"></script>')});
 (async()=>{let browser,lastPage;try{
- await new Promise(r=>server.listen(0,'127.0.0.1',r));browser=await chromium.launch({headless:true});if(evidence)fs.mkdirSync(evidence,{recursive:true});
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));browser=await chromium.launch({headless:true,executablePath:process.env.AGENTNET_CHROMIUM||undefined});if(evidence)fs.mkdirSync(evidence,{recursive:true});
  for(const width of [1440,390])for(const count of [100,1000]){
   const page=await browser.newPage({viewport:{width,height:900},hasTouch:width<600}),errors=[];lastPage=page;page.setDefaultTimeout(5000);page.on('pageerror',e=>errors.push(String(e)));
   await page.goto('http://127.0.0.1:'+server.address().port+'/?count='+count);

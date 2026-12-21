@@ -123,6 +123,7 @@ export interface State {
   pending: Open;               // selected destination whose messages are still loading
   failedOpen?: Open;           // only this visit's rejected read can expose immediate retry
   goneOpen?: boolean;          // that read said this device has no such conversation: asking again changes nothing
+  movedOpen?: string;          // or that its messages are part of this other chat now ("" for any other failure)
   views: Record<string, View>; // the last loaded view of recently opened conversations, by id
   dm: T.DMThread | null;
   thread: T.Thread | null;

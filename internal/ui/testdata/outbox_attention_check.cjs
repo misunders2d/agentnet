@@ -49,7 +49,7 @@ for (const section of ['scheduled', 'drafts', 'reminders', 'unknown']) {
     assert.equal(button(tree, 'Scheduled').props['aria-label'], undefined);
     assert.equal(button(tree, 'Drafts').props['aria-label'], undefined, 'stored drafts never become unread attention');
     if (count) {
-      assert.equal(words(due[0]), `${count} due`);
+      assert.equal(words(due[0]), String(count));
       assert.equal(due[0].props['aria-hidden'], 'true', 'the accessible button name announces the count once');
     }
     assert.equal(buttons.filter(node => node.props['aria-current'] === 'page').length, 1);

@@ -17,7 +17,7 @@ import { skin as brand } from "./skin/brand";
 import { share } from "./structural";
 import { scheduleSaves, type ScheduleSave } from "./schedule-saves";
 import { chatPreferences } from "./chat-preferences";
-import { deletedMessage, exactLanding, failedLanding, leaveUnloaded, nothingOpen, startLanding } from "./exact-landing";
+import { MovedChat, deletedMessage, exactLanding, failedLanding, failedOpen, leaveUnloaded, nothingOpen, readView, startLanding } from "./exact-landing";
 import { clearScheduledDraft, type ScheduleAttempt } from "./features/Composer.schedule-model";
 import { replyText } from "./reply-quote.mjs";
 import { canRetireMessageChange, messageChangeKey, messageVersion, messageMatches, changeConfirmed, presentMessage, queuedRev, type MessageChange } from "./message-changes";
@@ -1807,7 +1807,7 @@ export class Store {
     if (have) return Promise.resolve(have);
     let f = this.fetching.get(o.id);
     if (!f) {
-      f = (o.kind === "dm" ? this.api.dm(o.id) : this.api.thread(o.id)) as Promise<View>;
+      f = readView(this.api, o);
       this.fetching.set(o.id, f);
       this.latestFetch.set(o.id, f);
       f.then((v) => { if (this.latestFetch.get(o.id) === f && !this.state.views[o.id]) this.keep(o.id, v); }, () => {
@@ -1925,7 +1925,7 @@ export class Store {
       if (cached) showContext(cached);
       view = refreshedContext && cached ? cached : await this.api.dm(context.conv);
       if (!current()) return;
-      if (view.id === context.conv && deletedIn(view)) throw deletedMessage;
+      if (deletedIn(view)) throw deletedMessage; // that exact message, also when its chat is part of another now
       if (view.id !== context.conv || (view as T.DMThread).frozen || !contains(view)) { showContext(view); throw new Error("The notified message is not available in this chat. Try again after reconnecting."); }
     } else if (!view) {
       try { const v = await this.api.thread(id); if ((v.id === id || target.reminder && v.topic?.id === v.id) && contains(v)) { view = v; kind = "thread"; } else if (v.id === id && deletedIn(v)) deletedTarget = true; }
@@ -1997,7 +1997,7 @@ export class Store {
       // Being opened: a prefetch already under way for it is that load.
       let ahead = fresh ? undefined : this.fetching.get(o.id);
       if (!ahead) {
-        ahead = (o.kind === "dm" ? this.api.dm(o.id) : this.api.thread(o.id)) as Promise<View>;
+        ahead = readView(this.api, o);
         this.fetchSeqs.set(ahead, ++this.viewFetchSeq);
         this.fetching.set(o.id, ahead);
         this.latestFetch.set(o.id, ahead);
@@ -2047,13 +2047,13 @@ export class Store {
       return applied;
     } catch (e) {
       const groupPending = o.kind === "dm" && e !== null && typeof e === "object" && "code" in e && e.code === "group_context_pending";
-      if (groupPending && this.latestFetch.get(o.id) !== request) return false;
+      if ((groupPending || e instanceof MovedChat && this.latestFetch.has(o.id)) && this.latestFetch.get(o.id) !== request) return false;
       if (!this.fetching.has(o.id) && !this.state.views[o.id]) this.latestFetch.delete(o.id);
       if (!wanted()) return false;
       const said = this.state.failedOpen === o; // later changes read it again: say it once
-      if (!this.state.views[o.id]) this.set({ pending: null, failedOpen: groupPending ? null : o, goneOpen: (e as { status?: number } | null)?.status === 404 });
+      this.set(failedOpen(this.state, o, e, groupPending));
       if (groupPending) { this.set({groupContextPending: o.id}); return false; }
-      if (!said && !(this.state.goneOpen && this.state.failedOpen === o)) this.toast(errorText(e), "error"); // a missing chat says so in its place
+      if (!said && !(this.state.failedOpen === o && (this.state.goneOpen || this.state.movedOpen))) this.toast(errorText(e), "error"); // said in its place
       return false;
     }
   }

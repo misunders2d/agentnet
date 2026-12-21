@@ -31,6 +31,33 @@ function checkLink(view: View, { open, topic }: Binding) {
   }
 }
 
+/** The host answered with another chat than the one asked for. */
+export class MovedChat extends Error {
+  readonly to: string;
+  constructor(to: string) { super("This conversation is part of another chat now."); this.to = to; }
+}
+
+/** Read one conversation. The DMs of a person who recovered their account are
+ *  one chat under one id, and a read of any other of them answers with that
+ *  one. It is refused here, so it is never remembered, shown or written in as
+ *  the chat that was asked for. A reply's id answers with its own thread. */
+export async function readView(api: Api, o: Destination): Promise<View> {
+  if (o.kind !== "dm") return api.thread(o.id);
+  const view = await api.dm(o.id);
+  if (view.id !== o.id) throw new MovedChat(view.id);
+  return view;
+}
+
+/** A read of the shown chat was refused. What was remembered of a chat that is
+ *  part of another one now goes too: it must not be read or written in. */
+export function failedOpen(s: State, o: Destination, e: unknown, waiting: boolean): Partial<State> {
+  const movedOpen = e instanceof MovedChat ? e.to : "";
+  if (s.views[o.id] && !movedOpen) return {};
+  const views = { ...s.views };
+  delete views[o.id];
+  return { views, dm: null, thread: null, pending: null, failedOpen: waiting ? null : o, movedOpen, goneOpen: (e as { status?: number } | null)?.status === 404 };
+}
+
 /** No conversation: what closing one leaves. */
 export const nothingOpen = { open: null, pending: null, failedOpen: null, dm: null, thread: null, typing: null, readVisit: null, groupContextPending: "" };
 

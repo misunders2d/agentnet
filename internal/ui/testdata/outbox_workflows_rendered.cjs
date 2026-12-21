@@ -4,11 +4,11 @@
 // true final state, never lose words, and never take the screen back late.
 const assert = require('node:assert/strict'), path = require('node:path');
 const {server, settle, chromium, evidence, ids, id} = require('./outbox_rendered.cjs');
-const gone = id(702), files = id(703), offline = id(704), marked = id(705), titled = id(701);
+const gone = id(702), files = id(703), offline = id(704), marked = id(705), titled = id(701), inside = id(706), now = '9'.repeat(64);
 const LOCAL_FEEDBACK_MS = 1100; // owner's bound for local feedback, AGENTS.md
 
 // Runs in the page before Comic mounts.
-function prepare({gone, files, offline, marked, titled, group}) {
+function prepare({gone, files, offline, marked, titled, group, human, now, moved}) {
   const o = fixture.overview, message = (mid, extra) => ({id:mid, lid:mid, dir:'in', from:'briar/desktop', kind:'message', body:'', at:'2026-10-20T09:00:00Z', state:'stored', actions:[], unread:true, ...extra});
   fixture.group.messages.push(message(gone, {deleted:true}), message(files, {attachments:[{name:'plan.pdf', size:3}]}), message(offline, {body:'Read after reconnecting'}), message(titled, {body:'Reminder 00'}));
   const base = o.reminders[5]; let ago = 0; // newest first, in this order
@@ -17,6 +17,15 @@ function prepare({gone, files, offline, marked, titled, group}) {
   o.reminder_history = [past(gone, ''), past(files, ''), past(offline, 'Read after reconnecting'), past(marked, 'Words that must not show', {deleted:true, state:'cancelled'})];
   fixture.acts = () => fixture.requests.filter(r => r.path === '/api/act').length;
   fixture.held = [];
+  if (moved) {
+    // Briar recovered an account: the host keeps their DMs under another id.
+    const part = o.dms.find(d => d.id === human), shown = {...fixture.human, id:now, topics:[], agents:[], messages:[message(moved, {body:'Kept in the chat of now'}), message(gone, {deleted:true})]};
+    o.dms = [{...part, id:now}, ...o.dms.filter(d => d !== part)];
+    o.reminder_history = [past(gone, '', {conv:human}), past(moved, 'Kept in the chat of now', {conv:human})];
+    fixture.bag.comicDrafts.drafts[human].files = Array.from({length:12}, (_, n) => { const file = new File(['bytes ' + n], 'order-' + n + '.txt', {type:'text/plain'}); return {key:'many-' + n, name:file.name, size:file.size, type:file.type, file}; });
+    fixture.moves = () => { fixture.intercept = p => p.startsWith('/api/dm?') && (p.includes(human) || p.includes(now)) ? structuredClone(shown) : undefined; };
+    fixture.moves();
+  }
   // hold(path) keeps matching reads waiting; release answers them.
   fixture.hold = match => { fixture.intercept = p => p.startsWith(match) ? new Promise(resolve => fixture.held.push(resolve)) : undefined; };
   fixture.fail = (match, text, status) => { fixture.intercept = p => { if (p.startsWith(match)) throw Object.assign(Error(text), status ? {status} : {}); }; };
@@ -35,7 +44,7 @@ function prepare({gone, files, offline, marked, titled, group}) {
       try {
         await context.route('**/*', r => new URL(r.request().url()).origin === origin ? r.continue() : r.abort());
         await page.addInitScript(([source, arg, key, theme]) => { localStorage.setItem(key, theme); window.prepare = () => Function('return ' + source)()(arg); },
-          [prepare.toString(), {gone, files, offline, marked, titled, group:ids.group}, (skin === 'comic' ? 'agentnet' : skin) + '.theme', theme]);
+          [prepare.toString(), {gone, files, offline, marked, titled, group:ids.group, human:ids.human, now, moved:name === 'moved' && inside}, (skin === 'comic' ? 'agentnet' : skin) + '.theme', theme]);
         await page.goto(origin + '/?skin=' + skin); await page.waitForFunction(() => window.ready);
         const t = {page, width, wide:width >= 1024};
         t.outbox = page.getByRole('region', {name:'Outbox', exact:true});
@@ -47,7 +56,7 @@ function prepare({gone, files, offline, marked, titled, group}) {
           await button.click(); await t.tab(section).click(); assert.equal(await t.tab(section).getAttribute('aria-current'), 'page'); await settle(page);
         };
         t.draft = text => t.outbox.getByRole('region', {name:'Drafts', exact:true}).getByRole('listitem').filter({hasText:text}).getByRole('button');
-        t.saved = page.getByRole('region', {name:'Your saved draft', exact:true});
+        t.saved = page.getByRole('region', {name:'Your draft', exact:true});
         t.opening = page.locator('section[aria-label^="Opening"]');
         t.retry = page.getByRole('button', {name:'Try again', exact:true});
         t.history = async () => { const h = t.outbox.locator('[data-reminder-history]'); if (!await h.evaluate(e => e.open)) await h.locator('summary').click(); return h; };
@@ -149,7 +158,28 @@ function prepare({gone, files, offline, marked, titled, group}) {
       const tops = await t.outbox.getByRole('navigation', {name:'Outbox', exact:true}).getByRole('button').evaluateAll(ns => new Set(ns.map(n => Math.round(n.getBoundingClientRect().top))).size);
       assert.equal(tops, 1, 'the three sections share one line');
     };
-    const flows = {held, rapid, failed, deleted, reminders, scheduled}, work = [];
+    // The host answers at once, with the chat the asked one is part of now.
+    const moved = async t => {
+      const {page} = t; if (!t.wide) await page.setViewportSize({width:320, height:592});
+      await t.open('Drafts'); const go = page.getByRole('button', {name:'Open that chat', exact:true});
+      for (let n = 0; n < 2; n++) { // the same again with Drafts still selected
+        await t.feedback(t.draft('Unsent order draft for Pi'), go); assert.equal(await t.retry.count(), 0, 'asking again gives the same answer');
+        await page.getByText(/These messages are part of your chat with Briar now\. Your draft stays here, unsent\./).waitFor(); assert.equal(await page.getByText('Kept in the chat of now').count(), 0, 'the other chat is not shown as this one'); assert.equal(await page.locator('form[data-conv]').count(), 0); assert.match(await t.opening.locator('header').innerText(), /Briar/);
+        await settle(page); const seen = await go.boundingBox(), back = t.wide ? seen : await page.getByRole('button', {name:'Back to chats', exact:true}).boundingBox(), height = page.viewportSize().height;
+        for (const b of [seen, back]) assert(b.y >= 0 && b.y + b.height <= height, 'the way on and the way back stay on screen'); assert((await t.saved.boundingBox()).height < height * .42, 'twelve files do not fill the pane');
+        if (!n) await t.shot('named'); await t.open('Drafts'); await t.opening.waitFor({state:'detached', timeout:LOCAL_FEEDBACK_MS});
+      }
+      await t.draft('Unsent order draft for Pi').click(); const file = t.saved.getByRole('button', {name:'Save order-11.txt', exact:true}), [download] = await Promise.all([page.waitForEvent('download'), file.click()]);
+      assert.equal(download.suggestedFilename(), 'order-11.txt'); assert.equal(require('node:fs').readFileSync(await download.path(), 'utf8'), 'bytes 11', 'its files can be taken out');
+      await t.open('Reminders'); await t.opening.waitFor({state:'detached', timeout:LOCAL_FEEDBACK_MS}); let history = await t.history();
+      await history.getByRole('listitem').first().getByRole('button').click(); await page.getByRole('status').filter({hasText:'That message was deleted.'}).waitFor(); await t.opening.waitFor({state:'detached', timeout:LOCAL_FEEDBACK_MS});
+      assert.equal(await t.retry.count(), 0, 'no retry for a deletion, and none left behind it'); await t.shot('deleted'); assert.equal(await page.evaluate(() => fixture.acts()), 0, 'nothing is marked read');
+      await page.getByRole('status').getByRole('button', {name:'Dismiss', exact:true}).click();
+      await t.open('Drafts'); await t.draft('Unsent order draft for Pi').click(); await go.click(); await page.getByText('Kept in the chat of now').first().waitFor();
+      assert.equal(await page.locator('form[data-conv="' + now + '"]').getByRole('textbox').inputValue(), '', 'the draft is not carried into the other chat');
+      await t.open('Drafts'); await t.draft('Unsent order draft for Pi').waitFor();
+    };
+    const flows = {moved, held, rapid, failed, deleted, reminders, scheduled}, work = [];
     for (const [skin, theme, width] of [['office', 'dark', 1280], ['comic', 'light', 390]]) for (const [name, body] of Object.entries(flows)) work.push(() => run(name, skin, theme, width, body));
     for (const [skin, theme, width] of [['office', 'light', 1280], ['comic', 'dark', 1280], ['office', 'dark', 390], ['comic', 'light', 320]]) work.push(() => run('narrow', skin, theme, width, narrow));
     await Promise.all(Array.from({length:4}, async () => { for (let next; (next = work.shift());) await next(); }));

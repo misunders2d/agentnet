@@ -1,7 +1,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const esbuild=require('../web/node_modules/esbuild');
 const source=n=>fs.readFileSync(require('node:path').join(__dirname,'../web/src/',n),'utf8');
-const jsx=(tag,props,...children)=>({tag,props:{...props,children:children.flat(Infinity).filter(x=>x!==false&&x!=null)}});
+const jsx=(tag,props,...children)=>typeof tag==='function'?tag({...props,children}):({tag,props:{...props,children:children.flat(Infinity).filter(x=>x!==false&&x!=null)}});
 const nodes=t=>t&&typeof t==='object'?[t,...(t.props?.children||[]).flatMap(nodes)]:[];
 const words=t=>t&&typeof t==='object'?(t.props?.children||[]).map(words).join(''):String(t??'');
 function load(file,globals){const context={module:{exports:{}},jsx,Fragment:'Fragment',Date,Intl,Object,Error,console,...globals};context.exports=context.module.exports;const code=esbuild.transformSync(source(file).replace(/^import[\s\S]*?from[^;]+;/gm,''),{loader:file.endsWith('tsx')?'tsx':'ts',jsxFactory:'jsx',jsxFragment:'Fragment',format:'cjs'}).code;vm.runInNewContext(code,context);return context.module.exports;}
@@ -24,7 +24,8 @@ const drain=async()=>{for(let i=0;i<8;i++)await new Promise(r=>setImmediate(r));
  ledger=holder.scheduleSaves(host,changed);
  const notices=[];const store={api,host,get:()=>({overview:{me:{address:'owner/device',fingerprint:'fixture-key'}}}),toast:(text,tone)=>notices.push({text,tone}),isActive:()=>true,beginScheduleSave:(c,a)=>ledger.begin(c,a),settleScheduleSave:(c,id,status,note)=>ledger.settle(c,id,status,note),forgetScheduleSave:(c,id)=>ledger.forget(c,id)};let props={pane,onPane:p=>{pane=p;props.pane=p;h.render();},conv:'a'.repeat(64),dm:{members:[],agents:[],guests:[],topics:[]},capture:()=>{captures++;return {draft:{...draft,files:[...draft.files]},body:draft.text};},reason:'',onSaved:a=>saved.push(a)};
  const retained=load('retained-text.ts',{...h.react,useApp:()=>store});
- const component=load('features/Composer.schedule.tsx',{...h.react,...model,...retained,...quoteCodec,maskSpoilers,dueText:d=>new Date(d).toISOString(),useApp:()=>store,useStore:(_s,select)=>select({scheduleSaves:slots,contentRevision:revision,overview:{person:{person:'person',label:'Verified Casey',state:'self'},people:[]}}),Button:'Button',Sheet:'Sheet',sendID:()=>String(++sequence).padStart(32,'0')});
+ const icons=Object.fromEntries(['ChevronDown','Clock','Paperclip','Pencil','Search','X'].map(n=>['Icon'+n,'icon'])),parts=load('features/Outbox.parts.tsx',{...icons,personName:p=>p?.label||'Someone'});
+ const component=load('features/Composer.schedule.tsx',{...icons,...parts,...h.react,...model,...retained,...quoteCodec,maskSpoilers,dueText:d=>new Date(d).toISOString(),useApp:()=>store,useStore:(_s,select)=>select({scheduleSaves:slots,contentRevision:revision,overview:{person:{person:'person',label:'Verified Casey',state:'self'},people:[]}}),Button:'Button',Sheet:'Sheet',sendID:()=>String(++sequence).padStart(32,'0')});
  const find=(tag,label)=>{const n=nodes(h.get()).find(n=>n.tag===tag&&(n.props['aria-label']===label||words(n).trim()===label));assert(n,tag+' '+label+' not found');return n;};
  const click=async label=>{const b=find('Button',label);assert(!b.props.disabled,label+' disabled');b.props.onClick();await drain();};
  h.start(()=>component.ScheduleDialogs(props));await drain();assert.equal(calls.filter(c=>c[0]==='audience').length,1);assert.equal(calls.filter(c=>c[0]==='create').length,0);
@@ -43,7 +44,7 @@ const drain=async()=>{for(let i=0;i<8;i++)await new Promise(r=>setImmediate(r));
  const capturesAfterSave=captures;
  rows.push({...rows[0],id:'old-sent',state:'sent',body:'Older queued message'},{...rows[0],id:'old-cancelled',state:'cancelled',body:'Older cancelled message'});revision++;h.render();await drain();
  const articles=()=>nodes(h.get()).filter(n=>n.tag==='article');
- assert.equal(articles().length,1,'only pending work is initially rendered');assert.equal(find('Button','Show history').props['aria-expanded'],false);assert.equal(words(find('Button','Show history')),'Show history','no count is invented before history loads');assert.equal(calls.filter(c=>c[0]==='list').at(-1)[2],false);
+ assert.equal(articles().length,1,'only pending work is initially rendered');assert.equal(find('Button','Show history').props['aria-expanded'],false);assert.equal(words(find('Button','Show history')).replace('icon',''),'History','no count is invented before history loads');assert.equal(calls.filter(c=>c[0]==='list').at(-1)[2],false);
  assert(!words(h.get()).includes('Older queued message'));assert(!words(h.get()).includes('Older cancelled message'));
  assert.equal(nodes(h.get()).filter(n=>n.tag==='time').length,1);assert.equal((words(h.get()).match(/Local timezone:/g)||[]).length,1);
  assert(!nodes(articles()[0]).some(n=>n.tag==='details'),'compact rows do not mount recipient details');
@@ -94,7 +95,7 @@ const drain=async()=>{for(let i=0;i<8;i++)await new Promise(r=>setImmediate(r));
  rows.push(...Array.from({length:200},(_,i)=>({...seed,id:'history-'+i,state:'cancelled',body:'Hidden history '+i})));
  let pageTab='outbox';const pageStore={...store,get:()=>({tab:pageTab})};
  const pageRetained=load('retained-text.ts',{...ph.react,useApp:()=>pageStore});
- const page=load('features/Composer.schedule.tsx',{...ph.react,...model,...pageRetained,...quoteCodec,maskSpoilers,useApp:()=>pageStore,useStore:(_s,select)=>select({tab:pageTab,scheduleSaves:slots,contentRevision:revision,overview:{dms:[{id:'a'.repeat(64),title:'Atlas team'},{id:'b'.repeat(64),title:'Second chat'}],people:[]},views:{}}),Button:'Button',Sheet:'Sheet',sendID:()=>{throw Error('listing allocates no send ID');}});
+ const page=load('features/Composer.schedule.tsx',{...icons,...parts,dueText:d=>new Date(d).toISOString(),...ph.react,...model,...pageRetained,...quoteCodec,maskSpoilers,useApp:()=>pageStore,useStore:(_s,select)=>select({tab:pageTab,scheduleSaves:slots,contentRevision:revision,overview:{dms:[{id:'a'.repeat(64),kind:'group',title:'Atlas team'},{id:'b'.repeat(64),kind:'group',title:'Second chat'}],people:[]},views:{}}),Button:'Button',Sheet:'Sheet',sendID:()=>{throw Error('listing allocates no send ID');}});
  ph.start(()=>page.ScheduleDialogs({page:true,pane:'list',onPane:()=>{},conv:'',reason:'',capture:()=>{throw Error('page never captures a new draft');}}));await drain();
  const pn=()=>nodes(ph.get()),pf=(tag,label)=>{const n=pn().find(n=>n.tag===tag&&(n.props['aria-label']===label||words(n).trim()===label));assert(n,tag+' '+label+' not found on Outbox');return n;};
  assert.deepEqual(calls.filter(c=>c[0]==='list').at(-1),['list','',false]);assert.equal(pn().filter(n=>n.tag==='article').length,20);assert(!pn().some(n=>n.tag==='textarea'||n.tag==='details'||n.tag==='img'||n.tag==='Sheet'));assert(!words(ph.get()).includes('Hidden history'));assert(words(ph.get()).includes('Atlas team'));assert(!words(ph.get()).includes('long text '.repeat(30)),'full bodies are not repeated in compact rows');
@@ -106,7 +107,7 @@ const drain=async()=>{for(let i=0;i<8;i++)await new Promise(r=>setImmediate(r));
  // returns the stopped row; either way the actual compact Outbox row shows the
  // latest safe reason from the refreshed list, never the earlier one.
  const stopped=rows[1],stoppedArticle=()=>{const a=pn().filter(n=>n.tag==='article').find(n=>words(n).includes('Scheduled 1 long'));assert(a,'stopped row is listed');return a;};
- const inArticle=label=>{const b=nodes(stoppedArticle()).find(n=>n.tag==='Button'&&words(n).trim()===label);assert(b,label+' in the stopped row');assert(!b.props.disabled,label+' disabled');return b;};
+ const inArticle=label=>{const b=nodes(stoppedArticle()).find(n=>n.tag==='Button'&&(n.props['aria-label']===label||words(n).trim()===label));assert(b,label+' in the stopped row');assert(!b.props.disabled,label+' disabled');return b;};
  inArticle('Edit schedule').props.onClick();await drain();
  const editor=nodes(stoppedArticle()).find(n=>n.tag==='textarea');
  editor.props.onChange({target:{value:'Unsaved edit'}});
