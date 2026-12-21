@@ -98,8 +98,9 @@ if(suite==='formatchoices'){
   try{
    denied=true;
    select();
+   const cutKeys=/Mac|iPhone|iPad/.test(navigator.platform||navigator.userAgent)?'⌘X':'Ctrl+X';
    await edit('cut-refused','Cut',()=>present(draft)&&selected()==='selected'&&
-    visibleText('Couldn’t access the clipboard here. Use Ctrl+X to cut.'),()=>present(draft)&&puts===1&&stored==='');
+    visibleText('Couldn’t access the clipboard here. Use '+cutKeys+' to cut.'),()=>present(draft)&&puts===1&&stored==='');
    denied=false;
    select();
    await edit('copy','Copy',()=>!choice('Copy')&&present(draft)&&selected()==='selected'&&puts===2&&stored==='selected');
