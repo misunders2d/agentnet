@@ -822,6 +822,21 @@ func (m *ConvMessage) DisplaySecond() int64 {
 	return cmp.Or(m.Sent, m.At)
 }
 
+// ChatActivity places a chat in the list by its newest shown turn's own time,
+// not a late arrival (MEL-952). A send dated later than its arrival counts
+// from the arrival, so no sender's clock can hold a chat at the top.
+func ChatActivity(shown []ConvMessage) int64 {
+	var newest int64
+	for i := range shown {
+		at := shown[i].DisplaySecond()
+		if shown[i].At != 0 {
+			at = min(at, shown[i].At)
+		}
+		newest = max(newest, at)
+	}
+	return newest
+}
+
 // Within a second, keep arrival order except where a reply needs its parent first.
 func sortChatDisplay(g []ConvMessage) {
 	sort.SliceStable(g, func(i, j int) bool {

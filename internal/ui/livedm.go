@@ -556,7 +556,7 @@ func (l *Live) buildChatSummary(c client.ConversationInfo, e *chatEntry, partici
 		}
 		last := shown[len(shown)-1]
 		e.title, e.last, e.lastEvent = line(shown[0]), line(last), lastEvent(last, people)
-		e.lastID, e.lastAt = previewMessageID(shown, last), time.Unix(last.At, 0)
+		e.lastID, e.lastAt = previewMessageID(shown, last), time.Unix(client.ChatActivity(shown), 0)
 	}
 	e.summaryKept = partsErr == nil && !l.viewCachesOff
 	return nil

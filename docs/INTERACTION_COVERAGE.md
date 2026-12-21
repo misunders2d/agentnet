@@ -1,5 +1,47 @@
 # Next-release interaction coverage and responsiveness
 
+## Late turns, ended helpers and chat order, December 21, 2026
+
+MEL-952. A browser device asks the relay for recent messages first, so a
+message can reach it before the invitation, consent or end it depends on.
+The daemon still replays oldest first.
+
+- **Counterpart:** the inspection recorded for MEL-941 (TDLib `03220f6b`,
+  Telegram Desktop `5ff61571`) is reused: signed send time orders messages
+  and the chat list follows the newest message's date. Signed participation
+  evidence has no Telegram counterpart; that part keeps AgentNet's existing
+  held-copy retry and adds no second queue.
+- **Late group turns:** a turn that names an assistant whose invitation or
+  consent has not come yet now waits as `proof_pending` and is read again when
+  evidence arrives. It was refused for good before. A dismissal that comes
+  before the consent it follows also waits; before, the group copy was refused
+  and the ended assistant could stay active on that device.
+- **Still refused:** output after or dated before a dismissal, a request to an
+  ended assistant, another host, another agent, an unlisted person. A new
+  invitation of the same assistant revives none of them.
+- **Recent:** a chat's place follows its newest shown turn's send time, capped
+  at its arrival so a fast sender clock cannot hold a chat on top. Direct and
+  group chats sort together. There is no pinned-chat feature to preserve.
+- **Reopening:** a new engine over the same store keeps what waits, then shows
+  each turn once, as an engine that stayed open does.
+- **Alerts:** an assistant's host may alert the device only while its verified
+  participation is active there. An assistant invited while the app was closed
+  therefore sends no push until the app has connected once.
+
+| Check | Result |
+| --- | --- |
+| `TestBrowserNewestFirstParticipation` (group and DM, 258 checks) | passes; the group part fails on `7cc6fbab` |
+| `TestBrowserRecentFollowsSignedSend`, cold reload included | passes; fails on `7cc6fbab` |
+| `TestLiveRecentFollowsSignedSend`, `TestChatActivityFollowsSignedSend` | pass |
+| `internal/hub` Notify and Push tests, `TestServiceWorker` | pass, synthetic push service |
+| Group carrier, history, receive and participation suites on real IndexedDB in Chromium | pass |
+
+Not shown by these checks: an iPhone, a locked screen, Apple's push service or
+the build the reported phone ran. A push service accepting a push does not
+prove that the phone showed it. Copies already refused on a device stay
+refused; a live copy that first arrives after its assistant was dismissed is
+still refused, and shows only through the person's own device history.
+
 ## Outbox recovery on Linux, December 21, 2026
 
 Two separate failures at v0.11.34 led to the same loading screen in

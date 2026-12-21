@@ -1058,9 +1058,17 @@ const sortChatTurns=g=>{const d=chatDepths(g);return g.sort((a,b)=>chatSent(a)==
 // Received turns take their signed send second. Local turns keep their
 // acceptance second when their queued send finishes (MEL-941). Within a
 // second, keep arrival order except where a reply needs its parent first.
+const displaySecond = m => m.copies?.length && m.at ? Math.floor(m.at / 1000) : chatSent(m);
+// chatActivity places a chat in the list by its newest shown turn's own time,
+// not a late arrival (MEL-952). A send dated later than its arrival counts
+// from the arrival, so no sender's clock can hold a chat at the top.
+const chatActivity = messages => messages.reduce((newest, m) => {
+  const sent = displaySecond(m) * 1000;
+  return Math.max(newest, m.at && Math.floor(m.at / 1000) * 1000 <= sent ? m.at : sent);
+}, 0);
 const sortChatDisplay = messages => {
   const second = new Map();
-  for (const m of messages) second.set(m, m.copies?.length && m.at ? Math.floor(m.at / 1000) : chatSent(m));
+  for (const m of messages) second.set(m, displaySecond(m));
   messages.sort((a, b) => second.get(a) - second.get(b) ||
     (a.at || 0) - (b.at || 0) ||
     String(a.lid || a.id || "").localeCompare(String(b.lid || b.id || "")));
@@ -8095,6 +8103,7 @@ export class Engine {
         if(!historyPacket)throw Object.assign(new Hold("invalid","Retired own transport needs original historical proof."),{historicalEpoch:true});
         retiredEnd=true;
       }
+      if(!p&&e.conv===conv&&e.pid===h.pid&&![e,...events.map(x=>x.e)].some(x=>["invite","scope"].includes(x.type)))throw new Hold("proof_pending","Historical PID original invitation is missing."); // its host is not known here yet (MEL-952)
       if(h.kind!=="message"||e.conv!==conv||e.pid!==h.pid||p?.person!==author.person||!p?.hashes.includes(author.roster))throw new Hold("invalid","Historical group event original author admission differs.");
       if(author.group_admission&&author.group_admission!==members.epochs.get(author.fingerprint))throw Object.assign(new Hold("invalid","Historical event original epoch changed."),{historicalEpoch:true});
       const pin=await this.groupRead(checks,"pins",author.address);if(!pin||pin.pending||pin.fingerprint!==author.fingerprint)throw new Hold("invalid","Historical event exact source key changed.");
@@ -12665,13 +12674,12 @@ export class Engine {
       dms.push({ id: view, ...(deleted.get(key) ? { frozen: deletedAccountFrozen } : {}), peer: this.personView(peer), ...(member ? {} : { members: originals.map(p => this.personView(p)) }), role: member ? "member" : participations.some(p => p.role === "human" && p.host?.address === this.address && p.host.fingerprint === this.fp) ? "human_guest" : "visitor", created: iso(c.created * 1000), mine: c.creator === this.address, count: msgs.length,
         title: msgs[0] ? line(msgs[0]) : "", last: msgs.length ? wire.topicOrganization(msgs.at(-1).topic_event)?await this.topicOrganizationNotice(c.id,msgs.at(-1).topic):line(msgs.at(-1)) : "",
         ...(msgs.length ? {last_id:previewMessageID(msgs,msgs.at(-1))} : {}),
-        last_at: iso(msgs.length ? msgs[msgs.length - 1].at : c.created * 1000),
+        last_at: iso(msgs.length ? chatActivity(msgs) : c.created * 1000),
         unread: unreadShown.length, held: heldCount,
         waiting: msgs.filter((m) => !!m.to && (m.delivery || m.state) === "waiting").length,
         guests: participations.filter((p) => p.state === "active").length, decide: 0, // who is present to help; decisions counted below
         ...(last ? { last_event: last } : {}) });
     }
-    dms.sort((a, b) => b.last_at.localeCompare(a.last_at));
     let myAgents=null; // the person's "My agents" room, also while deleted here (client.MyAgentsRoomIn): by its signed root, never its current title or members; the oldest by signed creation time, then ID (MEL-848)
     for(const g of (read.groups).filter(v=>v?.root&&v?.context&&Array.isArray(v.records))) {
       const packet=wire.parseGroupContext(g.context), conv=packet.state.conv, msgs=(await this.convMessages(conv,inbox,outbox,read));
@@ -12694,9 +12702,10 @@ export class Engine {
       const latestView = view.messages.at(-1);
       const latestText = !latestView ? "" : latestView.deleted ? "Message deleted" : latestView.edited ? (!latestView.text && (latestView.attachments || []).length ? "📎 " + latestView.attachments.map((a) => wire.safeName(a.name)).join(", ") : bodyPreview(latestView.text || "")) : latestView.event ? firstLine(latestView.event) : !latestView.body && (latestView.attachments || []).length ? "📎 " + latestView.attachments.map((a) => wire.safeName(a.name)).join(", ") : bodyPreview(latestView.body);
       const previewText=wire.topicOrganization(visible.at(-1)?.topic_event)?await this.topicOrganizationNotice(conv,visible.at(-1).topic):latestText;
-      dms.push({id:conv,kind:"group",title:packet.state.title,peer:{label:packet.state.title,address:"",state:""},members:view.members,role:view.role,frozen:view.frozen,created:iso(packet.root.created*1000),mine:packet.root.creator.address===this.address,count:visible.length,last:previewText,...(latestView?{last_id:previewMessageID(view.messages,latestView)}:{}),last_at:iso(visible.length?visible.at(-1).at:packet.root.created*1000),unread:view.messages.filter(m=>m.unread&&!m.deleted).length,held:0,waiting:visible.filter(m=>!!m.to&&["waiting","queued"].includes(m.delivery||m.state)).length,
+      dms.push({id:conv,kind:"group",title:packet.state.title,peer:{label:packet.state.title,address:"",state:""},members:view.members,role:view.role,frozen:view.frozen,created:iso(packet.root.created*1000),mine:packet.root.creator.address===this.address,count:visible.length,last:previewText,...(latestView?{last_id:previewMessageID(view.messages,latestView)}:{}),last_at:iso(visible.length?chatActivity(visible):packet.root.created*1000),unread:view.messages.filter(m=>m.unread&&!m.deleted).length,held:0,waiting:visible.filter(m=>!!m.to&&["waiting","queued"].includes(m.delivery||m.state)).length,
         guests:parts.filter(p=>p.state==="active").length,decide:0,...(last?{last_event:last}:{})});
     }
+    dms.sort((a, b) => b.last_at.localeCompare(a.last_at)); // direct and group chats together (live.go)
     for (const x of needsYou) if (x.continuation) x.continuation = await this.handledOf(x.continuation);
     // decide: a conversation's requests this person decides here (live.go
     // countDecisions); a browser runs no agent, so its items carry none.
@@ -13338,14 +13347,22 @@ export class Engine {
     if(x)await this.checkParticipationTopic(x.topic,n,checks);
     const h = n.human;
     if (!n.pid || n.pid === (h.author_pid || "")) return this.humanAuthorization(h, evidence, from, fromFP, to, toFP, false, false, historical);
-    if (!x || x.role === "human" || !x.invite || !x.host) throw new Hold("invalid", "Addressed human turn names no assistant participation.");
+    // A relay that replays newest first brings a turn before the invitation and
+    // consent it names (MEL-952): evidence still missing here waits, as
+    // externalRole and client.admitHumanTurn hold it. A wrong host or agent and
+    // an ended participation are refused for good.
+    if (x && x.role !== "human" && !x.invite) throw new Hold("proof_pending", "Addressed human turn waits for its assistant invitation.");
+    if (!x || x.role === "human" || !x.host) throw new Hold("invalid", "Addressed human turn names no assistant participation.");
+    const waits = x.state === "invited" && !x.held && !x.conflict;
     const retained = historical && x.state === "dismissed" && !x.held && !x.conflict && !!x.decision;
     const live = x.state === "active" && !x.held || retained, exact = (a, f) => x.host.address === a && x.host.fingerprint === f;
     if (n.target) {
-      if (n.target.address !== x.host.address || n.target.fingerprint !== x.host.fingerprint || (n.target.agent_id || "") !== (x.agent_id || "") || !live) throw new Hold("invalid", "Request does not name the exact active assistant.");
+      if (n.target.address !== x.host.address || n.target.fingerprint !== x.host.fingerprint || (n.target.agent_id || "") !== (x.agent_id || "") || !live && !waits) throw new Hold("invalid", "Request does not name the exact active assistant.");
+      if (!live) throw new Hold("proof_pending", "Addressed human turn waits for its assistant's consent.");
       return this.humanAuthorization(h, evidence, from, fromFP, to, toFP, false, exact(to, toFP), historical);
     }
-    if (h.author_pid || !exact(from, fromFP) || (n.agent_id || "") !== (x.agent_id || "") || !live) throw new Hold("invalid", "Assistant output is not from its exact active host.");
+    if (h.author_pid || !exact(from, fromFP) || (n.agent_id || "") !== (x.agent_id || "") || !live && !waits) throw new Hold("invalid", "Assistant output is not from its exact active host.");
+    if (!live) throw new Hold("proof_pending", "Addressed human turn waits for its assistant's consent.");
     return this.humanAuthorization(h, evidence, from, fromFP, to, toFP, true, false, historical);
   }
   async assistantOf(c, n, checks) {
@@ -13737,7 +13754,15 @@ export class Engine {
     if (n.sub === "event") {
       const ev = wire.parseEvent(n.body);
       if(members.group && member && (ev.author.address!==address || ev.author.fingerprint!==fp) && ev.type==="dismiss" && info.state==="dismissed" && !info.held && info.dismissalEvent===wire.eventJSON(ev))return;
-      if (ev.author.address !== address || ev.author.fingerprint !== fp) throw new Hold("invalid", "event is not its sending device's own");
+      // An end whose predecessor (the consent it follows) has not come yet waits
+      // for it: refused for good, it would leave an ended helper active here
+      // when a relay replays newest first (MEL-952).
+      const early = ev.type === "dismiss" && ![info.invite, info.decision, info.dismissal].includes(ev.prev);
+      const later = () => new Hold("proof_pending", "Participation end waits for the event it follows.");
+      if (ev.author.address !== address || ev.author.fingerprint !== fp) {
+        if (early && members.group && member) throw later();
+        throw new Hold("invalid", "event is not its sending device's own");
+      }
       const author = members.get(ev.author.person);
       const memberAuthor = member && author?.hashes.includes(ev.author.roster) && author.devices.some((d) => d.address === address && d.fingerprint === fp) && (!members.group || members.epochs.get(fp)===ev.author.group_admission);
       const derived=ev.parent===info.parent && !!this.guestAuthor(ev,members) && members.guestParents.get(ev.parent)?.state==="active";
@@ -13750,7 +13775,8 @@ export class Engine {
       } else if (["accept", "decline"].includes(ev.type)) {
         const p = members.hosts.get(ev.author.person) || members.get(ev.author.person);
         if (!host || ev.author.person !== info.host.person || !p?.hashes.includes(ev.author.roster) || ev.prev !== info.invite || members.group && (member ? members.epochs.get(fp)!==ev.author.group_admission : !!ev.author.group_admission)) throw new Hold("invalid", "decision is not from the exact invited host for its invite");
-      } else if ((!memberAuthor && !((info.role === "human" || info.member && info.external) && host && info.dismissalEvent === wire.eventJSON(ev))) || ![info.invite, info.decision, info.dismissal].includes(ev.prev)) throw new Hold("invalid", "only a current member or exact accepted human host ends participation");
+      } else if (early && (memberAuthor || host)) throw later();
+      else if ((!memberAuthor && !((info.role === "human" || info.member && info.external) && host && info.dismissalEvent === wire.eventJSON(ev))) || ![info.invite, info.decision, info.dismissal].includes(ev.prev)) throw new Hold("invalid", "only a current member or exact accepted human host ends participation");
       return;
     }
     if (n.sub === "excerpt") {
