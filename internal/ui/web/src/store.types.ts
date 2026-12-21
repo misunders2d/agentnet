@@ -64,6 +64,7 @@ export interface MessageLanding {
   error: string;
   legacyMiss?: boolean; // automatic retries check only the exact thread or a cached conversation
   deleted?: boolean; // target was confirmed deleted: a final answer, never looked up again
+  final?: boolean; // asking again gives the same answer: no retry is offered
   back?: Pick<State, "tab" | "section">; // the Outbox list a reminder was opened from
   returned?: boolean; // that list is shown again: only the person's own retry leaves it
 }

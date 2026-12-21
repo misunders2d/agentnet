@@ -192,7 +192,7 @@ function Loading({ o }: { o: NonNullable<Open> }) {
   // A sketch of a conversation: outlined bubbles, theirs and yours, with real contrast in both themes.
   const rows = [["w-40", false], ["w-56", true], ["w-32", false], ["w-64", false], ["w-44", true]] as const;
   return (
-    <section aria-busy={!failed} aria-label={item ? "Opening " + item.title : "Opening conversation"} className="flex min-h-0 flex-1 flex-col bg-canvas">
+    <section aria-busy={!failed} aria-label={(failed ? "" : "Opening ") + (item?.title || (failed ? "Conversation" : "conversation"))} className="flex min-h-0 flex-1 flex-col bg-canvas">
       <header className={"flex shrink-0 items-center border-b-[1.5px] border-outline bg-surface " + (wide ? "h-[76px] gap-2 px-5" : "min-h-14 gap-1 px-1")}>
         {!wide && (
           <button type="button" onClick={() => store.close()} aria-label={store.returningToReview ? "Back to Requests" : "Back to chats"} className="grid size-11 shrink-0 place-items-center rounded-full hover:bg-sunken">
@@ -202,11 +202,11 @@ function Loading({ o }: { o: NonNullable<Open> }) {
         <span className={"flex min-w-0 flex-1 items-center py-1 pr-2 " + (wide ? "gap-3" : "gap-2.5")}>
           {face}
           <span className="min-w-0">
-            {item ? <span className={"block truncate font-display font-bold leading-tight " + (wide ? "text-[22px]" : "text-[18px]")}>{item.title}</span>
+            {item || failed ? <span className={"block truncate font-display font-bold leading-tight " + (wide ? "text-[22px]" : "text-[18px]")}>{item?.title || "Conversation"}</span>
               : <span data-skeleton className="block h-4 w-36 rounded-full bg-hairline" />}
             {/* The real header's second line (presence, members, device): its words, or a sketch of them in their place. */}
             {item?.subtitle ? <span className="block truncate text-[14px] text-text-2">{item.subtitle}</span>
-              : <span className="flex h-[19px] items-center"><span className="block h-2.5 w-24 rounded-full bg-hairline" /></span>}
+              : !failed && <span className="flex h-[19px] items-center"><span className="block h-2.5 w-24 rounded-full bg-hairline" /></span>}
           </span>
         </span>
       </header>

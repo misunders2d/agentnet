@@ -8,7 +8,7 @@ const gone = id(702), files = id(703), offline = id(704), marked = id(705), titl
 const LOCAL_FEEDBACK_MS = 1100; // owner's bound for local feedback, AGENTS.md
 
 // Runs in the page before Comic mounts.
-function prepare({gone, files, offline, marked, titled, group, human, now, moved}) {
+function prepare({gone, files, offline, marked, titled, group, human, now, moved, unsure}) {
   const o = fixture.overview, message = (mid, extra) => ({id:mid, lid:mid, dir:'in', from:'briar/desktop', kind:'message', body:'', at:'2026-10-20T09:00:00Z', state:'stored', actions:[], unread:true, ...extra});
   fixture.group.messages.push(message(gone, {deleted:true}), message(files, {attachments:[{name:'plan.pdf', size:3}]}), message(offline, {body:'Read after reconnecting'}), message(titled, {body:'Reminder 00'}));
   const base = o.reminders[5]; let ago = 0; // newest first, in this order
@@ -17,10 +17,13 @@ function prepare({gone, files, offline, marked, titled, group, human, now, moved
   o.reminder_history = [past(gone, ''), past(files, ''), past(offline, 'Read after reconnecting'), past(marked, 'Words that must not show', {deleted:true, state:'cancelled'})];
   fixture.acts = () => fixture.requests.filter(r => r.path === '/api/act').length;
   fixture.held = [];
+  // What an earlier window leaves of a save it never heard back about.
+  if (unsure) localStorage.setItem('agentnet.messenger.schedule-save.default', JSON.stringify({v:1, conv:{[human]:{id:marked, conv:human, files:[]}}}));
   if (moved) {
     // Briar recovered an account: the host keeps their DMs under another id.
     const part = o.dms.find(d => d.id === human), shown = {...fixture.human, id:now, topics:[], agents:[], messages:[message(moved.message, {body:'Kept in the chat of now'}), message(gone, {deleted:true})]};
-    fixture.list = () => { o.dms = [{...part, id:now}, ...o.dms.filter(d => d !== part)]; };
+    // The list has only that id; until it catches up, it has neither.
+    o.dms = o.dms.filter(d => d !== part); fixture.list = () => { o.dms = [{...part, id:now}, ...o.dms]; };
     if (moved.listed) fixture.list();
     o.reminder_history = [past(gone, '', {conv:human}), past(moved.message, 'Kept in the chat of now', {conv:human})];
     fixture.bag.comicDrafts.drafts[human].files = Array.from({length:12}, (_, n) => { const file = new File(['bytes ' + n], 'order-' + n + '.txt', {type:'text/plain'}); return {key:'many-' + n, name:file.name, size:file.size, type:file.type, file}; });
@@ -49,7 +52,7 @@ function prepare({gone, files, offline, marked, titled, group, human, now, moved
       try {
         await context.route('**/*', r => new URL(r.request().url()).origin === origin ? r.continue() : r.abort());
         await page.addInitScript(([source, arg, key, theme]) => { localStorage.setItem(key, theme); window.prepare = () => Function('return ' + source)()(arg); },
-          [prepare.toString(), {gone, files, offline, marked, titled, group:ids.group, human:ids.human, now, moved:{moved:{message:inside, listed:true}, unlisted:{message:inside}}[name]}, (skin === 'comic' ? 'agentnet' : skin) + '.theme', theme]);
+          [prepare.toString(), {gone, files, offline, marked, titled, group:ids.group, human:ids.human, now, moved:{moved:{message:inside, listed:true}, unlisted:{message:inside}}[name], unsure:name === 'unsure'}, (skin === 'comic' ? 'agentnet' : skin) + '.theme', theme]);
         await page.goto(origin + '/?skin=' + skin); await page.waitForFunction(() => window.ready);
         const t = {page, width, wide:width >= 1024};
         t.outbox = page.getByRole('region', {name:'Outbox', exact:true});
@@ -62,7 +65,7 @@ function prepare({gone, files, offline, marked, titled, group, human, now, moved
         };
         t.draft = text => t.outbox.getByRole('region', {name:'Drafts', exact:true}).getByRole('listitem').filter({hasText:text}).getByRole('button');
         t.saved = page.getByRole('region', {name:'Your draft', exact:true});
-        t.opening = page.locator('section[aria-label^="Opening"]');
+        t.opening = page.locator('section[aria-busy]').filter({has:page.locator('header')}) // the pane of a chat that is not loaded;
         t.retry = page.getByRole('button', {name:'Try again', exact:true});
         t.history = async () => { const h = t.outbox.locator('[data-reminder-history]'); if (!await h.evaluate(e => e.open)) await h.locator('summary').click(); return h; };
         t.shot = async n => { await settle(page); await page.screenshot({path:path.join(evidence, ['workflow', name, n, skin, theme, width].join('-') + '.png')}); };
@@ -184,6 +187,8 @@ function prepare({gone, files, offline, marked, titled, group, human, now, moved
       await history.getByRole('listitem').first().getByRole('button').click(); await page.getByRole('status').filter({hasText:'That message was deleted.'}).waitFor(); await t.opening.waitFor({state:'detached', timeout:LOCAL_FEEDBACK_MS});
       assert.equal(await t.retry.count(), 0, 'no retry for a deletion, and none left behind it'); await t.shot('deleted'); assert.equal(await page.evaluate(() => fixture.acts()), 0, 'nothing is marked read');
       await page.getByRole('status').getByRole('button', {name:'Dismiss', exact:true}).click();
+      // A reminder of a message that chat holds opens there, at that message.
+      await t.open('Reminders'); history = await t.history(); await history.getByRole('button').filter({hasText:'Kept in the chat of now'}).click(); await page.locator('form[data-conv="' + now + '"]').waitFor(); await page.locator('[data-mid="' + inside + '"]').first().waitFor(); assert.equal(await page.getByRole('status').filter({hasText:/chat/}).count(), 0);
       await t.open('Drafts'); await t.draft('Unsent order draft for Pi').click(); await go.click(); await page.getByText('Kept in the chat of now').first().waitFor();
       assert.equal(await page.locator('form[data-conv="' + now + '"]').getByRole('textbox').inputValue(), '', 'the draft is not carried into the other chat');
       await t.open('Drafts'); await t.draft('Unsent order draft for Pi').waitFor();
@@ -194,15 +199,24 @@ function prepare({gone, files, offline, marked, titled, group, human, now, moved
       await t.open('Drafts'); const go = page.getByRole('button', {name:'Open that chat', exact:true}), said = page.getByText(/These messages are part of another chat now\. It isn’t in your chat list\. Your draft stays here, unsent\./);
       await t.feedback(t.draft('Unsent order draft for Pi'), said); assert.equal(await go.count(), 0, 'a chat that is not listed is not offered'); assert.equal(await t.retry.count(), 0, 'nor a retry that cannot help');
       const reads = () => page.evaluate(now => fixture.requests.filter(r => r.path.startsWith('/api/dm?') && r.path.includes(now)).length, now);
-      await page.waitForTimeout(6300); assert.equal(await page.getByText('Still opening…').count() + await t.retry.count(), 0, 'it stays final'); assert.match(await t.saved.innerText(), /Unsent order draft for Pi/); assert.equal(await reads(), 0, 'the unlisted chat is not read'); await t.shot('named');
-      await t.open('Drafts'); await t.opening.waitFor({state:'detached', timeout:LOCAL_FEEDBACK_MS}); await t.draft('Unsent order draft for Pi').click(); await said.waitFor();
+      await page.waitForTimeout(6300); assert.equal(await page.getByText('Still opening…').count() + await t.retry.count(), 0, 'it stays final'); assert.equal(await t.opening.getAttribute('aria-label'), 'Conversation', 'a final state is not named as opening'); assert.equal(await t.opening.locator('[data-skeleton]').count(), 0); assert.match(await t.saved.innerText(), /Unsent order draft for Pi/); assert.equal(await reads(), 0, 'the unlisted chat is not read'); await t.shot('named');
+      // Its reminder has no way there either, and says so for good.
+      await t.open('Reminders'); await (await t.history()).getByRole('button').filter({hasText:'Kept in the chat of now'}).click(); const notice = page.getByRole('status').filter({hasText:'This message’s chat is part of another chat now.'}); await notice.waitFor(); await t.outbox.waitFor();
+      await page.evaluate(() => fixture.push()); await page.waitForTimeout(150); assert.equal(await t.retry.count(), 0, 'no retry that cannot help'); await t.shot('reminder'); await notice.getByRole('button', {name:'Dismiss', exact:true}).click();
+      await t.open('Drafts'); await t.opening.waitFor({state:'detached', timeout:LOCAL_FEEDBACK_MS}); assert.match(await t.draft('Unsent order draft for Pi').innerText(), /Saved conversation/); await t.draft('Unsent order draft for Pi').click(); await said.waitFor();
       // An ordinary change to the chat list brings the way there; nothing opens by itself.
       await page.evaluate(() => { fixture.list(); fixture.push(); }); await go.waitFor(); await page.getByText(/part of your chat with Briar now\./).waitFor();
       assert.equal(await page.locator('form[data-conv]').count(), 0); assert.equal(await page.evaluate(() => fixture.acts()), 0); assert.equal(await page.getByRole('alert').count(), 0);
       await go.click(); await page.getByText('Kept in the chat of now').first().waitFor(); assert.equal(await page.locator('form[data-conv="' + now + '"]').getByRole('textbox').inputValue(), '', 'the draft is not carried over');
       await t.open('Drafts'); await t.draft('Unsent order draft for Pi').waitFor();
     };
-    const flows = {moved, unlisted, held, rapid, failed, deleted, reminders, scheduled}, work = [];
+    // Closing the review of an unconfirmed save returns to its button, in Outbox too.
+    const unsure = async t => {
+      const {page} = t; await t.open('Scheduled'); const review = t.outbox.getByRole('button', {name:'Review save', exact:true}); await review.focus(); await page.keyboard.press('Enter');
+      const sheet = page.getByRole('dialog', {name:'Schedule message', exact:true}); await sheet.waitFor(); await settle(page); await t.shot('review'); await page.keyboard.press('Escape'); await sheet.waitFor({state:'detached'}); await settle(page);
+      assert.equal(await review.evaluate(e => e.getRootNode().activeElement === e), true, 'the cursor returns to Review save');
+    };
+    const flows = {unsure, moved, unlisted, held, rapid, failed, deleted, reminders, scheduled}, work = [];
     for (const [skin, theme, width] of [['office', 'dark', 1280], ['comic', 'light', 390]]) for (const [name, body] of Object.entries(flows)) work.push(() => run(name, skin, theme, width, body));
     for (const [skin, theme, width] of [['office', 'light', 1280], ['comic', 'dark', 1280], ['office', 'dark', 390], ['comic', 'light', 320]]) work.push(() => run('narrow', skin, theme, width, narrow));
     await Promise.all(Array.from({length:4}, async () => { for (let next; (next = work.shift());) await next(); }));

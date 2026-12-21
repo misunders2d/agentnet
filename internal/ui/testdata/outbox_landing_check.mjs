@@ -29,7 +29,7 @@ function fixture() {
       return {};
     } };
   // hold queues one request for id; the returned function answers it.
-  f.hold = (id, error) => { let done; const p = new Promise((resolve, reject) => { done = () => error ? reject(Error(error)) : resolve(); }); p.catch(() => {}); (gates.get(id) || gates.set(id, []).get(id)).push(p); return done; };
+  f.hold = (id, error) => { let done; const p = new Promise((resolve, reject) => { done = () => error ? reject(error instanceof Error ? error : Error(error)) : resolve(); }); p.catch(() => {}); (gates.get(id) || gates.set(id, []).get(id)).push(p); return done; };
   f.store = new (loadComicStore({ ...env, brand: { storage: 'agentnet.messenger' } }))(host);
   f.change = async () => { listener({ type: 'change', seq: ++seq }); await tick(); };
   f.reconnect = async () => { await f.store.recover([0]); await tick(); };
@@ -66,6 +66,26 @@ await check('a failed chat is not kept behind Outbox; a loaded one is', async (f
   f.views.delete(a); await s.open({ kind: 'dm', id: a }); assert.equal(s.get().failedOpen.id, a);
   s.showTab('outbox'); assert.equal(s.get().open, null); assert.equal(s.get().failedOpen, null);
   await s.open({ kind: 'dm', id: b }); s.showTab('outbox', 'reminders'); assert.equal(s.get().open.id, b);
+});
+await check('a confirmed missing conversation retires a prefetched editor but a temporary outage does not', async (f, s) => {
+  const o = { kind: 'thread', id: agent };
+  f.threads.set(agent, { id: agent, peer: from.from, messages: [f.message(agent)] });
+  s.setDraft(agent, { text }); await s.prefetch(o);
+  assert.equal(s.get().views[agent].id, agent);
+  f.hold(agent, 'Offline')(); await s.open(o);
+  assert.equal(s.get().thread.id, agent, 'offline keeps the last usable view');
+  s.showTab('outbox', 'drafts');
+  f.hold(agent, Object.assign(Error('Missing thread'), { status: 404 }))(); await s.open(o);
+  assert.equal(s.get().thread?.id, undefined, 'the host no longer has this thread');
+  assert.equal(s.get().views[agent], undefined); assert.equal(s.get().goneOpen, true);
+  assert.equal(s.get().failedOpen, s.get().open); assert.equal(s.draft(agent).text, text);
+});
+await check('an older not-found cannot evict a newer chat', async (f, s) => {
+  await s.open({ kind: 'dm', id: a });
+  const o = s.get().open, release = f.hold(a, Object.assign(Error('Gone'), { status: 404 }));
+  const first = s.loadOpen(o, true); await tick(); await s.loadOpen(o, true); release(); await first;
+  assert.equal(s.get().dm.id, a); assert.equal(s.get().views[a].id, a); assert.equal(s.get().failedOpen, null);
+  assert.equal(s.get().toasts.length, 0);
 });
 await check('a deleted reminder returns to its list and is final', async (f, s) => {
   f.views.get(b).messages.push(f.message(mid, { deleted: true, body: '' }));
@@ -142,6 +162,16 @@ await check('a chat that is part of another now is never shown, kept or read as 
   assert.equal(s.draft(a).text, text); assert.equal(s.draft(a).files[0].name, 'order.pdf'); assert.equal(s.draft(b).text, '', 'the draft is not retargeted');
   assert.equal(f.reads(), before, 'nothing in either chat is marked read');
   await s.open({ kind: 'dm', id: s.get().movedOpen }); assert.equal(s.get().dm.id, b); assert.equal(s.draft(b).text, ''); assert.equal(s.draft(a).text, text);
+});
+await check('a reminder of a moved chat opens only in the listed chat that holds that message', async (f, s) => {
+  f.views.get(b).messages.push(f.message(mid)); moves(f, a, b);
+  s.showTab('outbox', 'reminders'); await s.openMessage(mid, { conv: a }, from);
+  assert.equal(s.get().tab, 'chats'); assert.equal(s.get().open.id, b); assert.equal(s.get().open.focus, mid); assert.equal(s.get().dm.id, b); assert.equal(s.get().messageLanding, null); assert.equal(s.get().views[a], undefined);
+  // Not in it, or not in the chat list: a final answer in the list it came from.
+  const final = async id => { s.showTab('outbox', 'reminders'); const before = f.reads(); await s.openMessage(id, { conv: a }, from); outbox(s, 'reminders');
+    const landing = s.get().messageLanding; assert.match(landing.error, /part of another chat now/); assert.equal(landing.final, true); assert.equal(landing.busy, false); assert.equal(f.reads(), before); s.dismissMessageLanding(); };
+  await final(other);
+  s.set({ overview: { ...s.get().overview, dms: s.get().overview.dms.filter(d => d.id !== b) } }); await final(mid);
 });
 await check('a chat that becomes part of another while it is open closes its composer', async (f, s) => {
   await s.open({ kind: 'dm', id: a }); s.setDraft(a, { text }); assert.equal(s.get().dm.id, a);

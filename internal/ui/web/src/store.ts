@@ -17,7 +17,7 @@ import { skin as brand } from "./skin/brand";
 import { share } from "./structural";
 import { scheduleSaves, type ScheduleSave } from "./schedule-saves";
 import { chatPreferences } from "./chat-preferences";
-import { MovedChat, deletedMessage, exactLanding, failedLanding, failedOpen, leaveUnloaded, nothingOpen, readView, startLanding } from "./exact-landing";
+import { checkMoved, deletedMessage, exactLanding, failedLanding, failedOpen, leaveUnloaded, nothingOpen, readView, startLanding } from "./exact-landing";
 import { clearScheduledDraft, type ScheduleAttempt } from "./features/Composer.schedule-model";
 import { replyText } from "./reply-quote.mjs";
 import { canRetireMessageChange, messageChangeKey, messageVersion, messageMatches, changeConfirmed, presentMessage, queuedRev, type MessageChange } from "./message-changes";
@@ -1896,7 +1896,7 @@ export class Store {
         run.manual = false;
         this.set({ messageLanding: { ...this.state.messageLanding!, opening: !pendingAutomatic && !!run.target.reminder, busy: true, error: "" } });
         try { await this.resolveMessageLanding(run.target, current, pendingAutomatic); }
-        catch (e) { if (current()) this.set(failedLanding(this.state, errorText(e), e === deletedMessage)); }
+        catch (e) { if (current()) this.set(failedLanding(this.state, errorText(e), e)); }
       } while (current() && run.again && !this.state.messageLanding?.deleted);
     }).finally(() => { if (this.messageRefresh === run) this.messageRefresh = null; });
     this.messageRefresh = run;
@@ -1926,7 +1926,7 @@ export class Store {
       view = refreshedContext && cached ? cached : await this.api.dm(context.conv);
       if (!current()) return;
       if (deletedIn(view)) throw deletedMessage; // that exact message, also when its chat is part of another now
-      if (view.id !== context.conv || (view as T.DMThread).frozen || !contains(view)) { showContext(view); throw new Error("The notified message is not available in this chat. Try again after reconnecting."); }
+      if (view.id !== context.conv) checkMoved(this.state, view, contains(view)); else if ((view as T.DMThread).frozen || !contains(view)) { showContext(view); throw new Error("The notified message is not available in this chat. Try again after reconnecting."); }
     } else if (!view) {
       try { const v = await this.api.thread(id); if ((v.id === id || target.reminder && v.topic?.id === v.id) && contains(v)) { view = v; kind = "thread"; } else if (v.id === id && deletedIn(v)) deletedTarget = true; }
       catch { /* A conversation message or legacy tap: search chats below. */ }
@@ -2047,7 +2047,7 @@ export class Store {
       return applied;
     } catch (e) {
       const groupPending = o.kind === "dm" && e !== null && typeof e === "object" && "code" in e && e.code === "group_context_pending";
-      if ((groupPending || e instanceof MovedChat && this.latestFetch.has(o.id)) && this.latestFetch.get(o.id) !== request) return false;
+      if ((groupPending || this.latestFetch.has(o.id)) && this.latestFetch.get(o.id) !== request) return false;
       if (!this.fetching.has(o.id) && !this.state.views[o.id]) this.latestFetch.delete(o.id);
       if (!wanted()) return false;
       const said = this.state.failedOpen === o; // later changes read it again: say it once
