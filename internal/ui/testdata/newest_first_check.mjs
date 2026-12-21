@@ -18,7 +18,9 @@ const setup=async group=>{
   // The others learn the phone from alice's signed person record.
   const {records}=await (await a.fetch('https://synthetic.invalid/v1/persons/'+a.me.person+'/chain?after=-1')).json(),steps=await Promise.all(records.map(r=>wire.parseRoster(r)));
   for(const e of [b,host]){const n=await e.personRecord(steps,'pinned',await e.store.get('persons',a.me.person));await e.store.write([{s:'persons',k:n.person,v:n}]);await e.pinDevices(n);}
-  const settle=async()=>{for(let i=0;i<3;i++)for(const e of [a,b,host]){await w.drain(e);await e.retryHeld();}};
+  // Each engine receives a post once after setup; what waits is its own retry.
+  const got=new Set();let once=false;
+  const settle=async()=>{for(let i=0;i<3;i++)for(const e of [a,b,host]){await w.drain(e,env=>!once||!got.has(env.id)&&got.add(env.id));await e.retryHeld();}};
   let conv=w.conv;
   if(group){
     conv=await a.createGroup('Loop');
@@ -26,7 +28,7 @@ const setup=async group=>{
     if(a.recoveringGroups)await a.recoveringGroups;await a.recoverGroupIntents();
   } else await a.sendDM({conv,body:'hello'});
   await settle();await w.drain(phone);await phone.retryHeld();await w.drain(phone);await settle();
-  const seen=new Set();
+  once=true;const seen=new Set();
   // take: the copies the engines have sealed for the phone since the last look.
   const take=async()=>{
     for(const s of w.users)for(const r of await s.store.all('outbox'))if(r.to===phone.address&&['queued','waiting'].includes(r.state))await s.post(r);
@@ -53,6 +55,12 @@ const setup=async group=>{
     await host.sendExternal(await chat(host),{kind:'answer',agent_id:agent.id,pid,reply_to:asked.lid,body,...(human?{human}:{})},(await host.agentConv(pid)).info);
   });
   const deliver=async list=>{for(const m of list){clock+=50;await phone.onMessage(m.raw);await phone.retryHeld();}};
+  // history: what our own computer discloses to this phone about one helper.
+  const history=async (pid,events=false)=>{
+    const dev=a.me.devices.find(d=>d.address===phone.address),mine=[...await a.store.all('inbox'),...await a.store.all('outbox')].filter((m,i,all)=>m.conv===conv&&(events?m.sub==='event':!m.sub)&&!m.control&&m.pid===pid&&all.findIndex(o=>o.lid===m.lid)===i);
+    for(const m of mine){const r=await a.historyCopy(dev,await chat(a),a.itemOf(m,!!m.to));await a.store.write([{s:'outbox',k:r.id,v:{...r,recipient_fp:dev.fingerprint}}]);}
+    return (await take()).filter(m=>m.n.sub==='history');
+  };
   // settled: every un-awaited look the engine started is over too.
   const settled=async()=>{for(let i=0;i<3;i++){await phone.retryHeld();await phone.retryPendingReceives();await new Promise(r=>setTimeout(r,55));}};
   const shown=async()=>(await phone.convMessages(conv,await phone.store.all('inbox'),await phone.store.all('outbox'))).filter(m=>!m.sub&&m.body!=='hello');
@@ -65,7 +73,7 @@ const setup=async group=>{
   };
   const alerts=async()=>(await phone.notifySenders(await phone.notifyState())).some(s=>s.address===host.address&&s.fingerprint===host.fp);
   let pid='';
-  return {w,a,b,host,agent,phone,conv,chat,take,invite,accept,ask,answer,deliver,settled,shown,held,settle,step,state,reopen,alerts,use:v=>pid=v};
+  return {w,a,b,host,agent,phone,conv,chat,take,history,invite,accept,ask,answer,deliver,settled,shown,held,settle,step,state,reopen,alerts,use:v=>pid=v};
 };
 
 for(const group of [true,false]) {
@@ -97,9 +105,7 @@ for(const group of [true,false]) {
   check((await phone.store.all('held')).length===0,where+'no notice stays behind');
   // 2. The same logical turns again: redelivery and our own computer's history.
   await x.deliver(turns);await x.settled();await once('redelivered');
-  const dev=a.me.devices.find(d=>d.address===phone.address),mine=[...await a.store.all('inbox'),...await a.store.all('outbox')].filter((m,i,all)=>m.conv===conv&&!m.sub&&!m.control&&m.pid===pid&&all.findIndex(o=>o.lid===m.lid)===i);
-  for(const m of mine){const r=await a.historyCopy(dev,await x.chat(a),a.itemOf(m,!!m.to));await a.store.write([{s:'outbox',k:r.id,v:{...r,recipient_fp:dev.fingerprint}}]);}
-  const history=(await x.take()).filter(m=>m.n.sub==='history');check(history.length>=4,where+'our computer sealed its history, got '+history.map(m=>JSON.parse(m.n.body).kind)+' of '+mine.map(m=>m.kind+m.state));
+  const history=await x.history(pid);check(history.length>=4,where+'our computer sealed its history, got '+history.length);
   await x.deliver(history);await x.settled();await once('history came');
   // 3. Nothing runs again: this device keeps inert copies and asks nobody.
   check((await phone.store.all('inbox')).every(m=>!['conv_held','held','agent_waiting','running'].includes(m.state)),where+'no copy here is a job');
@@ -148,5 +154,44 @@ for(const group of [true,false]) {
   check(await x.held(orphan)==='proof_pending',where+'an unknown participation keeps waiting');
   const rows=await x.shown();
   check(!rows.some(m=>/^refused/.test(m.body))&&rows.length===shownBefore+2,where+'no refused turn shows, got '+JSON.stringify(rows.map(m=>m.body)));
+
+  // 6. A helper invited, used and ended while this phone was away: the end,
+  // the turns, the consent, then the invitation. The end always wins. A live
+  // turn read after it is refused, as its date is only the sender's claim, so
+  // which of them show depends on the retry order; our own computer's history
+  // then shows each one once.
+  await x.step(()=>a.dismissAgent(again));await x.deliver(await x.take());await x.settled();
+  const store=phone.store,after=store.after.bind(store);
+  for(const endFirst of [true,false]) {
+    const when=where+(endFirst?'the end is read first: ':'the turns are read first: '),gone=x.use(await x.invite());await x.accept(gone);
+    const mark=(await x.shown()).length,said=[endFirst+' our question',endFirst+' its answer',endFirst+' their question',endFirst+' their answer'];
+    const one=await x.ask(a,gone,said[0]);await x.answer(a,gone,one,said[1]);const two=await x.ask(b,gone,said[2]);await x.answer(b,gone,two,said[3]);
+    const sent=await x.take();await x.step(()=>a.dismissAgent(gone));const over=(await x.take()).filter(m=>m.event),ids=new Set(over.map(m=>m.env.id));
+    store.after=async(s,...rest)=>{const rows=await after(s,...rest);return s==='held'?rows.sort((l,r)=>(ids.has(l.id)-ids.has(r.id))*(endFirst?-1:1)):rows;};
+    const type=t=>sent.filter(m=>m.event?.type===t);
+    await x.deliver([...over,...sent.filter(m=>!m.n.sub).reverse(),...type('accept'),...type('invite'),...type('scope')]);await x.settled();
+    check(await x.state()==='dismissed',when+'the helper is ended here, got '+await x.state());
+    const live=(await x.shown()).slice(mark).map(m=>m.body);
+    check(live.every(v=>said.includes(v))&&new Set(live).size===live.length,when+'no turn shows twice, got '+live);
+    await x.deliver(await x.history(gone));await x.settled();
+    const all=(await x.shown()).slice(mark).map(m=>m.body);
+    check(JSON.stringify(all)===JSON.stringify(said),when+'our own history shows each turn once in signed order, got '+all);
+    check(await x.state()==='dismissed'&&!await x.alerts(),when+'history revives nothing');
+    check((await store.all('inbox')).every(m=>!['conv_held','held','agent_waiting','running'].includes(m.state)),when+'no copy is a job');
+  }
+  store.after=after;
+
+  // 7. Another phone that saw nothing live and never met this host: our own
+  // computer's history can bring the end and the consent before the invitation.
+  const y=await setup(group),past=y.use(await y.invite());await y.accept(past);await y.take();await y.step(()=>y.a.dismissAgent(past));await y.take();
+  const told=await y.history(past,true),kind=m=>wire.parseEvent(JSON.parse(m.n.body).body).type,rank={dismiss:0,accept:1,invite:2,scope:3};
+  told.sort((l,r)=>rank[kind(l)]-rank[kind(r)]);
+  const late=told.filter(m=>kind(m)==='dismiss'),consent=told.find(m=>kind(m)==='accept'),rest=told.filter(m=>m!==consent&&!late.includes(m));
+  check(late.length&&consent&&rest.some(m=>kind(m)==='invite'),where+'our computer disclosed each event, got '+told.map(kind));
+  await y.deliver([...late,consent]);const waiting=await y.held(consent);
+  check(waiting==='proof_pending',where+'a consent told before its invitation waits, got '+(waiting||'admitted'));
+  await y.deliver(rest);await y.settled();
+  const left=await Promise.all(told.map(y.held));
+  check(await y.state()==='dismissed'&&left.every(v=>!v),where+'told history ends the helper here, got '+await y.state()+' '+left);
 }
 console.log(JSON.stringify({ok:true,checks}));
