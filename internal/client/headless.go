@@ -1033,7 +1033,7 @@ func (e *decisionRefused) Error() string { return e.why }
 // naming the decision and echoing exactly what it named (report, attempt),
 // with the request's resulting state; never the request's execution state
 // for others.
-func (a *Agent) answerDecision(ctx context.Context, to string, in envelope.Inner, d envelope.Decision, state, refused string) {
+func (a *Agent) answerDecision(_ context.Context, to string, in envelope.Inner, d envelope.Decision, state, refused string) {
 	if state == "" {
 		state = "not_run" // nothing known to the operator; the refusal says why
 	} else if public, _, ok := statusOf(state); ok {
@@ -1041,8 +1041,11 @@ func (a *Agent) answerDecision(ctx context.Context, to string, in envelope.Inner
 	} else {
 		state = "answered"
 	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	// Answer off the reader, under the same lifetime as outgoing messages.
+	a.queued.Lock()
+	defer a.queued.Unlock()
+	a.queued.launchLocked(func(lifetime context.Context) {
+		ctx, cancel := context.WithTimeout(lifetime, 20*time.Second)
 		defer cancel()
 		ref := ControlRef{ID: in.Ref.ID, Fingerprint: in.Ref.Fingerprint}
 		n, _ := a.store.nextCounter(ref, envelope.SubStatus, "")
@@ -1050,7 +1053,7 @@ func (a *Agent) answerDecision(ctx context.Context, to string, in envelope.Inner
 		if err := a.sendControlTo(ctx, to, ref, envelope.SubStatus, string(body)); err != nil {
 			a.Logf("answer to decision %s not sent to %s: %v", in.ID, to, err)
 		}
-	}()
+	})
 }
 
 // sendControlTo sends one device-scoped control straight to address (a

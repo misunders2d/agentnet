@@ -114,6 +114,19 @@ func (q *queuedSends) wakeAll() {
 		}
 	}
 }
+
+// launchLocked registers a send with Close before releasing the lock.
+// The initiating request can end while it runs, but the store cannot.
+func (q *queuedSends) launchLocked(send func(context.Context)) {
+	if q.closed {
+		return
+	}
+	if q.ctx == nil {
+		q.ctx, q.cancel = context.WithCancel(context.Background())
+	}
+	q.wg.Go(func() { send(q.ctx) })
+}
+
 func (q *queuedSends) stop() {
 	q.Lock()
 	q.closed = true
@@ -766,15 +779,10 @@ func (a *Agent) startQueuedWorker(conv string) {
 	if q.workers == nil {
 		q.workers = map[string]chan struct{}{}
 		q.lanes = make(chan struct{}, queuedAttemptLanes)
-		q.ctx, q.cancel = context.WithCancel(context.Background())
 	}
 	wake := make(chan struct{}, 1)
 	q.workers[conv] = wake
-	q.wg.Add(1)
-	go func() {
-		defer q.wg.Done()
-		a.queuedWorker(q.ctx, conv, wake)
-	}()
+	q.launchLocked(func(ctx context.Context) { a.queuedWorker(ctx, conv, wake) })
 }
 
 // One conversation's messages leave in the order they were accepted. A message

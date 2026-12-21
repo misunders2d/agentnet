@@ -1,12 +1,45 @@
 package client
 
 import (
+	"context"
+	"net/http"
 	"reflect"
 	"testing"
 
 	"github.com/misunders2d/agentnet/internal/envelope"
 	"github.com/misunders2d/agentnet/internal/protocol"
 )
+
+func TestCloseJoinsOperatorDecisionAnswer(t *testing.T) {
+	w := newWorld(t, "")
+	started, stopped, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	defer close(release)
+	w.bob.hub.http.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		close(started)
+		select {
+		case <-r.Context().Done():
+			close(stopped)
+		case <-release:
+		}
+		return nil, context.Canceled
+	})
+	in := envelope.Inner{ID: protocol.NewID(), Ref: &envelope.Ref{ID: protocol.NewID()}}
+	ctx := tctx(t)
+	w.bob.answerDecision(ctx, w.alice.Address, in, envelope.Decision{}, stateHeld, "")
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("decision answer never started")
+	}
+	if err := w.bob.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-stopped:
+	default:
+		t.Fatal("Close released the store with a decision answer still running")
+	}
+}
 
 func TestOperatorReportReplyQueuedRetryKeepsExactDecision(t *testing.T) {
 	w := newWorld(t, "")
