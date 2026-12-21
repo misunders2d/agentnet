@@ -1157,6 +1157,7 @@ export interface ReminderHistoryView {
   conv?: string;
   from: string;
   title: string;
+  deleted?: boolean;
   due: string;
   state: string;
   ended: string;

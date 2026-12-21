@@ -724,7 +724,14 @@ types are the Go structs in `internal/ui/*.go`, generated into
   presentation: an older local preview must yield to a newer generation, even
   with the same due time. Treat this pair as opaque; it grants no authority.
   Older hosts without it require conservative reconciliation against the
-  overview sequence. POST
+  overview sequence.
+  The optional `overview.reminder_history[]` lists ended reminders, newest
+  first, with `{message, conv?, from, title, due, state, ended, deleted?}`.
+  When `deleted` is true, keep the history entry, suppress its title and
+  offer no link or retry for the original. An empty title alone can also
+  mean an attachment or a missing local copy. Allow opening such entries
+  and handle a deletion learned during the read.
+  POST
   `/api/remind` `{id, due}` (unix seconds, in the future) sets or moves the
   reminder on a message stored here, received or sent; `/api/remind/done`
   and `/api/remind/cancel` `{id}` end it. Their existing `{note}` result may add

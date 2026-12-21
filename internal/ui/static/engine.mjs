@@ -2926,7 +2926,7 @@ export class Engine {
       if(rows.length>=limit)break;
       const original=await this.reminderOriginalExact(m);if(!original)continue;
       const times=markTimes(m),shown=await this.exactShownBody(original),title=shown.deleted?"":bodyPreview(shown.body);
-      rows.push({message:original.id,conv:m.conv||undefined,from:original.to?this.address:original.from,title,due:times.due,state:m.state,updated:times.updated,ended:times.updated,revision:m.revision}); // ended: the Go view's name (ReminderHistoryView)
+      rows.push({message:original.id,conv:m.conv||undefined,from:original.to?this.address:original.from,title,...(shown.deleted?{deleted:true}:{}),due:times.due,state:m.state,updated:times.updated,ended:times.updated,revision:m.revision}); // ended: the Go view's name (ReminderHistoryView)
     }
     return rows;
   }
