@@ -1,6 +1,6 @@
 // Desktop app controls and an injected Android notification bridge.
 // Neither callback talks to an installer, a command, or the operating system.
-const notifyCalls={check:0,update:0,replace:0,connection:0};
+const notifyCalls={check:0,update:0,replace:0,connection:0,alerts:0,background:0};
 const notifyAttempt=async(name)=>{
  const attempt=++notifyCalls[name];
  await pause(writeDelay||110);
@@ -11,6 +11,8 @@ host.android={
  onVisibility:()=>()=>{},
  visible:()=>true,
  notificationStatus:async()=>({granted:true,app_granted:true}),
+ notificationSettings:async()=>{await notifyAttempt('alerts');return{opened:true};},
+ connectionSettings:async()=>{await notifyAttempt('background');return{opened:true};},
  connection:async()=>({enabled:notifyConnected,badging:true}),
  setConnection:async enabled=>{
   assert(enabled===true,'exact background connection choice');
@@ -37,6 +39,19 @@ if(host.platform==='daemon'){
 
 // --- actions ---
 await settings('Notifications');
+for(const [kind,name,reason] of [
+ ['alerts','Android notification settings','Chat activity channel'],
+ ['background','Background notification settings','Background connection notification category'],
+]){
+ for(const [attempt,id] of [[1,'refused'],[2,'retry']]){
+  await until(()=>control(name),'native settings shortcut '+name);
+  control(name).scrollIntoView({block:'center'});await frame();
+  await tap('notifychoices.'+kind+'-'+id,control(name),
+   brief(()=>control('Opening '+name+'…')?.disabled===true&&notifyCalls[kind]===attempt&&!visibleText(reason)),
+   'only the selected Android shortcut shows a pending request',
+   ()=>notifyCalls[kind]===attempt&&control(name)?.disabled===false&&visibleText(reason)===(attempt===1));
+ }
+}
 const connection=()=>active('[role="switch"][aria-label="Background connection"]');
 const connectionReady=checked=>connection()?.getAttribute('aria-checked')===String(checked)&&
  !connection().disabled&&connection().getAttribute('aria-disabled')!=='true';

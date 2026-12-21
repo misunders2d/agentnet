@@ -102,6 +102,21 @@ function Typing() {
   );
 }
 
+function AndroidSettingsButton({ label, open, failure }: { label: string; open: () => Promise<{ opened: boolean }>; failure: string }) {
+  const [state, setState] = useState<"idle" | "opening" | "failed">("idle");
+  const show = async () => {
+    setState("opening");
+    try { setState((await open()).opened ? "idle" : "failed"); }
+    catch { setState("failed"); }
+  };
+  return <>
+    <button type="button" className="mt-2 rounded-lg border border-hairline px-3 py-2 font-semibold" disabled={state === "opening"} onClick={() => void show()}>
+      {state === "opening" ? "Opening " + label + "…" : label}
+    </button>
+    {state === "failed" && <p role="alert" className="mt-2 text-danger">{failure}</p>}
+  </>;
+}
+
 function NotifyBody({ n }: { n: T.NotifyView }) {
   const store = useApp();
   const [busy, setBusy] = useState(false);
@@ -118,10 +133,10 @@ function NotifyBody({ n }: { n: T.NotifyView }) {
   const blocked = android ? nativeGranted === false : !n.native && permission() === "denied";
   const channel = nativeStatus?.channel;
   const channelQuiet = channel && channel.importance > 0 && (channel.importance < 3 || !channel.sound || !channel.vibration);
-  const openAndroidSettings = async () => {
-    if (!android?.notificationSettings) return;
-    try { await android.notificationSettings(); }
-    catch { store.toast("Android notification settings could not open. Open AgentNet’s Chat activity channel in Android settings.", "error"); }
+  const check = async () => {
+    setBusy(true);
+    try { await store.refetch(); }
+    finally { setBusy(false); }
   };
 
   // Turning on asks the browser first, from this click: its own question
@@ -184,10 +199,13 @@ function NotifyBody({ n }: { n: T.NotifyView }) {
           {!channel.vibration ? "Chat activity vibration is off in Android. " : ""}
           Keep this choice or change it in Android notification settings. Android’s sound mode and Do Not Disturb also control alerts.
         </Hint>}
-        {android?.notificationSettings && <button type="button" className="mt-3 rounded-lg border border-hairline px-3 py-2 font-semibold" onClick={() => void openAndroidSettings()}>Android notification settings</button>}
+        {android?.notificationSettings && <AndroidSettingsButton label="Android notification settings" open={android.notificationSettings}
+          failure="Android notification settings could not open. Open AgentNet’s Chat activity channel in Android settings." />}
         {n.pending && <Hint className="mt-3">Your server is told about this change when this page reconnects.</Hint>}
         {intent && <p role="status" className="mt-3 text-sm text-muted">{intent.phase === "permission" ? "Waiting for notification permission…" : intent.phase === "checking" ? "Notification preference saved; checking current state…" : "Saving notification preference…"}</p>}
-        {intent?.phase === "checking" && <button type="button" className="mt-2 underline" onClick={() => void store.refetch()}>Check notification status</button>}
+        {intent?.phase === "checking" && <button type="button" className="mt-2 underline" disabled={busy} onClick={() => void check()}>
+          {busy ? "Checking notification status…" : "Check notification status"}
+        </button>}
       </Card>
       <NotificationPreviewControl n={shown} busy={busy || !!intent} onChange={value => void preview(value)} />
       {n.sound && <WindowsNotificationSound />}
@@ -257,10 +275,6 @@ function AndroidConnection() {
       if (write.current === work) { write.current = null; setPending(null); refreshCurrent.current?.(); }
     }
   };
-  const settings = async () => {
-    try { await android.connectionSettings?.(); }
-    catch { setError("Open AgentNet’s Background connection notification category in Android settings."); }
-  };
   return <section className="mt-6"><GroupLabel>Connection</GroupLabel><Card className="p-4">
     <div className="flex items-center gap-3"><div className="min-w-0 flex-1">
       <p className="font-semibold">Stay connected in the background</p>
@@ -269,7 +283,8 @@ function AndroidConnection() {
     {pending !== null && <p role="status" className="mt-2 text-sm text-muted">Changing background connection…</p>}
     {badging && <div className="mt-3">
       <Hint>Android allows the background connection to show a notification dot. Change this category’s dot or visibility in Android settings; keep Chat activity enabled for message alerts.</Hint>
-      {android.connectionSettings && <button type="button" className="mt-2 rounded-lg border border-hairline px-3 py-2 font-semibold" onClick={() => void settings()}>Background notification settings</button>}
+      {android.connectionSettings && <AndroidSettingsButton label="Background notification settings" open={android.connectionSettings}
+        failure="Open AgentNet’s Background connection notification category in Android settings." />}
     </div>}
     {error && <p role="alert" className="mt-2 text-danger">{error}</p>}
   </Card></section>;

@@ -1,5 +1,27 @@
 # Next-release interaction coverage and responsiveness
 
+## Gallery, edit conflicts and Android settings, December 21, 2026
+
+The gallery used to offer Install or Update again after the host stored
+the package. It now applies the host's local catalog ID to that card
+before refreshing the list. A previous read cannot reverse that result.
+Using the skin still requires separate confirmation. Android notification
+shortcuts show which settings page is opening and offer manual directions
+on refusal. An explicit status check acknowledges the tap while storage
+is busy, without repeating the notification preference write. These
+follow the pending and reconciliation sequence from Telegram Web A
+`f67a408` and reuse the host gallery and Android callbacks.
+
+Chromium with real input, 320, 360, 390 and 1440 px, normal and 10×
+history, ordinary and delayed responses. The 224 gallery actions showed
+feedback within 16 ms, the 176 edit actions within 19.7 ms and the 256
+notification and app actions within 12.8 ms. Simulated final results
+took up to 1,211.4 ms. The edit case checks an intervening revision,
+reload without losing text, refusal, then cancel without a second write.
+`TestNotificationChangesRendered` covers a held status check.
+`TestAndroidComicRendered` and `TestSkinGalleryRendered` cover the host
+calls and skin selection. Synthetic callbacks do not open OS settings.
+
 ## Default agent and working folder, December 21, 2026
 
 Settings used to drop the confirmed folder and wait for another read.

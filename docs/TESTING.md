@@ -165,6 +165,7 @@ are unchanged.
 - Use filechoices for held audio reads, cancellation, replay, and an attachment request with refusal and retry. The media suite uses its selected decoder for both a chat video and an album.
 - Use systemchoices, searchchoices and adminchoices for workspace names, update and notification feedback, scoped search, group creation and group administration.
 - Use agentpathchoices for the saved program folder on the daemon and app linking on other devices. Use sharechoices, transferchoices and headers for guest consent, history destination and chat menus.
+- Use `gallerychoices`, `editchoices` and `notifychoices` to exercise gallery installs, conflicted edits, app updates and Android settings shortcuts with synthetic host callbacks. Each case verifies a refusal without granting or installing anything on the test device.
 - Put new opt-in scenarios in `internal/ui/testdata/latency_cases/<suite>.mjs`.
   Before `// --- actions ---`, set up synthetic data and any host overrides.
   After that line use the fixture's measures and visible predicates. The

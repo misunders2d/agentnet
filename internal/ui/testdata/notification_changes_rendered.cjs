@@ -160,7 +160,13 @@ async function soundTimings(browser) {
    await page.evaluate(()=>fixture.newer());assert.equal(await select.inputValue(),'sender','newer linked preference wins');await page.evaluate(i=>fixture.finish(i,false,true),index);await page.waitForFunction(()=>!document.querySelector('#notification-preview').disabled);assert.equal(await select.inputValue(),'sender','older success cannot undo newer preference');
    const next=await page.evaluate(()=>fixture.writes.length);await select.selectOption('hidden');await page.evaluate(i=>fixture.finish(i,true),next);await page.waitForFunction(()=>!document.querySelector('#notification-preview').disabled);assert.equal(await select.inputValue(),'sender','failure reveals current preference');
   }
-  const last=await page.evaluate(()=>fixture.writes.length);await toggle.click();await page.evaluate(i=>{fixture.holdReads=true;fixture.finish(i)},last);await page.getByText('Notification preference saved; checking current state…',{exact:true}).waitFor();assert.equal(await toggle.getAttribute('aria-checked'),'false');await page.getByRole('button',{name:'Check notification status',exact:true}).click();assert.equal(await page.evaluate(()=>fixture.writes.length),last+1,'status check never repeats the preference write');await page.evaluate(()=>fixture.release());await page.waitForFunction(()=>!document.querySelector('[role="switch"][aria-label="Notifications"]').hasAttribute('data-disabled'));assert.equal(await toggle.getAttribute('aria-checked'),'false');
+  const last=await page.evaluate(()=>fixture.writes.length);await toggle.click();await page.evaluate(i=>{fixture.holdReads=true;fixture.finish(i)},last);await page.getByText('Notification preference saved; checking current state…',{exact:true}).waitFor();assert.equal(await toggle.getAttribute('aria-checked'),'false');const recheck=page.getByRole('button',{name:'Check notification status',exact:true});
+  const checkingAt=Date.now();
+  await recheck.click();
+  const checking=page.getByRole('button',{name:'Checking notification status…',exact:true});
+  assert(await checking.isVisible()&&await checking.isDisabled(),'an explicit status check responds immediately while reads are held');
+  assert(Date.now()-checkingAt<1100,'status check must not wait for storage');
+  assert.equal(await page.evaluate(()=>fixture.writes.length),last+1,'status check never repeats the preference write');await page.evaluate(()=>fixture.release());await page.waitForFunction(()=>!document.querySelector('[role="switch"][aria-label="Notifications"]').hasAttribute('data-disabled'));assert.equal(await toggle.getAttribute('aria-checked'),'false');
   if(mode==='android'){
    const connection=page.getByRole('switch',{name:'Background connection',exact:true});
    await page.waitForFunction(()=>!document.querySelector('[aria-label="Background connection"]').hasAttribute('data-disabled'));

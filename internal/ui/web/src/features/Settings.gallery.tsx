@@ -4,7 +4,7 @@
 // trust step, as for any skin stored in this browser. The host updates an
 // installed skin on its own and keeps trust given to the version replaced.
 import { IconChevronLeft, IconChevronRight } from "@tabler/icons-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { errorText } from "../api";
 import type { Gallery, GallerySkin } from "../host";
 import { Button, IconButton } from "../ui/Button";
@@ -12,17 +12,22 @@ import { Tag } from "../ui/Tag";
 import { Card, Failed, GroupLabel, Hint, Skeleton } from "./Settings.parts";
 
 export function SkinGallery({ gallery, onInstalled, onUse }: { gallery: Gallery; onInstalled: (id: string) => void; onUse: (id: string) => void }) {
-  const [shown, setShown] = useState<{ loading: boolean; error?: string; skins?: GallerySkin[] }>({ loading: true });
-  const [generation, setGeneration] = useState(0);
+  const [shown, setShown] = useState<{ error?: string; skins?: GallerySkin[] }>({});
+  const generation = useRef(0);
   const load = useCallback((fresh: boolean) => {
-    let alive = true;
-    setShown((s) => ({ ...s, loading: true, error: undefined }));
-    gallery.list({ fresh }).then((r) => { if (alive) setShown({ loading: false, skins: r.skins }); },
-      (e) => { if (alive) setShown({ loading: false, error: errorText(e) }); });
-    return () => { alive = false; };
+    const current = ++generation.current;
+    gallery.list({ fresh }).then((r) => { if (current === generation.current) setShown({ skins: r.skins }); },
+      (e) => { if (current === generation.current) setShown({ error: errorText(e) }); });
   }, [gallery]);
-  useEffect(() => load(generation > 0), [load, generation]);
-  const again = () => setGeneration((n) => n + 1);
+  useEffect(() => { load(false); return () => { generation.current++; }; }, [load]);
+  const again = () => { setShown({}); load(true); };
+  const installed = (id: string, local: string) => {
+    // The host has stored this package. Never offer to install it again
+    // while refreshing the gallery or asking whether to use it.
+    setShown(s => ({ skins: s.skins?.map(skin => skin.id === id ? { ...skin, installed: local, state: "installed" } : skin) }));
+    load(true);
+    onInstalled(local);
+  };
 
   return (
     <section aria-labelledby="appearance-gallery" className="mt-6">
@@ -32,7 +37,7 @@ export function SkinGallery({ gallery, onInstalled, onUse }: { gallery: Gallery;
         : !shown.skins.length ? <Card className="p-4"><p className="text-[15px]">No skins are published yet.</p></Card>
         : <div className="grid gap-3 sm:grid-cols-2">
             {shown.skins.map((s) => <GalleryCard key={s.id} gallery={gallery} skin={s} onUse={onUse}
-              onInstalled={(id) => { again(); onInstalled(id); }} />)}
+              onInstalled={(local) => installed(s.id, local)} />)}
           </div>}
       <Hint className="mt-2.5 px-1">Skins from AgentNet’s skin collection. AgentNet checks every file before storing a skin in this browser. A skin can read your chats and act as you, so you’re asked to trust it when you choose it.</Hint>
     </section>
