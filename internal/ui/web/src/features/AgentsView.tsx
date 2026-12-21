@@ -189,9 +189,10 @@ function NamedAgents({ o, data }: { o: T.Overview; data: ReturnType<typeof useAg
     if (publish) setSharing(false);
     if (!r) return false;
     setUnshared(!r.published);
-    if (r.published) store.toast(ok, "ok");
-    else if (publish) store.toast("Sharing wasn’t confirmed. Try sharing again.", "error");
-    else store.toast(ok + " Sharing wasn’t confirmed.");
+    // The host publishes the whole catalog. A retry supersedes its earlier result.
+    if (r.published) store.toast(ok, "ok", "agent-catalog");
+    else if (publish) store.toast("Sharing wasn’t confirmed. Try sharing again.", "error", "agent-catalog");
+    else store.toast(ok + " Sharing wasn’t confirmed.", undefined, "agent-catalog");
     return true;
   };
   const save = (s: AgentSetup) => {

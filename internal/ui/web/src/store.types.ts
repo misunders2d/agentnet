@@ -56,7 +56,7 @@ export interface PendingSendDraft {
   draft: Draft;
 }
 
-export interface Toast { id: number; text: string; tone?: "ok" | "error"; subject?: "responder" | `report:${string}` }
+export interface Toast { id: number; text: string; tone?: "ok" | "error"; subject?: "responder" | "agent-catalog" | `report:${string}` }
 export interface MessageLanding {
   target: { id: string; context?: OpenContext; reminder?: NonNullable<Open> };
   opening?: boolean; // only while following a tap, never an automatic retry

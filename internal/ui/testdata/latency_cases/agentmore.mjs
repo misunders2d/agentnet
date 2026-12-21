@@ -91,6 +91,9 @@ if(host.platform==='daemon'){
    (attempt===1?retry()?.disabled===false&&visibleText('Sharing wasn’t confirmed. Try sharing again.'):!row.isConnected&&visibleText('Shared.'));
   await tap('agentmore.'+id,retry(),pending,'publication row visibly pending before the host answers',completed);
   assert(moreWrites.filter(w=>w.action==='publish').length===attempt,'one publish request per explicit action');
+  const results=[...scope().querySelectorAll('[data-status-popup]')].filter(el=>/Shared\.|Sharing wasn’t confirmed/.test(el.textContent));
+  assert(results.length===1&&results[0].textContent.includes(attempt===1?'Try sharing again.':'Shared.'),'the latest catalog result replaces the previous result');
+  if(attempt===2)await tap('agentmore.dismiss-shared',control('Dismiss status',results[0]),()=>!results[0].isConnected,'dismiss the confirmed share before opening a request');
  }
 }
 
