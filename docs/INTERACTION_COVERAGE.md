@@ -1,5 +1,29 @@
 # Next-release interaction coverage and responsiveness
 
+## Outbox recovery on Linux, December 21, 2026
+
+Two separate failures at v0.11.34 led to the same loading screen in
+Linux WebKitGTK. A held chat read left its loading pane behind Reminders.
+An immediate response under a different DM ID could never satisfy the
+requested view, even after Retry. A reminder whose original had been deleted
+could then show an independent Retry action over that pane. These are
+synthetic reproductions. They do not identify a particular user's local data.
+
+The interaction follows the local selection and reconciliation flow of
+Telegram Web A `f67a408` and TDLib `03220f6b`'s exact message lookup,
+inspected under **Opening a reminder** below. The host's verified recovery
+can combine DMs. A stored draft belongs to its original conversation, topic
+and agent. It never moves automatically with a returned chat ID.
+
+| Outbox control | Expected result | Regression coverage |
+| --- | --- | --- |
+| Scheduled, search, history, details, edit and retry | Keep a known list on refresh failure. Distinguish failed and empty reads. Retry the list in place. Keep a captured edit across pushes. | `TestComicOutboxRendered`, `TestOutboxWorkflowsRendered`, `TestSharedScheduleDOM` |
+| Scheduled audience review, save, cancel and send now | Show the pending operation on its row. Prevent duplicates. A late audience cannot authorize a different edit. | `TestComposerScheduleDialogs`, `TestSharedScheduleDOM`, Classic `v091-outbox.test.mjs` |
+| Drafts, open, return, retry and save file | Show the original draft during a blocked read. A late response cannot take the reader back. Keep another chat's text and files separate. | `TestComicOutboxLanding`, `TestOutboxWorkflowsRendered`, Classic `v091-outbox.test.mjs` |
+| Drafts, Open that chat | Offer only an explicitly listed destination. Never preload the old draft into a different composer. | `TestOutboxWorkflowsRendered`, Classic `v091-outbox.test.mjs` |
+| Reminders, details, change, done and cancel | Keep pending actions distinct from confirmed changes and allow navigation. | `TestReminderChangesRendered`, Classic `reminder-immediate.test.mjs` |
+| Reminders, History, open, retry and dismiss | Confirmed deletions have no link or retry. Blank titles and missing originals do not prove deletion. Return to History on a newly discovered deletion. | `TestReminderTitleExactShownText`, `TestComicOutboxLanding`, `TestOutboxWorkflowsRendered`, Classic `v091-outbox.test.mjs` |
+
 ## Reconnect and local feedback, December 21, 2026
 
 With 6,000 saved messages on the ThinkPad Linux SSD, both send paths
