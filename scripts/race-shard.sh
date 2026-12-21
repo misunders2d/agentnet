@@ -47,7 +47,8 @@ run_partition() {
 				if ($0=="TestBrowserEngineBacklogCatchUp") part=1
 				if ($0=="TestTwoOrdinaryPeopleLinkedStateJourney") part=1
 				if ($0=="TestBrowserAssistantReactionsMatchGo") part=1
-				if ($0=="TestLiveUnreadProvider") part=0
+				if ($0=="TestLiveUnreadProvider") part=2
+				if ($0=="TestLiveBusyConversationJourney") part=2
 				if ($0=="TestLiveUnreadHistoryScale") part=0
 				if ($0=="TestLiveIdentity") part=0
 			}
