@@ -27,6 +27,19 @@ for(const [offset,tag] of [[0,'RIFF'],[8,'WAVEfmt '],[36,'data']])wav.set(new Te
 for(const [offset,value] of [[4,8036],[16,16],[24,8000],[28,8000],[40,8000]])header.setUint32(offset,value,true);
 for(const [offset,value] of [[20,1],[22,1],[32,1],[34,8]])header.setUint16(offset,value,true);
 wav.fill(128,44);
+// The Windows Playwright WebKit port can reject the same bytes without
+// AgentNet. Require the exact refusal on both players before testing fallback.
+const port=query.get('windowsAudioPort');
+const sample=a=>({error:a.error?.code||0,ready:a.readyState,network:a.networkState,duration:a.duration,muted:a.muted});
+const refused=s=>s?.error===4&&s.ready===0&&s.network===3;
+if(port==='webkit'){
+ const probe=new Audio(),src=URL.createObjectURL(new Blob([wav],{type:'audio/wav'}));
+ try{
+  probe.src=src;probe.load();
+  await until(()=>probe.error||probe.readyState>=2,'independent WAV decoder result');
+  reports.audioControl=sample(probe);
+ }finally{probe.removeAttribute('src');probe.load();URL.revokeObjectURL(src);}
+}
 const remote={index:0,name:remoteName,size:123,availability:'requestable'};
 requestableFile={id:requestID,file:remote};
 addFile(requestID,remote);
@@ -67,10 +80,25 @@ reads[1].release();
 await until(()=>reads[1].settled,'cancelled read returned its bytes');
 await frame();
 assert(idle()&&!status(),'late bytes did not restore the cancelled audio player');
-await tap('filechoices.audio-retry-play',play(),brief(pending),'Play starts one fresh read with local loading',
- ()=>reads.length===3&&reads[2].settled&&player()?.readyState>=2&&player().duration===1&&!!close());
-await tap('filechoices.audio-close',close(),idle,'Close removes the decoded player and restores Play',
- ()=>idle()&&!status()&&reads.length===3);
+const audioEvent=e=>{
+ const a=e.target;
+ if(!(a instanceof HTMLAudioElement)||a.getAttribute('aria-label')!==audioName)return;
+ // Windows hosted Firefox has no speaker. Still require real decoding and clock progress.
+ if(port==='firefox'&&e.type==='loadstart')a.muted=true;
+ reports.audioPlayer=sample(a);
+};
+const events=['loadstart','loadedmetadata','loadeddata','playing','error'];
+for(const name of events)root.addEventListener(name,audioEvent,true);
+try{
+ const unsupported=refused(reports.audioControl);
+ const outcome=()=>unsupported
+  ?refused(reports.audioPlayer)&&idle()&&status()?.textContent==='This audio can’t be played here. Download to play it.'&&!!control('Download '+audioName)
+  :player()?.readyState>=2&&player().duration===1&&!player().error&&!!close()&&(port!=='firefox'||player().muted&&player().currentTime>0);
+ await tap(unsupported?'filechoices.audio-retry-unsupported':'filechoices.audio-retry-play',play(),brief(pending),'Play starts one fresh read with local loading',
+  ()=>reads.length===3&&reads[2].settled&&outcome());
+ if(!unsupported)await tap('filechoices.audio-close',close(),idle,'Close removes the decoded player and restores Play',
+  ()=>idle()&&!status()&&reads.length===3);
+}finally{for(const name of events)root.removeEventListener(name,audioEvent,true);}
 host.file=originalFile;
 
 const get=()=>control('Get it');

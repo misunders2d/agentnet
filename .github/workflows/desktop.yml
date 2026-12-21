@@ -108,6 +108,12 @@ jobs:
           tooling="$RUNNER_TEMP/agentnet-browsers/node_modules"
           if [[ "$RUNNER_OS" == Linux ]]; then
             "$tooling/.bin/playwright" install --with-deps chromium firefox webkit
+            # Headless Firefox and WebKitGTK need an audio output even for silence.
+            if [[ ",$REQUESTED_INTERACTION_SUITES," == *,filechoices,* || -z "$REQUESTED_INTERACTION_SUITES" ]]; then
+              sudo apt-get install -y pulseaudio pulseaudio-utils
+              pulseaudio --check || pulseaudio --start --exit-idle-time=-1
+              pactl list short sinks
+            fi
             # Qualify the shipped runtime, including its bundled media plugins.
             image="$GITHUB_WORKSPACE/desktop/out/AgentNet-linux-x86_64.AppImage"
             extraction="$RUNNER_TEMP/agentnet-interaction-appimage"
