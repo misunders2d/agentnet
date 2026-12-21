@@ -7,7 +7,11 @@ described below. On a device that can show only a few flags, the last
 heading can stop below the top of the grid. As in the sticker picker,
 the selected category stays active there. With 45 flags in the fixture,
 `TestEmojiPickerLayoutRendered` used to switch back to Symbols. It now
-keeps Flags selected and returns to Frequently used on request.
+keeps Flags selected and returns to Frequently used on request. The
+Windows runner showed just 11 flags. At the bottom, two headings left
+room for 14 whole rows. The test checks 15 whole rows in People, then
+checks that Flags stays selected and the first supported flag is fully
+visible, including with an 11-flag fixture.
 
 `TestComposerMediaPickerRendered` also exercises a browser that leaves
 focus behind on a pointer press. Enabling KLIPY moves focus to the search

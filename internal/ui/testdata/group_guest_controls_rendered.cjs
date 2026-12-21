@@ -1272,9 +1272,23 @@ if(process.env.AGENTNET_EMOJI_LAYOUT==='1'){
    await page.setViewportSize({width:1502,height:910});await settle(page);await openReaction('context');
    const tabs=root.getByRole('tablist',{name:'Emoji categories',exact:true});
    assert.deepEqual(await tabs.getByRole('tab').evaluateAll(es=>[es.length,es[0].getAttribute('aria-label'),es[0].getAttribute('aria-selected')]),[10,'Frequently used','true']);
-   const flags=tabs.getByRole('tab').last();await flags.click();await settle(page);
-   assert.equal(await flags.getAttribute('aria-selected'),'true');let v=await seen();
-   assert(v.recent.length===0&&v.category.length>=15,'A category uses every row: '+JSON.stringify(v));
+   // People fills the viewport. On the Windows runner only eleven flags
+   // were available, leaving a second heading in view at the bottom.
+   const people=tabs.getByRole('tab').nth(2);await people.click();await settle(page);
+   assert.equal(await people.getAttribute('aria-selected'),'true');let v=await seen();
+   assert(v.recent.length===0&&v.category.length>=15,'A full category uses every row: '+JSON.stringify(v));
+   const flags=tabs.getByRole('tab').last();
+   const openFlags=async()=>{
+    await flags.click();await settle(page);
+    assert.equal(await flags.getAttribute('aria-selected'),'true','Flags stays selected');
+    assert(await root.locator('[frimousse-viewport]').evaluate((vp,icon)=>{
+     const view=vp.getBoundingClientRect(),head=vp.querySelector('[frimousse-category-header]').getBoundingClientRect().height;
+     return [...vp.querySelectorAll('[role="row"] [frimousse-emoji]')].some(e=>{
+      const r=e.getBoundingClientRect();return e.textContent===icon&&r.height>0&&r.top>=view.top+head-.5&&r.bottom<=view.bottom+.5;
+     });
+    },await flags.textContent()),'The first supported flag is fully visible');
+   };
+   await openFlags();
    await tabs.getByRole('tab').first().click();await recent.first().waitFor();await settle(page);assert.equal((await seen()).recent.length,5);
    // The same emoji is in both sections: only the one pointed at lights up, and search lists it once.
    await cells.filter({hasText:'😀'}).last().hover();
@@ -1314,13 +1328,12 @@ if(process.env.AGENTNET_EMOJI_LAYOUT==='1'){
    };
    await page.route('**/m/emoji/en/data.json*',async r=>{
     const response=await r.fetch(),data=await response.json();let n=0;
-    await r.fulfill({response,json:data.filter(e=>e.group!==9||n++<45)});
+    await r.fulfill({response,json:data.filter(e=>e.group!==9||n++<11)});
    });
    await page.setViewportSize({width:1502,height:910});await reloadEmoji();await openReaction('context');
-   await flags.click();await settle(page);
+   await openFlags();
    const end=await root.locator('[frimousse-viewport]').evaluate(e=>e.scrollHeight-e.clientHeight-e.scrollTop);
    assert(Math.abs(end)<=1,'The short category reached the bottom');
-   assert.equal(await flags.getAttribute('aria-selected'),'true','A short final category stays selected');
    await tabs.getByRole('tab').first().click();await recent.first().waitFor();await close();
    await page.unroute('**/m/emoji/en/data.json*');
    await page.setViewportSize({width:1366,height:650});
