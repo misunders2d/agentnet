@@ -9,7 +9,15 @@ host.workspaces={list:()=>memberships,active:()=>selected,has:id=>memberships.so
  rename:(id,name)=>owned('workspace.rename',{id,name},()=>{refused('rename','Synthetic rename refused; label unchanged');const w=memberships.find(w=>w.id===id);assert(w,'exact renamed membership');w.name=name;return w;}),
  disconnect:id=>owned('workspace.disconnect',{id},()=>{refused('disconnect','Synthetic leave refused; still a member');const i=memberships.findIndex(w=>w.id===id);assert(i>0&&id!==selected,'exact non-active membership left');const [w]=memberships.splice(i,1);gone.push({...w,state:'disconnected'});}),
  disconnected:async()=>{await pause(25);refused('list','Synthetic left-workspace list unavailable');return clone(gone);},
- join:body=>owned('workspace.join',body,()=>{refused('join','Synthetic invitation refused.');assert(/^agentnet-invite-v1:fixture-token(-2)?$/.test(body.invite)&&body.agent==='fixture-laptop'&&!body.name,'exact synthetic join body');const w={id:body.id||'wc-joined',name:'',hub_name:'Fixture joined',state:'enrolled',endpoint:'https://joined.fixture.invalid',address:'fixture/wc-joined'};assert(!memberships.some(m=>m.id===w.id),'join made a second membership');memberships.push(w);return{workspace:w};}),
+ join:body=>owned('workspace.join',body,()=>{
+  refused('join','Synthetic invitation refused.');
+  const named=body.invite==='agentnet-invite-v1:fixture-named';
+  assert(body.agent==='fixture-laptop'&&(named?body.name==='Fixture named'&&!body.id:
+   /^agentnet-invite-v1:fixture-token(-2)?$/.test(body.invite)&&!body.name),'exact synthetic join body');
+  const id=named?'wc-named':body.id||'wc-joined';
+  const w={id,name:body.name||'',hub_name:'Fixture joined',state:'enrolled',endpoint:'https://'+id+'.fixture.invalid',address:'fixture/'+id};
+  assert(!memberships.some(m=>m.id===w.id),'join made a second membership');memberships.push(w);return{workspace:w};
+ }),
  reconnect:id=>owned('workspace.reconnect',{id},()=>{refused('reconnect','Synthetic relay unreachable; saved identity retained');const i=gone.findIndex(w=>w.id===id);assert(i>=0,'exact left membership');const [w]=gone.splice(i,1);memberships.push({...w,state:'enrolled'});})};
 
 // --- actions ---
@@ -91,4 +99,18 @@ wcRefusals.disconnect=1;await tap('workspacechoices.leave-refused',leaveOther(),
  ()=>{const a=alertOf('Synthetic leave refused; still a member');return !!a&&lo()?.contains(a)&&!a.closest('[inert]')&&uncovered(a)&&uncovered(leaveOther())&&leaveOther()?.disabled===false&&ws.has('wc-other')&&calls('workspace.disconnect').map(c=>c.request.id+':'+c.ok).join()==='wc-leave:true,wc-other:false';});
 await tap('workspacechoices.leave-retry',leaveOther(),brief(()=>!!lo()&&!lo().querySelector('[role="alert"]')&&control('Leaving…',lo())?.disabled===true&&running('workspace.disconnect')),'retry clears the old refusal and shows the new attempt before the result',
  ()=>!lo()&&!ws.has('wc-other')&&ws.active()===here&&visibleText('You left Fixture other hub.')&&calls('workspace.disconnect').map(c=>c.request.id+':'+c.ok).join()==='wc-leave:true,wc-other:false,wc-other:true');
+// A fresh invitation has no retry ID. The label must follow the newly joined
+// workspace and Go to must pick it exactly once, only after confirmation.
+await openMenu('workspacechoices.named-menu');
+await tap('workspacechoices.named-open',control('Join a workspace…'),()=>!!js(),'a fresh join is available',()=>!!js()&&!menu());
+await fill('workspacechoices.named-invite',js().querySelector('textarea'),'agentnet-invite-v1:fixture-named');
+await fill('workspacechoices.named-label',js().querySelector('input[placeholder^="Leave empty"]'),'Fixture named');
+const computer=js().querySelector('input[placeholder="laptop"]');
+if(computer.value!=='fixture-laptop')await fill('workspacechoices.named-device',computer,'fixture-laptop');
+const priorSwitches=reports.workspaceSelects.length;
+await tap('workspacechoices.named-join',control('Join',js()),joining,'named join pending at input',
+ ()=>!!sheet('You joined Fixture named')&&calls('workspace.join').length===3&&ws.has('wc-named')&&ws.active()===here&&reports.workspaceSelects.length===priorSwitches);
+d=sheet('You joined Fixture named');
+await tap('workspacechoices.named-go',control('Go to Fixture named',d),()=>closing(d)()&&!!trigger('Fixture named'),'new workspace is current on input',
+ ()=>!d.isConnected&&ws.active()==='wc-named'&&reports.workspaceSelects.slice(priorSwitches).join()==='wc-named');
 assert(reports.hostCalls.every(c=>c.result!==undefined&&['workspace.rename','workspace.disconnect','workspace.join','workspace.reconnect'].includes(c.name)),'workspacechoices: only finished synthetic host calls');
