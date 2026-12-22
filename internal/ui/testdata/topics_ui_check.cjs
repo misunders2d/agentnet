@@ -164,7 +164,7 @@ async function slowly(browser, w, h, scheme, name) {
     assert.ok((w >= 1000 ? f.pick : f.list) || f.msgs > 0 || sketched, name + ': open chat: a frame with nothing (or nothing visible) in it at ' + f.t + ' ms: ' + JSON.stringify(f));
   }
   assert.ok(opened.slice(shownAt).every((f) => f.msgs > 0), name + ': open chat: the messages never went away: ' + JSON.stringify(opened));
-  assert.equal(moves.length, 1, name + ': the conversation moved in once: ' + JSON.stringify(moves));
+  assert.equal(moves.length, 0, name + ': a conversation still loading appears in place, without sliding: ' + JSON.stringify(moves));
   if (w < 1000) {
     const cards = new Set(opened.map((f) => f.card).filter(Boolean));
     assert.equal(cards.size, 1, name + ': one card from the placeholder to the messages: ' + JSON.stringify([...cards]));

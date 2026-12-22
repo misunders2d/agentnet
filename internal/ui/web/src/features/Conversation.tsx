@@ -213,7 +213,7 @@ function Loading({ o }: { o: NonNullable<Open> }) {
       </header>
       <div className="dots flex min-h-0 flex-1 flex-col justify-end gap-3 overflow-hidden px-4 pb-6 lg:px-6">
         {!failed && rows.map(([w, mine], i) => (
-          <span key={i} data-skeleton style={{ animationDelay: i * 90 + "ms" }}
+          <span key={i} data-skeleton style={{ animationDelay: 500 + i * 90 + "ms" }}
             className={"an-sketch h-10 rounded-[20px] border-[1.5px] border-outline/30 shadow-[2px_2px_0_0_rgb(27_21_48/.08)] " + w + (mine ? " self-end rounded-br-md bg-mine" : " rounded-bl-md bg-surface")} />
         ))}
         {groupPending && <p role="status" className="mt-2 self-center text-[14px] text-text-2">Updating verified group details. Sending is paused until verification finishes.</p>}

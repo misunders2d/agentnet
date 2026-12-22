@@ -1,5 +1,30 @@
 # Next-release interaction coverage and responsiveness
 
+## First chat after a start on macOS WebKit, December 22, 2026
+
+The 10x macOS run of `d8d42def` failed once: at 390 px the first chat
+opened in 1,191 ms. Four stack samples on the arm64 runner put 530 to
+620 ms of the long frame in WebKit waiting for the GPU
+(`CA::OGL::MetalContext::flush`), not in script or layout. The runner's GPU
+is virtual; an Intel runner showed no such frame, and no physical Mac was
+measured. v0.11.34 has the same frame.
+
+Two animations caused it: the pane sliding in, and the pulse on each
+placeholder bubble. A chat that is still loading now appears in place, and
+the placeholders pulse only after 500 ms. Loaded chats, Back, tabs and
+topics move as before. The fixture and the 1,100 ms bound are unchanged.
+
+`messageactions.open` in Playwright WebKit 26.6, 1x history, eight runs
+each, interleaved, time until the chat is painted (median / maximum ms):
+
+| Runner | Width | Before | Pulse delayed | Pulse delayed, no slide |
+| --- | --- | --- | --- | --- |
+| [macos-15](https://github.com/misunders2d/agentnet/actions/runs/51046914410) | 390 | 660 / 896 | 542 / 760 | 115 / 130 |
+| [macos-15](https://github.com/misunders2d/agentnet/actions/runs/51046914410) | 1440 | 960 / 1,177 | 904 / 1,110 | 570 / 837 |
+
+These runs overrode the CSS in the fixture. `topics_ui_check.cjs` checks
+that a chat with a 700 ms load does not slide and never shows a blank frame.
+
 ## Opening emoji and navigating past a long chat, December 21, 2026
 
 Closing the 4,000-message log in the Linux app still took 1,109 ms in

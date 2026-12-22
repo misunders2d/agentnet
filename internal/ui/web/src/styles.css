@@ -86,7 +86,8 @@
    little left and dims), and Back pulls it away again. On a desktop only
    the pane that changes moves: the new one slides in a few pixels while
    the old one, laid over it, fades away; a topic swaps only its messages,
-   rising a little. Durations match MOTION in ui/Motion.tsx. With reduced
+   rising a little. A chat that is still loading appears in place instead.
+   Durations match MOTION in ui/Motion.tsx. With reduced
    motion entrance movement is disabled. Selected content is visible before
    animation frames or departing-layer cleanup. */
 @layer components {
@@ -119,8 +120,10 @@
   .an-topic-out { animation: an-fade-up 90ms cubic-bezier(.4, 0, 1, 1) both; }
   /* A conversation that was opening: its sketch fades into the messages. */
   .an-ready-out { animation: an-fade 160ms cubic-bezier(.4, 0, .2, 1) both; }
-  /* The sketch of messages while a conversation opens: a slow breath, never gone. */
-  .an-sketch { animation: an-sketch 1.4s ease-in-out infinite both; }
+  /* The sketch of messages while a conversation opens: a slow breath, never
+     gone, once the wait is noticeable. Each breathing bubble is a GPU layer of
+     its own in WebKit; most chats open first and must not pay for it. */
+  .an-sketch { animation: an-sketch 1.4s ease-in-out 500ms infinite; }
   /* Words that only matter when waiting is long (Loading emoji…) appear late. */
   .an-late { animation: an-late-in 160ms linear 350ms both; }
   .an-push-in { animation: an-push-in 280ms cubic-bezier(.22, .9, .3, 1) both; }

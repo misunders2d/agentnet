@@ -13,6 +13,9 @@ This record starts with v0.8.1; earlier releases remain on the
   KLIPY, you can opt in to search for GIFs and more stickers. Save favorites
   on this device. Tap a received online clip to load it. You can also send
   your own animated GIFs as encrypted files (MEL-951).
+- A chat that is still loading appears in place instead of sliding in, and
+  its placeholders pulse only when loading takes longer than half a second.
+  This removes most of the delay when opening the first chat on a Mac.
 - Recent lists chats by when messages were sent. An old message that
   arrives late no longer moves its chat above newer ones (MEL-952).
 - In a browser or on the iPhone Home Screen, group messages for an agent

@@ -2,7 +2,7 @@
 // list, the open conversation and, when it has guests or a pending OK, the
 // "In this chat" panel. Phones show one of these at a time: a conversation
 // is a card pushed over the tabs. How each change moves: ui/Motion.tsx.
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { IconMessageCircle, IconRobot, IconCircleCheck, IconSettings } from "@tabler/icons-react";
 import type { T } from "./api";
 import { useApp, useWide } from "./context";
@@ -75,6 +75,7 @@ export function App() {
   const cardKey = card.shown ? convKey(card.shown) : "";
   const below = useBelow(card.shown, cardKey, card.leaving);
   const arrived = useSettled(card.shown && !card.leaving ? cardKey : "", MOTION.push);
+  const slides = useLoaded(card.shown, cardKey);
   const listScroll = useRef(0);
 
   if (!wide) {
@@ -84,20 +85,29 @@ export function App() {
     return (
       <div className="relative h-full overflow-clip bg-canvas">
         {under && (
-          <div inert={!!card.shown && !card.leaving} className={"flex h-full flex-col bg-canvas " + (card.leaving ? "an-under-out" : card.shown ? "an-under-in" : "")}>
+          <div inert={!!card.shown && !card.leaving} className={"flex h-full flex-col bg-canvas " + (card.leaving ? "an-under-out" : card.shown && slides ? "an-under-in" : "")}>
             <PhoneTabs tab={tab} oks={oks} overview={overview} store={store} main={main} scroll={listScroll} />
           </div>
         )}
-        {below && <Card key={below.key} o={below.o} leaving className="an-under-in" />}
+        {below && <Card key={below.key} o={below.o} leaving className={slides ? "an-under-in" : ""} />}
         {card.shown && (
           <Card key={cardKey} o={card.shown} leaving={card.leaving}
-            className={card.leaving ? "an-push-out an-card-edge" : arrived ? "" : "an-push-in an-card-edge"} />
+            className={card.leaving ? "an-push-out an-card-edge" : arrived || !slides ? "" : "an-push-in an-card-edge"} />
         )}
       </div>
     );
   }
 
   return <Desktop tab={tab} oks={oks} overview={overview} store={store} main={main} />;
+}
+
+/** useLoaded: whether conversation o was already loaded when its pane (key)
+ *  came up. Only then does the pane slide in. One still loading appears in
+ *  place: moving its sketch would only delay the messages, which replace it
+ *  mid-slide, and right after a start WebKit can take a second to draw both. */
+function useLoaded(o: Open, key: string): boolean {
+  const store = useApp();
+  return useMemo(() => !o || !!store.get().views[o.id], [key]);
 }
 
 /** Card: a phone's open conversation, over the tabs. */
@@ -216,6 +226,7 @@ function Desktop({ tab, oks, overview, store, main }: { tab: Tab; oks: number; o
   // The main pane moves when its workspace or conversation changes.
   // Topics of one agent are one pane.
   const pane = workspace ? tab : settings ? "settings" : open ? convKey(open) : "none";
+  const slides = useLoaded(workspace || settings ? null : open, pane);
   const columns = workspace ? LIST.rail + "px minmax(0,1fr)"
     : LIST.rail + "px " + (hidden ? "0px" : "clamp(" + LIST.min + "px, var(--an-list-width), max(" + LIST.min + "px, min(" + LIST.max + "px, 100vw - " + (LIST.rail + LIST.conversation) + "px)))") + " minmax(0,1fr)";
   return (
@@ -249,7 +260,7 @@ function Desktop({ tab, oks, overview, store, main }: { tab: Tab; oks: number; o
         <div className="flex min-w-0 flex-1 flex-col">
           <ConnectionBanner />
           <NativeRecovery />
-          <Swap id={pane} className="flex min-h-0 flex-1 flex-col" side="flex min-h-0 flex-1 flex-col" enter="an-pane-in" leave="an-pane-out" ms={MOTION.pane} label="pane">
+          <Swap id={pane} className="flex min-h-0 flex-1 flex-col" side="flex min-h-0 flex-1 flex-col" enter={slides ? "an-pane-in" : ""} leave="an-pane-out" ms={MOTION.pane} label="pane">
             {workspace ? (
               <div data-workspace={tab} className="min-h-0 flex-1 overflow-y-auto">
                 <div className="@container mx-auto w-full max-w-[832px] lg:px-4 lg:pt-3">{main}</div>
