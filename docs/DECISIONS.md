@@ -1710,7 +1710,9 @@ package; each was checked in the source before removal.
   agents of one harness on one device, which the product no longer allows. Four
   client tests whose every check another test makes with the same setup.
   Upgrade checks against v0.8 releases, benchmarks without a limit, fixtures of
-  the retired Zoom and Holonet skins, and the old unread list with its tests.
+  the retired Zoom and Holonet skins, the old
+  unread list with its tests, and an opt-in setup test waiting for a button that
+  is gone.
 - **Workflows:** `interaction-qualification.yml` and `rendered-nightly.yml` are
   gone. The nightly last ran on December 5 and was switched off. Its tests, and
   21 IndexedDB tests no job selected, now run through `rendered-rest`
