@@ -191,6 +191,14 @@ async function slowly(browser, w, h, scheme, name) {
     const kept = order.filter((id) => after.includes(id));
     assert.deepEqual(after.filter((id) => kept.includes(id)), kept, name + ': chips that stay keep their order');
   }
+  // The same conversation again, now loaded: shown at once, it slides in.
+  if (w < 1000) await p.getByRole('button', { name: /^Back/ }).first().click();
+  else await p.getByRole('button', { name: /^Agents/ }).first().click();
+  await p.waitForTimeout(500);
+  await watch(600);
+  await p.getByRole('button', { name: w < 1000 ? /not linked to a person/i : /^Chats/ }).first().click();
+  const again = await frames(600);
+  assert.equal(again.moves.length, 1, name + ': a loaded conversation slides in: ' + JSON.stringify(again.moves));
   assert.deepEqual(errors, [], name + ': page errors');
   await ctx.close();
   console.log('ok', name);

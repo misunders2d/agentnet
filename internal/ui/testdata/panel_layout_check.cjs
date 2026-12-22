@@ -17,7 +17,7 @@ function load(file, globals, extra = '') {
 const {outboxAttention} = load('outbox-attention.ts', {});
 const hooks = {
   useState: initial => [typeof initial === 'function' ? initial() : initial, () => assert.fail('render must not change state')],
-  useEffect(){}, useLayoutEffect(){}, useRef: current => ({current}),
+  useEffect(){}, useLayoutEffect(){}, useRef: current => ({current}), useMemo: make => make(),
   useStore:(store, select) => select(store.state),
 };
 const icons = Object.fromEntries(['IconMessageCircle','IconRobot','IconCircleCheck','IconSettings','IconInbox'].map(name => [name, name]));
@@ -25,7 +25,7 @@ const globals = {...hooks, ...icons, outboxAttention,
   Swap:'Swap', Conversation:'Conversation', NothingOpen:'NothingOpen', RoomPanel:'RoomPanel',
   SettingsPane:'SettingsPane', ConnectionBanner:'ConnectionBanner', NativeRecovery:'NativeRecovery',
   WorkspaceCoin:'WorkspaceCoin', PersonAvatar:'PersonAvatar', Toasts:'Toasts',
-  MOTION:{page:0,pane:0}, convKey:open => open.kind + ':' + open.id,
+  MOTION:{page:0,pane:0}, convKey:open => open.kind + ':' + open.id, isReady:() => true, useApp:() => store,
   skin:{storage:'agentnet.test'}, localStorage:{getItem:() => null, setItem(){}}, window:{innerWidth:1280, addEventListener(){}, removeEventListener(){}},
 };
 const shell = load('App.tsx', globals, '\nexport {Desktop, PhoneTabs};');
@@ -33,7 +33,7 @@ const file = {name:'original-file.txt', bytes:new Uint8Array([1,2,3])};
 const open = {kind:'thread', id:'exact-current-agent-conversation'};
 const draft = {text:'Unsent original text', files:[{file}], agent:'exact-agent-id'};
 const overview = {remind:true, reminders:[{overdue:true}]};
-const store = {state:{open, views:{}, drafts:{[open.id]:draft}}, showTab(){assert.fail('render must not navigate');}};
+const store = {state:{open, views:{}, drafts:{[open.id]:draft}}, get(){return this.state;}, showTab(){assert.fail('render must not navigate');}};
 for (const tab of ['agents','oks','outbox','chats','settings']) {
   const page = jsx('CurrentPage', {tab});
   const tree = shell.Desktop({tab, oks:2, overview, store, main:page});

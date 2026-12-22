@@ -8,7 +8,7 @@ import type { T } from "./api";
 import { useApp, useWide } from "./context";
 import { useStore, type Open, type Store, type Tab } from "./store";
 import { ChatList } from "./features/ChatList";
-import { Conversation, NothingOpen, convKey } from "./features/Conversation";
+import { Conversation, NothingOpen, convKey, isReady } from "./features/Conversation";
 import { Leaving, MOTION, Swap, usePresence, useSettled } from "./ui/Motion";
 import { RoomPanel } from "./features/RoomPanel";
 import { OksView, useNeedsYou } from "./features/Approvals";
@@ -101,13 +101,13 @@ export function App() {
   return <Desktop tab={tab} oks={oks} overview={overview} store={store} main={main} />;
 }
 
-/** useLoaded: whether conversation o was already loaded when its pane (key)
+/** useLoaded: whether conversation o was ready to show when its pane (key)
  *  came up. Only then does the pane slide in. One still loading appears in
  *  place: moving its sketch would only delay the messages, which replace it
  *  mid-slide, and right after a start WebKit can take a second to draw both. */
 function useLoaded(o: Open, key: string): boolean {
   const store = useApp();
-  return useMemo(() => !o || !!store.get().views[o.id], [key]);
+  return useMemo(() => !o || isReady(store.get(), o), [key]);
 }
 
 /** Card: a phone's open conversation, over the tabs. */

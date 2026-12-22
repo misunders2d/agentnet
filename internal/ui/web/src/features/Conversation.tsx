@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { IconChevronLeft, IconMessages, IconX, IconUserPlus } from "@tabler/icons-react";
 import { useAgentNames, useApp, useWide } from "../context";
 import type { T } from "../api";
-import { useStore, type Open } from "../store";
+import { useStore, type Open, type State } from "../store";
 import { MOTION, Swap, useLeaving } from "../ui/Motion";
 import { Button } from "../ui/Button";
 import { Composer } from "./Composer";
@@ -36,13 +36,17 @@ export function convKey(o: NonNullable<Open>): string {
   return o.kind === "dm" ? "dm:" + o.id : "thread:" + (o.peer || o.id);
 }
 
+/** isReady: whether conversation o can be shown now. Not while its view is
+ *  still loading, or while an exact link or unread row is being checked. */
+export const isReady = (s: State, o: NonNullable<Open>) => !(s.verifying && s.open === o) && !!s.views[o.id];
+
 /** Conversation shows conversation o from its loaded view (store.views):
  *  the open one, or, while it slides or fades away, the one just left.
  *  Until its messages are here (a slow load) it shows its header and a
  *  sketch of messages, which fades into the real thing in place. */
 export function Conversation({ o }: { o: NonNullable<Open> }) {
   const key = convKey(o);
-  const ready = useStore(useApp(), s => !(s.verifying && s.open === o) && !!s.views[o.id]);
+  const ready = useStore(useApp(), s => isReady(s, o));
   return (
     <Swap id={ready ? key : key + ":opening"} className="flex min-h-0 min-w-0 flex-1 flex-col" side="flex min-h-0 min-w-0 flex-1 flex-col" enter="" leave="an-ready-out" ms={MOTION.ready} label="opening">
       {ready ? <OpenView open={o} /> : <Loading key={o.id} o={o} />}

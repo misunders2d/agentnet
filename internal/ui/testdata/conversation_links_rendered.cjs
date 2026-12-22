@@ -59,6 +59,21 @@ const link=(r,t)=>'agentnet://open#realm='+r+'&conv='+conv+'&topic='+t;
    assert(!posts.some(p=>/\/api\/(refresh|send|dm\/send|.*\/invite|.*\/decide)/.test(p)));
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
    if(process.env.AGENTNET_SCREENSHOTS)await page.screenshot({path:path.join(process.env.AGENTNET_SCREENSHOTS,'conversation-link-error-'+name+'.png')});
+   // An exact link is checked before its chat shows, even with a copy at hand:
+   // over a slow read its placeholder appears in place, never sliding.
+   const leave=async()=>{await page.getByRole('button',{name:width<1000?/^Back/:/^Agents/}).first().click();await field().waitFor({state:'detached'});};
+   const watched=async(run)=>{
+    await page.evaluate(()=>{const root=document.getElementById('skin').shadowRoot;window.motion={slides:[],sketch:false,stop:false};
+     root.addEventListener('animationstart',e=>{if(/^an-(push-in|nudge-in|under-in)$/.test(e.animationName))motion.slides.push(e.animationName);});
+     const look=()=>{motion.sketch||=!!root.querySelector('section[aria-busy="true"] [data-skeleton]');if(!motion.stop)requestAnimationFrame(look);};look();});
+    await run();await field().waitFor();await page.waitForTimeout(400);
+    return page.evaluate(()=>{motion.stop=true;return{slides:motion.slides,sketch:motion.sketch};});
+   };
+   await leave();
+   await page.route('**/api/dm?*',async route=>{await new Promise(done=>setTimeout(done,700));await route.continue();});
+   const checked=await watched(async()=>assert.equal(await open(link(realm,topic)),true));
+   await page.unroute('**/api/dm?*');
+   assert.deepEqual(checked,{slides:[],sketch:true},name+': an exact link being checked shows its placeholder in place');
    assert.deepEqual(errors,[]);await context.close();
   }
   const context=await browser.newContext(),page=await context.newPage();

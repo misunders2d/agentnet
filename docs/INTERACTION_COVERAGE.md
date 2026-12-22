@@ -3,11 +3,11 @@
 ## First chat after a start on macOS WebKit, December 22, 2026
 
 The 10x macOS run of `d8d42def` failed once: at 390 px the first chat
-opened in 1,191 ms. Four stack samples on the arm64 runner put 530 to
-620 ms of the long frame in WebKit waiting for the GPU
+opened in 1,191 ms. Four stack samples on the arm64 runner put 374 to
+621 ms of the long frame in WebKit waiting for the GPU
 (`CA::OGL::MetalContext::flush`), not in script or layout. The runner's GPU
-is virtual; an Intel runner showed no such frame, and no physical Mac was
-measured. v0.11.34 has the same frame.
+is virtual. An Intel runner took 302 / 663 ms at 390 px and 482 / 637 ms at
+1,440 px, and no physical Mac was measured. v0.11.34 has the same frame.
 
 Two animations caused it: the pane sliding in, and the pulse on each
 placeholder bubble. A chat that is still loading now appears in place, and
@@ -21,9 +21,14 @@ each, interleaved, time until the chat is painted (median / maximum ms):
 | --- | --- | --- | --- | --- |
 | [macos-15](https://github.com/misunders2d/agentnet/actions/runs/51046914410) | 390 | 660 / 896 | 542 / 760 | 115 / 130 |
 | [macos-15](https://github.com/misunders2d/agentnet/actions/runs/51046914410) | 1440 | 960 / 1,177 | 904 / 1,110 | 570 / 837 |
+| [macos-26](https://github.com/misunders2d/agentnet/actions/runs/51046908620) | 390 | 876 / 1,263 | 159 / 219 | 148 / 180 |
+| [macos-26](https://github.com/misunders2d/agentnet/actions/runs/51046908620) | 1440 | 1,176 / 1,316 | 618 / 1,111 | 514 / 575 |
 
 These runs overrode the CSS in the fixture. `topics_ui_check.cjs` checks
-that a chat with a 700 ms load does not slide and never shows a blank frame.
+that a chat with a 700 ms load does not slide and never shows a blank frame,
+and that a loaded chat does slide. `conversation_links_rendered.cjs` checks
+that a loaded chat opened by an exact link, which is checked first, appears
+in place too.
 
 ## Opening emoji and navigating past a long chat, December 21, 2026
 
