@@ -1,5 +1,29 @@
 # Next-release interaction coverage and responsiveness
 
+## First emoji on Windows, December 22, 2026
+
+`TestMessagePopupsImmediateRendered` failed once on Windows at `15d861b2`:
+the first reaction popup missed its 500 ms limit. The test did not print
+the time; it does now. The first Chromium start on a fresh runner resolves
+the system's emoji font on the main thread. Later starts on the same runner
+opened the popup in 31 to 61 ms. The first popup on four fresh Windows
+runners per row at 1440 px:
+
+| Emoji font | First popup, ms |
+| --- | --- |
+| [None of ours, as the fixture was](https://github.com/misunders2d/agentnet/actions/runs/51057032430) | 242, 272, 301, 579 |
+| [None of ours, second run](https://github.com/misunders2d/agentnet/actions/runs/51059608897) | 236, 269, 271, 800 |
+| [System font measured at page start](https://github.com/misunders2d/agentnet/actions/runs/51057032430) | 99, 112, 125, 165 |
+| [Ours, requested by the first emoji](https://github.com/misunders2d/agentnet/actions/runs/51059608897) | 200, 242, 247, 284 |
+| [Ours, requested as the page opens](https://github.com/misunders2d/agentnet/actions/runs/51059608897) | 15, 24, 25, 25 |
+
+Measuring the system font at page start also held the page for 222 to
+749 ms, so it only moved the wait. Comic and Office now request their own
+font as they open: always in installed apps, and in browsers on Windows.
+Other browsers still fetch the 479 kB file with the first emoji. The
+fixture now serves the app's fonts and calls the same function. The 500 ms
+limit is unchanged. No physical Windows computer was measured.
+
 ## First chat after a start on macOS WebKit, December 22, 2026
 
 The 10x macOS run of `d8d42def` failed once: at 390 px the first chat

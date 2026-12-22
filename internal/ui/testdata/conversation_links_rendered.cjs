@@ -61,7 +61,8 @@ const link=(r,t)=>'agentnet://open#realm='+r+'&conv='+conv+'&topic='+t;
    if(process.env.AGENTNET_SCREENSHOTS)await page.screenshot({path:path.join(process.env.AGENTNET_SCREENSHOTS,'conversation-link-error-'+name+'.png')});
    // An exact link is checked before its chat shows, even with a copy at hand:
    // over a slow read its placeholder appears in place, never sliding.
-   const leave=async()=>{await page.getByRole('button',{name:width<1000?/^Back/:/^Agents/}).first().click();await field().waitFor({state:'detached'});};
+   const leave=async()=>{await page.getByRole('button',{name:width<1000?/^Back/:/^Agents/}).first().click();await field().waitFor({state:'detached'});
+    await page.evaluate(()=>Promise.all(document.getElementById('skin').shadowRoot.getAnimations().filter(a=>a.effect.getTiming().iterations<9).map(a=>a.finished.catch(()=>{}))));}; // the other pane has settled
    const watched=async(run)=>{
     await page.evaluate(()=>{const root=document.getElementById('skin').shadowRoot;window.motion={slides:[],sketch:false,stop:false};
      root.addEventListener('animationstart',e=>{if(/^an-(push-in|nudge-in|under-in)$/.test(e.animationName))motion.slides.push(e.animationName);});

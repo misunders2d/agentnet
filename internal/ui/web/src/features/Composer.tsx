@@ -161,7 +161,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
   useEffect(() => setAudienceOpen(false), [conv]);
   const [zone, setZone] = useState<HTMLElement | null>(null);
   const [edited, setEdited] = useState<{ conv: string; text: string }>();
-  useEmojiPreload(emojiWarm, store.host.platform !== "browser");
+  useEmojiPreload(emojiWarm);
 
   const { text, spans, media } = useMemo(() => readDraft(draft.text), [draft.text]);
   const write = (d: Draft, at?: number) => {

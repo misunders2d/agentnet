@@ -384,15 +384,20 @@ export function QuickReactions({ onPick, onMore, chosen = [] }: { onPick: (emoji
   );
 }
 
-/** Native hosts already have the font. Focusing a browser draft should
- *  not fetch a second asset over the network before the first emoji. */
-export function useEmojiPreload(when: boolean, localAssets: boolean) {
+/** loadEmojiFont requests this skin's emoji font as the app opens. Until it
+ *  is there, the first emoji on Windows waits for the system's font, 0.2 to
+ *  0.8 s once after a restart. Installed apps have the file; other browsers
+ *  fetch it (479 kB) with the first emoji they show. */
+export function loadEmojiFont(platform: string) {
+  if (platform !== "browser" || /Windows/.test(navigator.userAgent)) void document.fonts.load("26px Twemoji", "✋").catch(() => {});
+}
+
+export function useEmojiPreload(when: boolean) {
   useEffect(() => {
     if (!when) return;
     const c = new AbortController();
     const version = emojiVersion();
-    if (localAssets && version !== undefined) void document.fonts.load("26px Twemoji", "✋").catch(() => {});
     Promise.resolve(defaultEmojiDataResolver("en", { emojibaseUrl: emojiBase, emojiVersion: version, signal: c.signal })).catch(() => {});
     return () => c.abort();
-  }, [when, localAssets]);
+  }, [when]);
 }

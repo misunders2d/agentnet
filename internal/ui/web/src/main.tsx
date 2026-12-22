@@ -14,6 +14,7 @@ import { Store } from "./store";
 import { setSavedReadOnly } from "./saved-storage";
 import { applySavedTheme } from "./features/Settings";
 import { clearPictures } from "./features/Message.files";
+import { loadEmojiFont } from "./features/Emoji";
 import { Toasts } from "./features/Status";
 
 let live = 0; // mounted roots
@@ -43,6 +44,7 @@ export async function mount(root: HTMLElement, host: Host): Promise<void> {
       }
     } catch { /* Font warm-up is optional if canvas is unavailable. */ }
   }
+  loadEmojiFont(host.platform);
   const app = document.createElement("div");
   app.className = "an-app relative"; // the frame's box: as tall as root (styles.css)
   const portals = document.createElement("div");

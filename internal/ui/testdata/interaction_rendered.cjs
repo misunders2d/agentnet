@@ -7,7 +7,7 @@ const engines=require(process.env.AGENTNET_PLAYWRIGHT),engine=process.env.AGENTN
 const work=fs.mkdtempSync(path.join(os.tmpdir(),'agentnet-interaction-'));
 const entry=`
 import React from 'react';import{createRoot}from'react-dom/client';
-import{Store,useStore}from'./src/store';import{StoreContext}from'./src/context';import{OwnedContext}from'./src/owned';import{MessageView}from'./src/features/Message';import{Timeline}from'./src/features/Conversation.timeline';import{AllTopics}from'./src/features/Conversation.alltopics';
+import{Store,useStore}from'./src/store';import{StoreContext}from'./src/context';import{OwnedContext}from'./src/owned';import{MessageView}from'./src/features/Message';import{Timeline}from'./src/features/Conversation.timeline';import{AllTopics}from'./src/features/Conversation.alltopics';import{loadEmojiFont}from'./src/features/Emoji';
 const root=document.getElementById('root'),app=document.getElementById('app'),portals=document.getElementById('portals');
 const conv='c'.repeat(64),overview={me:{address:'alice/laptop'},person:{person:'alice',address:'alice/laptop',label:'Alice',state:'self',devices:[]},people:[{person:'bob',address:'bob/laptop',label:'Bob'}],reminders:[],needs_you:[],seq:1};
 const msg=(i)=>({id:String(i).padStart(32,'0'),lid:String(i).padStart(32,'0'),dir:'in',from:'bob/laptop',kind:'message',body:'Exact message '+i+' '+('A wrapping line of message text. '.repeat(i%2?3:18)),at:new Date().toISOString(),can:['react'],actions:[],reactions:[],state:'delivered'});
@@ -38,6 +38,8 @@ fixture.clear=async()=>{view.messages=[];await store.refreshOpen();};
 fixture.snapshot=()=>structuredClone(view);
 // MEL-900: pushed changes during a press. append adds a new message; drop removes one; typing is a change with no new content.
 fixture.append=()=>{view.messages.push(msg(view.messages.length+1));fixture.emit();};fixture.drop=id=>{view.messages=view.messages.filter(m=>m.id!==id);fixture.emit();};
+// As main.tsx does. Without its emoji font a popup measures the system's cold one.
+if(popupContract)loadEmojiFont(host.platform);
 function App(){const[topics,setTopics]=React.useState(false);const dm=useStore(store,s=>s.dm);const ctx={conv,dm,overview,canReply:true,names:{}};const toasts=useStore(store,s=>s.toasts);return <>{unreadContract||keyboardContract?<div className="flex h-full flex-col">{keyboardContract&&<button id="before-log">Before messages</button>}<Timeline ctx={ctx} messages={dm.messages} readVisit={contractVisit} selected={null} onSelect={()=>{}} empty={null}/>{keyboardContract&&<form data-conv={conv}><textarea aria-label="Fixture composer"/></form>}</div>:dm.messages.map(m=><MessageView key={m.id} m={m} ctx={ctx} all={dm.messages}/>)}<>{popupContract&&<><button onClick={()=>setTopics(true)}>Open all topics fixture</button><AllTopics open={topics} onOpenChange={setTopics} peer="bob/laptop" conv={conv} agent="Bob" flat={{topics:[],loading:false,failed:"",canSelect:()=>true,detail:()=>"",choose:()=>{},change:async()=>undefined}}/></>}</><div aria-live="polite">{toasts.map(t=><p key={t.id}>{t.text}</p>)}</div></>}
 createRoot(app).render(<OwnedContext.Provider value={{root,app,portals}}><StoreContext.Provider value={store}><App/></StoreContext.Provider></OwnedContext.Provider>);
 `;
@@ -51,11 +53,13 @@ const result=web('esbuild').buildSync({stdin:{contents:entry,resolveDir:work,loa
 const bundle=result.outputFiles[0].text;
 const cssFile=path.join(work,'style.css');execFileSync(process.execPath,[path.join(webDir,'node_modules/@tailwindcss/cli/dist/index.mjs'),'-i',path.join(work,'src/styles.css'),'-o',cssFile,'--minify'],{cwd:work,stdio:'pipe'});
 const css=fs.readFileSync(cssFile,'utf8')+'\nbody{margin:0}.an-root{height:100vh}.an-app{height:100%;overflow:auto;padding:60px 24px}';
-const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://local');if(u.pathname==='/'){res.setHeader('Content-Type','text/html');return res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>AgentNet interaction fixture</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/style.css"><div id="root" class="an-root" data-theme="'+(u.searchParams.get('theme')||'light')+'"><div id="app" class="an-app"></div><div id="portals"></div></div><script type="module" src="/fixture.mjs"></script>');}if(u.pathname==='/fixture.mjs'){res.setHeader('Content-Type','text/javascript');return res.end(bundle);}if(u.pathname==='/style.css'){res.setHeader('Content-Type','text/css');return res.end(css);}res.writeHead(404).end();});
+const comic=path.resolve(webDir,'../static/skins/comic'),documentCSS=process.env.AGENTNET_INTERACTION_POPUPS==='1'?'<link rel="stylesheet" href="/document.css">':'';
+const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://local');if(u.pathname==='/'){res.setHeader('Content-Type','text/html');return res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>AgentNet interaction fixture</title><link rel="icon" href="data:,">'+documentCSS+'<link rel="stylesheet" href="/style.css"><div id="root" class="an-root" data-theme="'+(u.searchParams.get('theme')||'light')+'"><div id="app" class="an-app"></div><div id="portals"></div></div><script type="module" src="/fixture.mjs"></script>');}if(u.pathname==='/fixture.mjs'){res.setHeader('Content-Type','text/javascript');return res.end(bundle);}if(u.pathname==='/style.css'){res.setHeader('Content-Type','text/css');return res.end(css);}if(process.env.AGENTNET_INTERACTION_POPUPS==='1'&&/^\/(document\.css|m\/fonts\/[\w.-]+)$/.test(u.pathname)&&fs.existsSync(path.join(comic,u.pathname))){res.setHeader('Content-Type',u.pathname.endsWith('.css')?'text/css':'font/woff2');return res.end(fs.readFileSync(path.join(comic,u.pathname)));}res.writeHead(404).end();});
 (async()=>{let browser;try{await new Promise(r=>server.listen(0,'127.0.0.1',r));browser=await (engine==='webkit'?engines.webkit.launch({headless:process.env.AGENTNET_INTERACTION_HEADED!=='1'}):engines.chromium.launch({executablePath:process.env.AGENTNET_CHROMIUM||'/usr/bin/chromium',headless:true,args:['--no-sandbox']}));
  if(process.env.AGENTNET_INTERACTION_POPUPS==='1'){
   for(const reducedMotion of ['no-preference','reduce'])for(const [width,kind] of [[1440,'menu'],[1440,'reactions'],[1440,'delete'],[1440,'topics'],[390,'topics']]){
    const page=await browser.newPage({viewport:{width,height:900},reducedMotion}),errors=[];page.on('pageerror',e=>errors.push(String(e)));await page.goto('http://127.0.0.1:'+server.address().port);await page.evaluate(()=>fixture.editable());
+   await page.waitForFunction(()=>[...document.fonts].some(f=>f.family.includes('Twemoji')&&f.status==='loaded'));
    const row=page.locator('[data-mid]').last();await row.scrollIntoViewIfNeeded();await row.hover();
    let trigger=kind==='topics'?page.getByRole('button',{name:'Open all topics fixture',exact:true}):row.getByRole('button',{name:kind==='reactions'?'React':'More actions',exact:true});await trigger.scrollIntoViewIfNeeded();
    if(kind==='delete'){await trigger.click();trigger=page.getByRole('menuitem',{name:'Delete…',exact:true});}
@@ -75,7 +79,7 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://local
     },selector);
     console.error(JSON.stringify({popupFailure:{engine,kind,width,reducedMotion,clickPoint:{x:rect.x+rect.width/2,y:rect.y+rect.height/2},pageErrors:errors,...diagnostic}}));throw error;
    }
-   const result=await page.evaluate(()=>({feedbackMs:fixture.popupVisible-fixture.popupStart,framePassed:fixture.popupFrame}));assert(result.feedbackMs<500);assert.equal(result.framePassed,false,'animation callbacks must remain held');
+   const result=await page.evaluate(()=>({feedbackMs:fixture.popupVisible-fixture.popupStart,framePassed:fixture.popupFrame}));assert(result.feedbackMs<500,kind+' at '+width+' px opened in '+result.feedbackMs+' ms');assert.equal(result.framePassed,false,'animation callbacks must remain held');
    if(kind==='topics')await page.getByRole('dialog',{name:'All topics',exact:true}).getByRole('button',{name:/^Done\b/}).waitFor();
    if(kind==='menu')await page.getByRole('menuitem',{name:'Details',exact:true}).waitFor();
    if(kind==='reactions')await page.getByRole('button',{name:'React 👍',exact:true}).waitFor();
