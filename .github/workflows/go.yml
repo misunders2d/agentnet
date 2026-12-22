@@ -350,7 +350,7 @@ jobs:
           export AGENTNET_PLAYWRIGHT="$RUNNER_TEMP/agentnet-interaction-regressions/node_modules/playwright"
           export AGENTNET_INTERACTION_ENGINE=webkit
           export AGENTNET_INTERACTION_HEADED=1
-          go test -count=1 -timeout 300s -run '^Test(BrowserBack|PaneEntrance)Rendered$' -v ./internal/ui
+          go test -count=1 -timeout 300s -run '^Test(BrowserBack|PaneEntrance|PageFixed)Rendered$' -v ./internal/ui
       - name: retain macOS control evidence
         if: ${{ always() && runner.os == 'macOS' }}
         uses: actions/upload-artifact@v4
