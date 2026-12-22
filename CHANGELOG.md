@@ -19,6 +19,10 @@ This record starts with v0.8.1; earlier releases remain on the
   that is still in the chat now wait when they arrive before its
   invitation, then show. An agent dismissed while you were away no longer
   looks present there (MEL-952).
+- A browser or iPhone Home Screen app that has just been opened again no
+  longer refuses the newest group messages for good. They wait until the
+  server confirms the workspace, then show. Messages refused earlier stay
+  hidden on that device (MEL-952).
 - Retry a stalled chat without waiting for the first request. If loading
   more topics fails, retry from the same place.
 - Asking a guest to update opens their chat without overwriting a draft.
