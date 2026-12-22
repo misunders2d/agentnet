@@ -532,7 +532,7 @@ jobs:
           go test -race -count=1 -timeout 90s -run '^TestDeviceStoreInChrome$' -v ./internal/ui/static
           # The group carrier fixture includes outgoing control history. Each
           # real browser fixture retains its own 60- or 90-second deadline.
-          go test -count=1 -timeout 600s -run '^TestBrowser(DeviceHistoryRealIndexedDB|GroupCarrierRealIndexedDB|ParticipationTopicsRealIndexedDB|ConvIndexRealIndexedDB|CatchupFeedbackRealIndexedDB|EarlierHistoryRetryFeedbackRealIndexedDB|ReceivePendingRealIndexedDB)$' -v ./internal/ui
+          go test -count=1 -timeout 600s -run '^TestBrowser(DeviceHistoryRealIndexedDB|GroupCarrierRealIndexedDB|ParticipationTopicsRealIndexedDB|ConvIndexRealIndexedDB|CatchupFeedbackRealIndexedDB|EarlierHistoryRetryFeedbackRealIndexedDB|ReceivePendingRealIndexedDB|TopicTransferFilesRealIndexedDB)$' -v ./internal/ui
   # The AgentNet app's installers for the three systems (desktop.yml).
   desktop:
     if: ${{ !inputs.windows_task_probe && !inputs.test_packages && !inputs.test_run && !inputs.race_shards && !inputs.windows_client_partitions }}

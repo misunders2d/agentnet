@@ -135,7 +135,7 @@ GitHub job. Use it:
 
 - before each release: `scripts/colab-ci.sh rendered-rest`, the browser
   tests no GitHub job selects (`scripts/rendered-rest.sh`, also runnable
-  here). It took over from the nightly workflow and includes the 21 real
+  here). It took over from the nightly workflow and includes the 20 real
   IndexedDB sync tests that no job selected. A skip counts as a failure;
 - for repeats of a doubtful Linux test:
   `scripts/colab-ci.sh 'hub20=go test -count=20 ./internal/hub'`, or one race
@@ -143,7 +143,9 @@ GitHub job. Use it:
 
 The complete race suite stays on GitHub. On December 22, 2026, several of its
 shards ran into their own time limits on Colab's slower CPUs, at two jobs a
-machine; the limits were not changed.
+machine; the limits were not changed. `TestBrowserTopicTransferFilesRealIndexedDB`
+runs in GitHub's browser storage step for another reason: on Colab about half
+its runs hang (docs/DECISIONS.md).
 
 It needs the `colab` CLI signed in and spends the account's compute units.
 Machines stop when the script ends or is interrupted; `colab sessions` lists

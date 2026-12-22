@@ -1715,13 +1715,20 @@ package; each was checked in the source before removal.
   is gone.
 - **Workflows:** `interaction-qualification.yml` and `rendered-nightly.yml` are
   gone. The nightly last ran on December 5 and was switched off. Its tests, and
-  21 IndexedDB tests no job selected, now run through `rendered-rest`
-  (docs/TESTING.md). Seven Node checks that nothing ran are now part of
+  20 of 21 IndexedDB tests no job selected, now run through `rendered-rest`
+  (docs/TESTING.md); the last one runs in GitHub's browser storage step. Seven Node checks that nothing ran are now part of
   `TestNodeModuleChecks`. The native Linux job builds and tests only what the
   race jobs do not cover.
 - **Colab:** it runs the browser tests no GitHub job selects and repeats of
   single tests. The race suite was tried and stays on GitHub: several shards ran
   into their own time limits on Colab's slower CPUs.
+- **Open: `TestBrowserTopicTransferFilesRealIndexedDB` on Colab.** About half
+  its runs hang there: one IndexedDB request, a different one each time, never
+  gets an answer. With the same Chrome (153.0.8010.12, no sandbox) 12 of 12
+  runs pass on the ThinkPad. A page with plain IndexedDB requests and none of
+  our code did not hang on Colab in 16 runs, and Chrome's shared-memory
+  setting makes no difference. The cause is not known, so an app fault that
+  only shows on such a machine is not excluded. The time limit is unchanged.
 - **Kept:** the live Claude, agy and five-harness checks, the documented
   open-chat and search measurements, and the pre-v0.9.1 relay fallback test,
   because the fallback itself still ships.
@@ -1746,7 +1753,7 @@ command, and allowed one rerun each. No limit or timeout changed.
   too short for the poll) was wrong and a run with that change failed again.
   The corrected check ran on a side branch with the release commit's product
   code (`d5bc0695`): Ubuntu and Windows in run 51133262492, Android in
-  51139487463.
+  51139487463, macOS with all 56 remaining groups in 51134922277.
 - Windows `notifychoices`: every action passed, then the checker could not
   delete its temporary folder because WebView2 had just written to it. One
   repeat passed (run 51144783875). The checker now waits for that too.
