@@ -1545,7 +1545,7 @@ export class Engine {
     let v = null;
     try { v = await this.call("GET", "/v1/version", undefined, { signed: false }, admission); } catch (e) { if (!(e instanceof SyntaxError)) throw e; }
     // A network's sign-in page can answer 200 in the relay's place: ask again later.
-    if (!v || typeof v !== "object") throw new HubError(0, "", "cannot reach your server");
+    if (typeof v?.version !== "string" && !Array.isArray(v?.features)) throw new HubError(0, "", "cannot reach your server");
     this.version = v.version || "";
     if (this.pageBuild === "") this.pageBuild = this.version;
     else if (this.pageBuild && this.version && this.version !== this.pageBuild) this.outdate({ latest: this.version, stale: true });
@@ -8581,7 +8581,8 @@ export class Engine {
   // A temporary lookup/download failure belongs to this encrypted carrier,
   // not to the whole stream. Keep it without issuing a receipt; subsequent
   // messages and heartbeat acknowledgments can still make progress.
-  receiveStreamMessage(data, retry = false) {
+  // retry is the retry pass this belongs to: its rows share one version lookup.
+  receiveStreamMessage(data, retry = null) {
     if (this.closing || this.revoked) return Promise.resolve();
     let env;
     try { env = wire.parseEnvelope(data); } catch { return this.onMessage(data); }
@@ -8618,7 +8619,7 @@ export class Engine {
         return;
       }
       try {
-        await this.onMessage(data, {[relayIngress]:env.id,localOnly:mayDefer&&!retry,checks:[],state:{deferred:false}});
+        await this.onMessage(data, {[relayIngress]:env.id,localOnly:mayDefer&&!retry,pass:retry,checks:[],state:{deferred:false}});
       } catch (e) {
         if (!mayDefer) throw e;
         const record = {id:env.id,address:this.address,fingerprint:this.fp,envelope:data,at:this.now(),ts:pendingSent(data)};
@@ -8685,8 +8686,8 @@ export class Engine {
       const prefix=receivePendingPrefix, cursorKey="receive-retry-cursor";
       const stopped=()=>this.closing||this.revoked||generation!==this.receiveGeneration;
       do {
-        this.receiveRetryAgain = false;this.realmLookup=null;
-        const tried=new Set();
+        this.receiveRetryAgain = false;
+        const tried=new Set(), pass={};
         let remaining;
         const retry=async key=>{
           if(tried.has(key)||stopped())return false;
@@ -8696,7 +8697,7 @@ export class Engine {
           if((this.receiveFailures.get(row.id)||0)>=receiveErrorTries)return false;
           remaining--;
           // One carrier's failure stays aside and never blocks later rows.
-          try{await this.receiveStreamMessage(row.envelope,true);}catch{ /* retained */ }
+          try{await this.receiveStreamMessage(row.envelope,pass);}catch{ /* retained */ }
           return !await this.store.get("kv",key);
         };
         let progress, full, after, more, sweepProgress=false, wrapped=false;
@@ -9012,7 +9013,7 @@ export class Engine {
     // just opened reads its first messages before that answer is here: they
     // wait for it, as for a key not looked up yet, and are not refused for it.
     // One lookup serves every row of a retry pass, also when it fails.
-    if (this.realm === undefined && n.conv && (n.root ? JSON.parse(n.root).kind === "group" : await this.store.get("kv", "group/" + n.conv))) await (admission?.localOnly ? this.features(admission) : this.realmLookup ||= this.features());
+    if (this.realm === undefined && n.conv && (n.root ? JSON.parse(n.root).kind === "group" : await this.store.get("kv", "group/" + n.conv))) await (admission?.pass ? admission.pass.version ||= this.features() : this.features(admission));
     if (n.receiver_route && n.receiver_route.op !== "request") return this.admitReceiverSetup(n, env, pin);
     if (n.v === wire.Version3) return this.admitControl(n, env, pin, admission);
     if(n.sub===wire.SubHistoryArchive)return this.archives().admit(n,env,pin);
