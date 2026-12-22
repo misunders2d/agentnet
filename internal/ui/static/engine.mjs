@@ -1542,8 +1542,10 @@ export class Engine {
 
   async features(admission = null) {
     if (this.featureList) return this.featureList;
-    const v = await this.call("GET", "/v1/version", undefined, { signed: false }, admission);
-    // Something else can answer in the relay's place: keep nothing of it.
+    let v = null;
+    // Something else (a network's sign-in page) can answer in the relay's
+    // place: keep nothing of it, and let what asked, a queued send too, retry.
+    try { v = await this.call("GET", "/v1/version", undefined, { signed: false }, admission); } catch (e) { if (!(e instanceof SyntaxError)) throw e; }
     if (typeof v?.version !== "string" && !Array.isArray(v?.features) || typeof (v.realm_id ?? "") !== "string") throw new HubError(0, "", "cannot reach your server");
     this.version = v.version || "";
     if (this.pageBuild === "") this.pageBuild = this.version;

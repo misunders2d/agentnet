@@ -156,6 +156,8 @@ await none.close();
 for(const [what,stated] of [['503',null],['403',403],['HTML','portal'],['a list',[]],['a numeric realm',{version:'dev',realm_id:42}]]){
   const rows=[];for(let i=0;i<8;i++){clock+=1000;rows.push(await forge(b,turn,{body:what+' '+i}));}
   const p=await open([...rows].reverse(),{stated,slow:false});
+  // Queued sends ask for the version too, and fail for good on any other error.
+  if(stated!==403){const e=await p.e.features().catch(e=>e);check([0,503].includes(e.status),'the lookup itself can be tried again after '+what+', got '+e);}
   await p.e.retryPendingReceives();const asked=p.asks();
   for(let i=0;i<5;i++)await p.e.retryPendingReceives();
   check(p.asks()-asked<=5,'one lookup per pass while the answer is '+what+', got '+(p.asks()-asked));
