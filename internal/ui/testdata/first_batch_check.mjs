@@ -97,14 +97,14 @@ const until=async(f,what)=>{for(let i=0;i<400;i++){if(await f())return;await new
 const holds=[];
 const open=async(rows,{stated=realm,engine=null,slow=true}={})=>{
   let release,stream,asks=0;const gate=slow?new Promise(r=>release=r):Promise.resolve(),e=engine||new Engine({store:phone.store,base:phone.base,now:()=>clock,fetch:null});
-  e.fetch=async(u,o)=>{const p=new URL(u).pathname;if(p==='/v1/version'){asks++;await gate;return stated===null?new Response('{}',{status:503}):version(stated);}
+  e.fetch=async(u,o)=>{const p=new URL(u).pathname;if(p==='/v1/version'){asks++;await gate;return stated===null?new Response('{}',{status:503}):stated==='portal'?new Response('<html>sign in</html>'):version(stated);}
     if(p==='/v1/stream')return new Response(new ReadableStream({start(c){stream=c;c.enqueue(new TextEncoder().encode(rows.map(m=>'event: message\ndata: '+m.raw+'\n\n').join('')));}}));
     return phone.fetch(u,o);};
   if(!engine){e.fixtureStoreName=phone.fixtureStoreName;e.pub=phone.pub;const hold=e.hold.bind(e);e.hold=(env,data,reason,why,...rest)=>{holds.push({id:env.id,reason,why});return hold(env,data,reason,why,...rest);};await e.load();}
   let read=0;const receive=e.receiveStreamMessage.bind(e);e.receiveStreamMessage=(data,retry)=>receive(data,retry).finally(()=>{if(!retry)read++;});
   e.running=true;const run=e.streamOnce();
   await until(()=>read>=rows.length,'the first batch is read');
-  return {e,asks:()=>asks,answer:()=>release?.(),close:async()=>{stream.close();await run;e.receiveStreamMessage=receive;}};
+  return {e,state:r=>{stated=r;},beat:()=>stream.enqueue(new TextEncoder().encode('event: ping\ndata: {}\n\n')),asks:()=>asks,answer:()=>release?.(),close:async()=>{stream.close();await run;e.receiveStreamMessage=receive;}};
 };
 const settled=async e=>{for(let i=0;i<4;i++){await e.retryPendingReceives();await e.retryHeld();await new Promise(r=>setTimeout(r,55));}};
 const why=m=>holds.filter(h=>h.id===m.env.id).map(h=>h.reason+': '+h.why).join(' | ');
@@ -149,6 +149,23 @@ const late=await forge(b,turn,{body:'after a failed answer'}),none=await open([l
 none.answer();await settled(none.e);
 check(!await none.e.store.get('held',late.env.id)&&!await none.e.store.get('receipts',late.env.id)&&!!await none.e.store.get('kv','receive-pending/'+late.env.id),'a failed version answer keeps the row waiting, got '+why(late));
 await none.close();
+
+// A failing or unreadable answer costs one lookup per pass, not one per row,
+// and never uses up a row's tries: the same page shows them, newest last, at
+// the next heartbeat after the real answer.
+for(const stated of [null,'portal']){
+  const rows=[];for(let i=0;i<8;i++){clock+=1000;rows.push(await forge(b,turn,{body:stated+' '+i}));}
+  const p=await open([...rows].reverse(),{stated,slow:false});
+  await p.e.retryPendingReceives();const asked=p.asks();
+  for(let i=0;i<5;i++)await p.e.retryPendingReceives();
+  check(p.asks()-asked<=5,'one lookup per pass while the answer is '+stated+', got '+(p.asks()-asked));
+  for(const m of rows)check(!await p.e.store.get('held',m.env.id)&&!!await p.e.store.get('kv','receive-pending/'+m.env.id),'it still waits while the answer is '+stated+', got '+why(m));
+  p.state(realm);p.beat();
+  await until(async()=>(await p.e.store.prefix('kv','receive-pending/')).length===0,'the heartbeat admits what waited after '+stated);
+  const order=(await p.e.convMessages(plain,await p.e.store.all('inbox'),await p.e.store.all('outbox'))).map(m=>m.body).filter(v=>v?.startsWith(stated+' '));
+  check(order.join()===rows.map(m=>m.n.body).join(),'they show in sent order, got '+order);
+  await p.close();
+}
 const next=await open([]);next.answer();await until(()=>next.e.realm===realm,'the version answer');await settled(next.e);
 check((await shown(next.e,plain)).filter(v=>v==='after a failed answer').length===1,'the next opening shows it once, got '+(why(late)||await shown(next.e,plain)));
 await next.close();

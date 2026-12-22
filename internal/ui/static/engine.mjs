@@ -1542,7 +1542,10 @@ export class Engine {
 
   async features(admission = null) {
     if (this.featureList) return this.featureList;
-    const v = await this.call("GET", "/v1/version", undefined, { signed: false }, admission);
+    let v = null;
+    try { v = await this.call("GET", "/v1/version", undefined, { signed: false }, admission); } catch (e) { if (!(e instanceof SyntaxError)) throw e; }
+    // A network's sign-in page can answer 200 in the relay's place: ask again later.
+    if (!v || typeof v !== "object") throw new HubError(0, "", "cannot reach your server");
     this.version = v.version || "";
     if (this.pageBuild === "") this.pageBuild = this.version;
     else if (this.pageBuild && this.version && this.version !== this.pageBuild) this.outdate({ latest: this.version, stale: true });
@@ -8682,7 +8685,7 @@ export class Engine {
       const prefix=receivePendingPrefix, cursorKey="receive-retry-cursor";
       const stopped=()=>this.closing||this.revoked||generation!==this.receiveGeneration;
       do {
-        this.receiveRetryAgain = false;
+        this.receiveRetryAgain = false;this.realmLookup=null;
         const tried=new Set();
         let remaining;
         const retry=async key=>{
@@ -9008,7 +9011,8 @@ export class Engine {
     // A group's checks compare its realm with the one this relay states. A page
     // just opened reads its first messages before that answer is here: they
     // wait for it, as for a key not looked up yet, and are not refused for it.
-    if (this.realm === undefined && n.conv && (n.root ? JSON.parse(n.root).kind === "group" : await this.store.get("kv", "group/" + n.conv))) await this.features(admission);
+    // One lookup serves every row of a retry pass, also when it fails.
+    if (this.realm === undefined && n.conv && (n.root ? JSON.parse(n.root).kind === "group" : await this.store.get("kv", "group/" + n.conv))) await (admission?.localOnly ? this.features(admission) : this.realmLookup ||= this.features());
     if (n.receiver_route && n.receiver_route.op !== "request") return this.admitReceiverSetup(n, env, pin);
     if (n.v === wire.Version3) return this.admitControl(n, env, pin, admission);
     if(n.sub===wire.SubHistoryArchive)return this.archives().admit(n,env,pin);
