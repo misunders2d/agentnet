@@ -116,7 +116,12 @@ REMOTE
 machine() {
 	local i=$1 s=$2 k log="$out/$2.log"
 	for ((k = i; k < ${#jobs[@]}; k += machines)); do printf '%s\n' "${jobs[k]}"; done > "$out/$s.jobs"
-	remote "$s" ssh -s "$s" -- 'cat > /content/jobs' < "$out/$s.jobs" >> "$log" 2>&1 || return 1
+	# A new machine may not take connections at once.
+	for k in {1..6}; do
+		remote "$s" ssh -s "$s" -- 'cat > /content/jobs' < "$out/$s.jobs" >> "$log" 2>&1 && break
+		(( k < 6 )) || return 1
+		sleep 10
+	done
 	printf '%s\n' "$setup" | remote "$s" ssh -s "$s" -- 'cat > /content/setup.sh' >> "$log" 2>&1 || return 1
 	# Detached, so a dropped connection loses nothing; the wait reconnects.
 	remote "$s" ssh -s "$s" -- "setsid nohup bash -c 'bash /content/setup.sh $commit $parallel; echo \$? > /content/done' >/dev/null 2>&1 &" </dev/null >> "$log" 2>&1 || return 1
