@@ -1737,6 +1737,9 @@ command, and allowed one rerun each. No limit or timeout changed.
 - Live messages during a 600-row catch-up on Windows: over the 1,100 ms limit
   in 2 of 8 repeats on v0.11.35 and 1 of 8 on the release commit. This is a
   real, older delay on slow machines and stays open.
-- Android `searchchoices.more`: the button changed 4.7 ms after the tap, but
-  the check looked for a loading state that had already passed. The check now
-  records brief states.
+- Android `searchchoices.more`: a wrong check, not the app. Since December 21
+  the button reads "Loading…" while the next page loads, and the check looked
+  for its old name, so it failed on every system. A first explanation (a state
+  too short for the poll) was wrong and a run with that change failed again.
+  The corrected check ran on a side branch with the release commit's product
+  code.

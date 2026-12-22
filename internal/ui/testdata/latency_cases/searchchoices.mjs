@@ -98,7 +98,8 @@ const hit=suffix=>[...scope().querySelectorAll('[data-part="message-hit"]')].fin
 await tap('searchchoices.retry',control('Try again',refusal()),brief(()=>!refusal()&&finding()),'refusal clears and the same lookup restarts',
  ()=>onScreen(hit(' first page'))&&!!control('Show more links')&&searchReads.filter(r=>r.filter==='links'&&!r.before).length===2);
 const moreLinks=()=>control('Show more links');
-await tap('searchchoices.more',moreLinks(),brief(()=>onScreen(moreLinks())&&moreLinks().disabled&&!!hit(' first page')),'pagination disables its control and retains the first page',
+const loadingLinks=()=>control('Loading…',active('[data-part="message-results"]'));
+await tap('searchchoices.more',moreLinks(),brief(()=>onScreen(loadingLinks())&&loadingLinks().disabled&&!moreLinks()&&!!hit(' first page')),'pagination shows its control loading and retains the first page',
  ()=>!!hit(' first page')&&!!hit(' destination')&&!moreLinks()&&searchReads.filter(r=>r.filter==='links'&&r.before==='fixture-next'&&r.done).length===1);
 await tap('searchchoices.files',chip('Files'),()=>pressed('Files')&&!hit(' destination'),'Files selection hides the previous Links results',
  ()=>visibleText('No files match “'+searchWord+'”.')&&searchReads.filter(r=>r.filter==='files'&&r.done).length===1);
