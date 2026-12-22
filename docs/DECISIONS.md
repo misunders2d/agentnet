@@ -1663,3 +1663,37 @@ filter, Activity is called Requests, an empty topics bar shows only New
 topic, and the composer drops the "nothing runs it" hints. An installed Zoom or
 Holonet package on someone's computer keeps working as any installed skin;
 only the collection and its gallery stop shipping them.
+
+## December 22, 2026 — first-use waits and declined review findings (v0.11.35)
+
+The release gates found two waits that fell only on the first use after a
+start. Both were fixed in the app. The 1,100 ms bound, the 500 ms limit for
+popups and every timeout stayed as they were.
+
+- **Mac, first chat.** WebKit waited for the GPU to slide in a whole pane with
+  pulsing placeholders. A loading chat now appears in place and its
+  placeholder pulses only after 500 ms. On GitHub's macos-26 runners (eight
+  runs) the first open went from 876 to 148 ms at 390 px and from 1,176 to
+  514 ms at 1440 px. No physical Mac was measured.
+- **Windows, first reaction menu.** The first emoji drawn after a Windows
+  start made Chromium look up the system emoji font, 236 to 800 ms on cold
+  machines. The app now requests its bundled Twemoji face as it opens. Six
+  cold machines then took 19 to 27 ms. A menu opened before that font has
+  loaded, or in a skin without the face, can still take the old time once per
+  Windows restart. That is within the 1,100 ms bound and is not tested.
+
+Review findings declined for this release, with the reason:
+
+- Pressing Back while an exact link is still being checked shows the chat's
+  own cached messages for under 0.3 s. v0.11.34 did the same, and nothing
+  from another chat appears.
+- A link followed within about 0.2 s of a chat's entrance still slides.
+  v0.11.34 always slid.
+- Group messages that a browser or iPhone Home Screen client had already
+  refused stay hidden (MEL-952). The update stops new refusals. Whether to
+  recover the old ones is the owner's decision; if so, one message at a time
+  through the normal checks, never a blanket release.
+
+GitHub cancelled several macOS jobs before their first step because it had no
+free runner. Only jobs with no executed step were rerun. No failing test was
+rerun to get a pass.
