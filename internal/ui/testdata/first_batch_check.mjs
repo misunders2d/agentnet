@@ -97,7 +97,7 @@ const until=async(f,what)=>{for(let i=0;i<400;i++){if(await f())return;await new
 const holds=[];
 const open=async(rows,{stated=realm,engine=null,slow=true}={})=>{
   let release,stream,asks=0;const gate=slow?new Promise(r=>release=r):Promise.resolve(),e=engine||new Engine({store:phone.store,base:phone.base,now:()=>clock,fetch:null});
-  e.fetch=async(u,o)=>{const p=new URL(u).pathname;if(p==='/v1/version'){asks++;await gate;return stated===null?new Response('{}',{status:503}):stated==='portal'?new Response('<html>sign in</html>'):typeof stated==='object'?new Response(JSON.stringify(stated)):version(stated);}
+  e.fetch=async(u,o)=>{const p=new URL(u).pathname;if(p==='/v1/version'){asks++;await gate;return stated===null||stated===403?new Response('{}',{status:stated||503}):stated==='portal'?new Response('<html>sign in</html>'):typeof stated==='object'?new Response(JSON.stringify(stated)):version(stated);}
     if(p==='/v1/stream')return new Response(new ReadableStream({start(c){stream=c;c.enqueue(new TextEncoder().encode(rows.map(m=>'event: message\ndata: '+m.raw+'\n\n').join('')));}}));
     return phone.fetch(u,o);};
   if(!engine){e.fixtureStoreName=phone.fixtureStoreName;e.pub=phone.pub;const hold=e.hold.bind(e);e.hold=(env,data,reason,why,...rest)=>{holds.push({id:env.id,reason,why});return hold(env,data,reason,why,...rest);};await e.load();}
@@ -153,7 +153,7 @@ await none.close();
 // A failing or unreadable answer costs one lookup per pass, not one per row,
 // and never uses up a row's tries: the same page shows them, newest last, at
 // the next heartbeat after the real answer.
-for(const [what,stated] of [['503',null],['HTML','portal'],['a list',[]],['a numeric realm',{version:'dev',realm_id:42}]]){
+for(const [what,stated] of [['503',null],['403',403],['HTML','portal'],['a list',[]],['a numeric realm',{version:'dev',realm_id:42}]]){
   const rows=[];for(let i=0;i<8;i++){clock+=1000;rows.push(await forge(b,turn,{body:what+' '+i}));}
   const p=await open([...rows].reverse(),{stated,slow:false});
   await p.e.retryPendingReceives();const asked=p.asks();
