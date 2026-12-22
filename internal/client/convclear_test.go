@@ -155,6 +155,8 @@ func TestDeleteConversationOnAllOwnDevices(t *testing.T) {
 	})
 	path, data := writeFile(t, t.TempDir(), "notes.txt", 100)
 	sendConv(t, w.alice, conv, ConvOutgoing{Body: "hi bob", Files: []OutgoingFile{{Path: path}}})
+	// Each device keeps its own arrival order: bob answers what he has read.
+	eventually(t, "alice's turn at bob", func() bool { return len(convBodies(t, w.bob, conv)) == 2 })
 	sendConv(t, w.bob, conv, ConvOutgoing{Body: "secret"})
 	eventually(t, "three turns everywhere", func() bool {
 		return len(convBodies(t, w.alice, conv)) == 3 && len(convBodies(t, phone, conv)) == 3 && len(convBodies(t, w.bob, conv)) == 3
