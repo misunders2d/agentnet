@@ -1,8 +1,12 @@
 package client
 
 import (
+	"bufio"
+	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -58,4 +62,31 @@ func TestOrganizationGrantRetrySkipsFullyDisclosedHistory(t *testing.T) {
 	if afterBytes-bytes > 256*1024 {
 		t.Fatal("settled checks read retained history")
 	}
+}
+
+// procRead is this process's read() byte and call counters (Linux
+// /proc/self/io rchar and syscr). SQLite reads its pages with pread, so these
+// count what a turn reads from the store, cached or not.
+func procRead(t *testing.T) (bytes, calls int64) {
+	t.Helper()
+	f, err := os.Open("/proc/self/io")
+	if err != nil {
+		t.Skip("needs Linux /proc/self/io:", err)
+	}
+	defer f.Close()
+	s := bufio.NewScanner(f)
+	for s.Scan() {
+		k, v, ok := strings.Cut(s.Text(), ": ")
+		if !ok {
+			continue
+		}
+		n, _ := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+		switch k {
+		case "rchar":
+			bytes = n
+		case "syscr":
+			calls = n
+		}
+	}
+	return bytes, calls
 }

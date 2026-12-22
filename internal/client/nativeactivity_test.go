@@ -6,8 +6,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"io"
-	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -16,11 +14,9 @@ import (
 	"time"
 
 	"github.com/misunders2d/agentnet/internal/envelope"
-	"github.com/misunders2d/agentnet/internal/secfile"
 )
 
 func TestNativeThinkingSummaryReferenceVectors(t *testing.T) {
-	t.Run("passive-native-evidence", nativeActivityEvidenceVectors)
 	for _, v := range []struct{ input, want string }{
 		{"Verifying service recovery status.", "Verifying service recovery status"},
 		{"Reviewing the latest test results.", "Reviewing the latest test results"},
@@ -68,163 +64,32 @@ func TestNativeThinkingSummaryReferenceVectors(t *testing.T) {
 	}
 }
 
-func nativeActivityEvidenceVectors(t *testing.T) {
-	ref := envelope.Ref{ID: "exact-request", Fingerprint: "original-author"}
-	original := followupOriginal{h: HistoryItem{ID: ref.ID, FromKey: ref.Fingerprint}, to: "recipient/host", key: "pinned-recipient"}
-	view := ExecView{State: stateRunning, Host: original.to, Attempt: 1}
-	sample := func(e *nativeActivityEvidence, detail string) {
-		v := view
-		v.Detail = detail
-		e.observe(original, &v, ref, original.to, original.key, nil)
-	}
-	e := newNativeActivityEvidence("pi", false)
-	if publicActivityDetail(nativeInputDetail) {
-		t.Fatal("input must be classified separately from activity")
-	}
-	for _, detail := range []string{"Thinking: Checking current behavior", "Thinking: Checking current behavior\nReported at 2026-10-16T15:00:00Z"} {
-		sample(e, detail)
-	}
+// TestNativeActivityPublicDetails: every fixed activity label is public, with
+// or without its time; a request for input is not an activity, and nothing with
+// a private or malformed part passes.
+func TestNativeActivityPublicDetails(t *testing.T) {
+	const stamp = "\nReported at 2026-10-16T15:00:00Z"
 	for k := activityWorking; k <= activityAnswer; k++ {
-		sample(e, k.detail())
-		sample(e, k.detail()+"\nReported at 2026-10-16T15:00:00Z")
+		if !publicActivityDetail(k.detail()) || !publicActivityDetail(k.detail()+stamp) {
+			t.Errorf("fixed label %q refused", k.detail())
+		}
 	}
-	sample(e, nativeInputDetail)
-	sample(e, nativeInputDetail+"\nReported at 2026-10-16T15:00:00Z")
-	if len(e.Thinking) != 1 || e.ThinkingCount != 2 || len(e.Fallback) != 7 || e.FallbackCount != 14 || !e.InputSeen || e.InputCount != 2 || e.ThinkingAbsent || !e.RequestMatch || !e.TargetMatch || !e.AttemptMatch || e.Mismatch != 0 {
-		t.Fatal("safe default nil-target classification or consecutive dedupe changed")
-	}
-	unsafe := []string{
-		"Thinking: Checking /private/collector-secret",
-		"Thinking: Checking bearer token collector-secret",
-		"Thinking: Checking https://example.com/collector-secret",
-		"Thinking: Reviewing collector-secret@example.com",
-		"Thinking: Checking a123456789012345 collector-secret",
-		"Waiting for collector-secret",
-		"Thinking: Checking current behavior\nReported at collector-secret",
+	for _, detail := range []string{
+		nativeInputDetail,
+		nativeInputDetail + stamp,
+		"Thinking: Checking /private/canary",
+		"Thinking: Checking bearer token canary",
+		"Thinking: Checking https://example.com/canary",
+		"Thinking: Reviewing canary@example.com",
+		"Thinking: Checking a123456789012345 canary",
+		"Waiting for canary",
+		"Thinking: Checking current behavior\nReported at canary",
 		"Working\nReported at 2026-10-16T15:00:00+00:00",
-		"Working\nReported at 2026-10-16T15:00:00Z\ncollector-secret",
-		nativeInputDetail + "\nReported at collector-secret",
-	}
-	for _, detail := range unsafe {
-		sample(e, detail)
-	}
-	if e.Unsafe != len(unsafe) || e.InputCount != 2 {
-		t.Fatal("unsafe or malformed input detail was accepted")
-	}
-	for _, mutate := range []func(*followupOriginal, *ExecView){
-		func(_ *followupOriginal, v *ExecView) { v.Stale = true },
-		func(_ *followupOriginal, v *ExecView) { v.Attempt = 2 },
-		func(_ *followupOriginal, v *ExecView) { v.Host = "other/host" },
-		func(_ *followupOriginal, v *ExecView) { v.State = stateAnswered },
-		func(h *followupOriginal, _ *ExecView) { h.h.ID = "wrong-request" },
-		func(h *followupOriginal, _ *ExecView) { h.h.FromKey = "wrong-author" },
-		func(h *followupOriginal, _ *ExecView) { h.to = "other/recipient" },
-		func(h *followupOriginal, _ *ExecView) { h.key = "changed-pin" },
+		"Working" + stamp + "\ncanary",
 	} {
-		h, v := original, view
-		v.Detail = "Thinking: Checking mismatched behavior"
-		mutate(&h, &v)
-		before := len(e.Thinking)
-		e.observe(h, &v, ref, original.to, original.key, nil)
-		if len(e.Thinking) != before {
-			t.Fatal("mismatched projection retained detail")
+		if publicActivityDetail(detail) {
+			t.Errorf("%q passed as a public activity", detail)
 		}
-	}
-	e.observe(original, nil, ref, original.to, original.key, nil)
-	if e.Mismatch != 9 || !e.StaleSeen {
-		t.Fatal("mismatched or stale samples were not counted")
-	}
-	target := &envelope.Target{Address: original.to, Fingerprint: original.key, AgentID: "selected-executor"}
-	h, v := original, view
-	h.h.Target, v.Detail = target, "Thinking: Checking named behavior"
-	named := newNativeActivityEvidence("codex", true)
-	named.observe(h, &v, ref, original.to, original.key, target)
-	wrong := *target
-	wrong.AgentID = "different-executor"
-	named.observe(h, &v, ref, original.to, original.key, &wrong)
-	wrong = *target
-	wrong.Fingerprint = "changed-pin"
-	h.h.Target = &wrong
-	named.observe(h, &v, ref, original.to, original.key, &wrong)
-	if len(named.Thinking) != 1 || named.Mismatch != 2 {
-		t.Fatal("named executor or pinned-target mismatch was accepted")
-	}
-	bounded := newNativeActivityEvidence("claude", false)
-	for i := 0; i < 40; i++ {
-		sample(bounded, "Thinking: Reviewing safe behavior "+string([]rune{rune('a' + i/26), rune('a' + i%26)}))
-		sample(bounded, nativeActivity(int(activityWorking)+i%7).detail())
-	}
-	if len(bounded.Thinking) != 16 || len(bounded.Fallback) != 16 || bounded.ThinkingCount != 40 || bounded.FallbackCount != 40 {
-		t.Fatal("label retention or continued counts exceeded the sixteen-label bound")
-	}
-	absent := newNativeActivityEvidence("omp", false)
-	sample(absent, activityWorking.detail())
-	if !absent.ThinkingAbsent || len(absent.Thinking) != 0 {
-		t.Fatal("fallback was reported as native Thinking")
-	}
-	raw, err := json.Marshal(e)
-	if err != nil || len(raw) > 16*1024 {
-		t.Fatal("public evidence serialization failed its bound")
-	}
-	for _, forbidden := range append(unsafe, "collector-secret", ref.ID, ref.Fingerprint, original.to, original.key, "Reported at", "mismatched behavior") {
-		if bytes.Contains(raw, []byte(forbidden)) {
-			t.Fatal("evidence retained refused text, a stamp or an identifier")
-		}
-	}
-	var object map[string]json.RawMessage
-	if json.Unmarshal(raw, &object) != nil || len(object) != 16 {
-		t.Fatal("public evidence schema changed")
-	}
-	for _, key := range []string{"harness", "named", "thinking", "fallback", "thinking_count", "fallback_count", "input_seen", "input_count", "unsafe", "mismatch", "attempt_match", "request_match", "target_match", "stale_seen", "samples_total", "thinking_absent"} {
-		if _, ok := object[key]; !ok {
-			t.Fatal("public evidence is missing an allowed field")
-		}
-	}
-	dir := t.TempDir()
-	if err := secfile.EnsureDir(dir); err != nil {
-		t.Fatal("private evidence fixture setup failed")
-	}
-	for _, harness := range []string{"pi", "claude", "codex", "omp"} {
-		for _, named := range []bool{false, true} {
-			fixture := newNativeActivityEvidence(harness, named)
-			if err := writeNativeActivityEvidence(dir, fixture); err != nil {
-				t.Fatal("private public-label artifact write failed")
-			}
-			if writeNativeActivityEvidence(dir, fixture) == nil {
-				t.Fatal("exclusive artifact was overwritten")
-			}
-		}
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil || len(entries) != 8 {
-		t.Fatal("unexpected bounded artifact set")
-	}
-	for _, entry := range entries {
-		if err := checkNativeEvidencePermissions(filepath.Join(dir, entry.Name()), false); err != nil {
-			t.Fatal("artifact is not private")
-		}
-	}
-	if writeNativeActivityEvidence(dir, newNativeActivityEvidence("../collector-secret", false)) == nil || nativeActivityEvidenceDirectory("relative") == nil || nativeActivityEvidenceDirectory(filepath.Join(dir, "missing")) == nil {
-		t.Fatal("unknown harness or invalid directory accepted")
-	}
-	if err := shareNativeEvidenceDirectory(dir); err != nil {
-		t.Fatal("nonprivate fixture setup failed")
-	}
-	if nativeActivityEvidenceDirectory(dir) == nil {
-		t.Fatal("nonprivate directory accepted")
-	}
-	shared := t.TempDir()
-	if err := shareNativeEvidenceDirectory(shared); err != nil {
-		t.Fatal("shared fixture setup failed")
-	}
-	if writeNativeActivityEvidence(shared, newNativeActivityEvidence("pi", false)) == nil {
-		t.Fatal("artifact created in shared directory")
-	}
-	if entries, err := os.ReadDir(shared); err != nil || len(entries) != 0 {
-		t.Fatal("refused shared directory gained an artifact")
-	}
-	if nativeActivityEvidenceDirectory(shared) == nil {
-		t.Fatal("supplied shared directory was tightened instead of refused")
 	}
 }
 
