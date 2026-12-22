@@ -92,13 +92,13 @@ await fill('searchchoices.query',field(),searchWord,()=>field()?.value===searchW
  ()=>searchReads.some(r=>!r.filter&&r.done));
 const finding=()=>onScreen(active('[data-part="message-results"] [role="status"]'))&&visibleText('Searching messages…');
 const refusal=()=>active('[data-part="message-results"] [role="alert"]');
-await tap('searchchoices.links',chip('Links'),()=>pressed('Links')&&finding(),'Links selected and search shown pending',
+await tap('searchchoices.links',chip('Links'),brief(()=>pressed('Links')&&finding()),'Links selected and search shown pending',
  ()=>onScreen(refusal())&&refusal().textContent.includes('Fixture search temporarily unavailable')&&searchReads.filter(r=>r.filter==='links').length===1);
 const hit=suffix=>[...scope().querySelectorAll('[data-part="message-hit"]')].find(b=>b.textContent.includes(searchWord+suffix));
-await tap('searchchoices.retry',control('Try again',refusal()),()=>!refusal()&&finding(),'refusal clears and the same lookup restarts',
+await tap('searchchoices.retry',control('Try again',refusal()),brief(()=>!refusal()&&finding()),'refusal clears and the same lookup restarts',
  ()=>onScreen(hit(' first page'))&&!!control('Show more links')&&searchReads.filter(r=>r.filter==='links'&&!r.before).length===2);
 const moreLinks=()=>control('Show more links');
-await tap('searchchoices.more',moreLinks(),()=>onScreen(moreLinks())&&moreLinks().disabled&&!!hit(' first page'),'pagination disables its control and retains the first page',
+await tap('searchchoices.more',moreLinks(),brief(()=>onScreen(moreLinks())&&moreLinks().disabled&&!!hit(' first page')),'pagination disables its control and retains the first page',
  ()=>!!hit(' first page')&&!!hit(' destination')&&!moreLinks()&&searchReads.filter(r=>r.filter==='links'&&r.before==='fixture-next'&&r.done).length===1);
 await tap('searchchoices.files',chip('Files'),()=>pressed('Files')&&!hit(' destination'),'Files selection hides the previous Links results',
  ()=>visibleText('No files match “'+searchWord+'”.')&&searchReads.filter(r=>r.filter==='files'&&r.done).length===1);
