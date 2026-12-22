@@ -4,7 +4,7 @@
 
 `TestMessagePopupsImmediateRendered` failed once on Windows at `15d861b2`:
 the first reaction popup missed its 500 ms limit. The test did not print
-the time; it does now. The first Chromium start on a fresh runner resolves
+the time; a failure now does. The first Chromium start on a fresh runner resolves
 the system's emoji font on the main thread. Later starts on the same runner
 opened the popup in 31 to 61 ms. The first popup on four fresh Windows
 runners per row at 1440 px:
@@ -21,8 +21,13 @@ Measuring the system font at page start also held the page for 222 to
 749 ms, so it only moved the wait. Comic and Office now request their own
 font as they open: always in installed apps, and in browsers on Windows.
 Other browsers still fetch the 479 kB file with the first emoji. The
-fixture now serves the app's fonts and calls the same function. The 500 ms
-limit is unchanged. No physical Windows computer was measured.
+fixture now serves the app's fonts, calls the same function and waits for
+the font before it opens a popup. The 500 ms limit is unchanged.
+
+A popup opened before the font has loaded, or in a skin without one, can
+still wait for the system's font: up to 800 ms in these runs, once after a
+restart. That is inside the 1,100 ms release bound, and no test covers it.
+No physical Windows computer was measured.
 
 ## First chat after a start on macOS WebKit, December 22, 2026
 

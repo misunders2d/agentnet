@@ -16,8 +16,9 @@ This record starts with v0.8.1; earlier releases remain on the
 - A chat that is still loading appears in place instead of sliding in, and
   its placeholders pulse only when loading takes longer than half a second.
   This removes most of the delay when opening the first chat on a Mac.
-- The first reaction menu after restarting Windows no longer waits for
-  the system's emoji font. The app loads its own as it opens.
+- On Windows, Comic and Office request their own emoji font as they open.
+  Once it has loaded, the first reaction menu after a restart does not
+  wait for the system's emoji font.
 - Recent lists chats by when messages were sent. An old message that
   arrives late no longer moves its chat above newer ones (MEL-952).
 - In a browser or on the iPhone Home Screen, group messages for an agent
