@@ -1719,6 +1719,9 @@ package; each was checked in the source before removal.
   (docs/TESTING.md). Seven Node checks that nothing ran are now part of
   `TestNodeModuleChecks`. The native Linux job builds and tests only what the
   race jobs do not cover.
+- **Colab:** it runs the browser tests no GitHub job selects and repeats of
+  single tests. The race suite was tried and stays on GitHub: several shards ran
+  into their own time limits on Colab's slower CPUs.
 - **Kept:** the live Claude, agy and five-harness checks, the documented
   open-chat and search measurements, and the pre-v0.9.1 relay fallback test,
   because the fallback itself still ships.
@@ -1728,7 +1731,7 @@ package; each was checked in the source before removal.
 
 ### Failed jobs on the v0.11.36 commit
 
-Three jobs failed on the release commit. Codex and agy each agreed that none
+Four jobs failed on the release commit. Codex and agy each agreed that none
 came from the release, which changes no production code in the relay, client or
 command, and allowed one rerun each. No limit or timeout changed.
 
@@ -1742,4 +1745,8 @@ command, and allowed one rerun each. No limit or timeout changed.
   for its old name, so it failed on every system. A first explanation (a state
   too short for the poll) was wrong and a run with that change failed again.
   The corrected check ran on a side branch with the release commit's product
-  code.
+  code (`d5bc0695`): Ubuntu and Windows in run 51133262492, Android in
+  51139487463.
+- Windows `notifychoices`: every action passed, then the checker could not
+  delete its temporary folder because WebView2 had just written to it. One
+  repeat passed (run 51144783875). The checker now waits for that too.

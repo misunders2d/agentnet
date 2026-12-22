@@ -4,11 +4,11 @@
 # wait in GitHub's queue. It replaces no required GitHub job. macOS, Windows,
 # Android and the container journey run only on GitHub.
 #
-# A JOB is a scripts/race-shard.sh shard (pkgs, cmd-0, ui-1, client-7 …),
-# "race" for the complete race suite (those six leaves and all 28 client
-# shards), "rendered-rest" for the browser tests no GitHub job runs
-# (scripts/rendered-rest.sh, four shards), or NAME=COMMAND, a shell command
-# run at the repository root.
+# A JOB is "rendered-rest" for the browser tests no GitHub job runs
+# (scripts/rendered-rest.sh, four shards), one scripts/race-shard.sh shard
+# (pkgs, cmd-0, ui-1, client-7 …), or NAME=COMMAND, a shell command run at the
+# repository root. The complete race suite is GitHub's: these CPUs are slower,
+# and several of its shards run into their own time limits here.
 # Jobs are dealt out over the machines in the given order; each machine (8 CPUs)
 # runs -p of them at a time: two, so that a job has the four CPUs it gets on
 # GitHub. Four at a time ran into time limits. Every job keeps its own timeouts. The account gets
@@ -35,10 +35,7 @@ shift $((OPTIND - 1))
 commit=$(git rev-parse --verify --quiet "$commit^{commit}") || usage
 jobs=()
 for j in "$@"; do
-	if [[ $j == race ]]; then
-		jobs+=(ui-1 ui-2 ui-0 pkgs cmd-1 cmd-0)
-		for k in {0..27}; do jobs+=("client-$k"); done
-	elif [[ $j == rendered-rest ]]; then
+	if [[ $j == rendered-rest ]]; then
 		for k in 0 1 2 3; do jobs+=("rendered-rest-$k=scripts/rendered-rest.sh $k 4"); done
 	elif [[ $j =~ ^[A-Za-z0-9_-]+=.+ && $j != *$'\n'* ]] || [[ $j =~ ^(pkgs|cmd-[01]|ui-[0-2]|client-([0-9]|1[0-9]|2[0-7]))$ ]]; then
 		jobs+=("$j")
@@ -59,8 +56,9 @@ stop_all() {
 	local s
 	for s in "${names[@]}"; do
 		[[ -e $out/$s.session.json ]] || continue
-		remote "$s" stop -s "$s" >/dev/null 2>&1 || echo "could not stop $s: check colab sessions" >&2
+		{ remote "$s" stop -s "$s" >/dev/null 2>&1 || echo "could not stop $s: check colab sessions" >&2; } &
 	done
+	wait
 }
 trap stop_all EXIT
 trap 'exit 130' INT TERM

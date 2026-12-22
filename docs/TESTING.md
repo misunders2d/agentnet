@@ -133,15 +133,17 @@ and fix reproducible failures. Every required test still gates publication.
 8-CPU Colab machines, beside GitHub's 20 runners. It replaces no required
 GitHub job. Use it:
 
-- before opening a pull request: `scripts/colab-ci.sh race` (or only the
-  shards the change touches), so the first GitHub run starts from a tested
-  commit;
 - before each release: `scripts/colab-ci.sh rendered-rest`, the browser
   tests no GitHub job selects (`scripts/rendered-rest.sh`, also runnable
   here). It took over from the nightly workflow and includes the 21 real
   IndexedDB sync tests that no job selected. A skip counts as a failure;
 - for repeats of a doubtful Linux test:
-  `scripts/colab-ci.sh 'hub20=go test -count=20 ./internal/hub'`.
+  `scripts/colab-ci.sh 'hub20=go test -count=20 ./internal/hub'`, or one race
+  shard by name.
+
+The complete race suite stays on GitHub. On December 22, 2026, several of its
+shards ran into their own time limits on Colab's slower CPUs, at two jobs a
+machine; the limits were not changed.
 
 It needs the `colab` CLI signed in and spends the account's compute units.
 Machines stop when the script ends or is interrupted; `colab sessions` lists
