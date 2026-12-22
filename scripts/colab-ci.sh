@@ -10,7 +10,8 @@
 # (scripts/rendered-rest.sh, four shards), or NAME=COMMAND, a shell command
 # run at the repository root.
 # Jobs are dealt out over the machines in the given order; each machine (8 CPUs)
-# runs -p of them at a time. Every job keeps its own timeouts. The account gets
+# runs -p of them at a time: two, so that a job has the four CPUs it gets on
+# GitHub. Four at a time ran into time limits. Every job keeps its own timeouts. The account gets
 # two such machines at once: refused ones are reported and the jobs go to the
 # others, so do not start a second run beside a two-machine one.
 #
@@ -22,7 +23,7 @@
 # Exit: 0 all passed, 1 a job failed or did not finish, 2 usage.
 set -uo pipefail
 cd "$(dirname "$0")/.."
-commit=HEAD machines=2 parallel=4 out=
+commit=HEAD machines=2 parallel=2 out=
 usage() { sed -n 's/^# Usage: /usage: /p' "$0" >&2; exit 2; }
 while getopts c:m:p:o: o; do
 	case $o in

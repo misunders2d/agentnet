@@ -24,6 +24,13 @@ mkdir -p "$tooling"
 export AGENTNET_PLAYWRIGHT="$tooling/node_modules/playwright"
 AGENTNET_CHROMIUM=$(node -p 'require(process.env.AGENTNET_PLAYWRIGHT).chromium.executablePath()')
 export AGENTNET_CHROMIUM AGENTNET_CHROME=$AGENTNET_CHROMIUM
+# Colab's container forbids the namespaces Chrome's sandbox is made of. The
+# IndexedDB tests start Chrome themselves; Playwright already goes without.
+if ! unshare -Ur true 2>/dev/null; then
+	AGENTNET_CHROME=$tooling/chrome-without-sandbox
+	printf '#!/bin/sh\nexec "%s" --no-sandbox "$@"\n' "$AGENTNET_CHROMIUM" > "$AGENTNET_CHROME.$$"
+	chmod +x "$AGENTNET_CHROME.$$" && mv "$AGENTNET_CHROME.$$" "$AGENTNET_CHROME"
+fi
 export AGENTNET_TYPING_COMBINED=1 # opt-in gate of a test that passes
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT

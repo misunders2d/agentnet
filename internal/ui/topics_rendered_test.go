@@ -108,6 +108,10 @@ func TestTopicNeedsYouRendered(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Adding the agent needs its program on this computer; it never runs here.
+	bin := t.TempDir()
+	writeUIHarnessStub(t, bin, "claude", "#!/bin/sh\nexit 1\n", "exit /b 1\r\n")
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	alice, bob, live := liveWorld(t)
 	ctx := t.Context()
 	created, err := live.ChangeAgent(ctx, AgentCatalogChange{Action: "create", Label: "Dock helper", Harness: "claude", Dir: t.TempDir()})
