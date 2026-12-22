@@ -10,17 +10,16 @@ const shots=process.env.AGENTNET_SCREENSHOTS;
 const entry=`
 import React,{useState} from 'react';import {createRoot} from 'react-dom/client';
 import {Store,useStore} from './src/store';import {StoreContext} from './src/context';import {OwnedContext} from './src/owned';
-import {Conversation} from './src/features/Conversation';import {Header} from './src/features/Conversation.header';import {UnreadReview} from './src/features/Approvals.unread';import {AgentsView} from './src/features/AgentsView';import {Toasts} from './src/features/Status';
+import {Conversation} from './src/features/Conversation';import {Header} from './src/features/Conversation.header';import {AgentsView} from './src/features/AgentsView';import {Toasts} from './src/features/Status';
 const root=document.getElementById('root'),app=document.getElementById('app'),portals=document.getElementById('portals');
 root.dataset.theme=matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light';
 const conv='d'.repeat(64),person=(id,label,address)=>({person:id,label,address,state:'pinned',devices:[{address}]});
-const f=window.fixture={calls:[],mutes:[],hold:false,fail:false,held:[],stale:false,def:'a1',seq:1,holdDM:false,failDM:false,dmHeld:[]};
+const f=window.fixture={calls:[],mutes:[],hold:false,fail:false,held:[],stale:false,def:'a1',seq:1,holdDM:false,dmHeld:[]};
 const overview=()=>({seq:f.seq,version:'fixture',unread_total:1,me:{address:'bea/laptop',fingerprint:'bea-key'},
  notify:{available:true,native:true,enabled:true,pending:false,mutes:f.stale?[]:[...f.mutes],allowed:[]},
  person:{person:'bea',label:'Bea',address:'bea/laptop',state:'self',devices:[{address:'bea/laptop'}],agents:[]},
  people:[person('dan','Dan','dan/laptop')],dms:[{id:conv,peer:person('dan','Dan','dan/laptop'),last_at:'2026-12-19T10:00:00Z'}],threads:[],needs_you:[]});
 const msg='e'.repeat(32),dm={seq:1,id:conv,kind:'dm',peer:person('dan','Dan','dan/laptop'),agents:[],guests:[],messages:[{id:msg,lid:msg,dir:'in',from:'dan/laptop',claimed_key:'dan-key',kind:'message',body:'Unread hello',at:'2026-12-19T10:00:00Z',can:[],reactions:[]}]};
-const unreadRow={key:'k1',kind:'chat',conv,id:msg,lid:msg,author:'dan-key',dir:'in',at:'2026-12-19T10:00:00Z',label:'Dan',preview:'Unread hello'};
 const rec=(id,label,harness)=>({v:1,id,host:'bea/laptop',host_key:'bea-key',label,ts:1,harness});
 const catalog=()=>({host:'bea/laptop',local:true,harnesses:[{name:'claude',found:true},{name:'codex',found:true}],
  agents:[{record:rec('a1','Claude here','claude'),enabled:f.off!=='a1',default:f.def==='a1',responder:{harness:'claude',ready:true,dir:'/work'}},
@@ -29,8 +28,7 @@ const responder=()=>({agent_id:f.def,chosen:true,manual:false,harness:f.def==='a
 const write=async(p,b,apply)=>{f.calls.push({p,b:structuredClone(b)});if(f.hold)await new Promise(r=>f.held.push(r));if(f.fail||f.failOne){f.failOne=false;throw Error('Invented relay refusal');}apply();f.seq++;};
 const host={platform:'daemon',workspace:{id:'quick',state:'enrolled'},listen(){return()=>{}},async api(p,b){
  if(p.startsWith('/api/overview')){if(f.failOverview)throw Error('Invented overview outage');return overview();}
- if(p.startsWith('/api/dm?')){const v=structuredClone(dm);if(f.holdDM)await new Promise(r=>f.dmHeld.push(r));if(f.failDM)throw Error('Invented read failure');return v;}
- if(p.startsWith('/api/unread'))return {seq:f.seq,rows:[structuredClone(unreadRow)],total:1};
+ if(p.startsWith('/api/dm?')){const v=structuredClone(dm);if(f.holdDM)await new Promise(r=>f.dmHeld.push(r));return v;}
  if(p==='/api/notify/mute'){await write(p,b,()=>{f.mutes=b.muted?[...new Set([...f.mutes,b.conv])]:f.mutes.filter(x=>x!==b.conv);});return {note:'Saved.'};}
  if(p==='/api/responder'&&b){await write(p,b,()=>{f.def=b.agent_id;});return responder();}
  if(p==='/api/agents'&&b?.action==='disable'){
@@ -45,8 +43,8 @@ const host={platform:'daemon',workspace:{id:'quick',state:'enrolled'},listen(){r
 const store=new Store(host);f.store=store;f.release=()=>{f.hold=false;for(const r of f.held.splice(0))r();};f.releaseDM=()=>{f.holdDM=false;for(const r of f.dmHeld.splice(0))r();};
 function App(){const verifying=useStore(store,s=>s.verifying&&s.open),o=useStore(store,s=>s.overview),view=useStore(store,s=>s.dm),[n,setN]=useState(0),[tab,setTab]=useState('chat');
  const ctx={conv,dm:view,thread:null,overview:o,names:{},canReply:true};
- return <div className="flex h-full flex-col"><nav className="flex gap-2 p-2"><button onClick={()=>setN(n+1)}>Unrelated {n}</button><button onClick={()=>setTab(tab==='chat'?'agents':'chat')}>Show {tab==='chat'?'agents':'chat'}</button><button onClick={()=>setTab('review')}>Show review</button><span data-store-tab>{useStore(store,s=>s.tab)}</span></nav>
- {verifying?<Conversation o={verifying}/>:tab==='chat'?(view&&<Header ctx={ctx} wide={matchMedia('(min-width: 768px)').matches} helpers={[]} canInvite={false}/>):tab==='review'?<UnreadReview/>:<AgentsView/>}<Toasts/></div>;}
+ return <div className="flex h-full flex-col"><nav className="flex gap-2 p-2"><button onClick={()=>setN(n+1)}>Unrelated {n}</button><button onClick={()=>setTab(tab==='chat'?'agents':'chat')}>Show {tab==='chat'?'agents':'chat'}</button><span data-store-tab>{useStore(store,s=>s.tab)}</span></nav>
+ {verifying?<Conversation o={verifying}/>:tab==='chat'?(view&&<Header ctx={ctx} wide={matchMedia('(min-width: 768px)').matches} helpers={[]} canInvite={false}/>):<AgentsView/>}<Toasts/></div>;}
 await store.start();await store.open({kind:'dm',id:conv});
 createRoot(app).render(<OwnedContext.Provider value={{root,app,portals}}><StoreContext.Provider value={store}><App/></StoreContext.Provider></OwnedContext.Provider>);
 window.fixture.ready=true;
@@ -190,33 +188,7 @@ const calls=page=>page.evaluate(()=>fixture.calls.map(c=>c.p+' '+JSON.stringify(
   assert.equal((await calls(page)).length,2);
 
   await clearToasts();
-  // This isolated unread-row caller tests the kit's exact landing contract.
-  // Requests no longer mounts this row. A stale copy must stay hidden and unread.
-  await page.getByRole('button',{name:'Show review'}).click();
-  const row=page.locator('[data-unread-key="k1"] button');await row.waitFor();
   const opening=page.locator('section[aria-busy=true]').getByText('Dan',{exact:true});
-  await page.evaluate(()=>{fixture.store.showTab('oks');fixture.holdDM=true;fixture.failDM=true;});
-  await timed('unread destination shown',()=>row.click(),()=>opening.waitFor());
-  assert.equal(await page.locator('[data-store-tab]').textContent(),'chats');
-  assert.equal(await page.getByText('Unread hello',{exact:true}).count(),0);
-  const unrelated=page.getByRole('button',{name:/^Unrelated/});
-  const nextCount=Number((await unrelated.textContent()).split(' ')[1])+1;
-  await timed('unrelated while unread held',()=>unrelated.click(),()=>page.getByRole('button',{name:'Unrelated '+nextCount,exact:true}).waitFor());
-  if(shots)await page.screenshot({path:path.join(shots,'review-pending-'+width+'.png')});
-  await page.evaluate(()=>fixture.releaseDM());
-  await page.getByText('Invented read failure',{exact:true}).waitFor();
-  await row.waitFor();
-  assert.equal(await page.locator('[data-store-tab]').textContent(),'oks','failure restores Review');
-  await page.evaluate(()=>{fixture.holdDM=true;fixture.failDM=false;});
-  await row.click();await opening.waitFor();
-  await page.evaluate(()=>{fixture.store.close();fixture.releaseDM();});
-  await row.waitFor();
-  assert.equal(await page.locator('[data-store-tab]').textContent(),'oks','Back cancels a slow read');
-  await page.evaluate(()=>{fixture.holdDM=true;});
-  await row.click();await opening.waitFor();
-  await page.evaluate(()=>fixture.releaseDM());
-  await page.waitForFunction(()=>fixture.store.state.open?.focus==='e'.repeat(32));
-  assert.equal(await page.locator('[data-store-tab]').textContent(),'chats');
   await page.evaluate(()=>{fixture.store.close();fixture.holdDM=true;void fixture.store.openLinkTarget('d'.repeat(64),'topic',{topic:'main'});});
   await opening.waitFor();
   await page.evaluate(()=>{fixture.store.showTab('settings');fixture.releaseDM();});

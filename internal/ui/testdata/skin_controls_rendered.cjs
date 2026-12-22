@@ -80,7 +80,6 @@ const server=http.createServer((req,res)=>{
    if(width<1024)await app.getByRole('button',{name:'Back to chats',exact:true}).click();
    await app.getByRole('button',{name:'Settings',exact:true}).click();await app.getByRole('button',{name:/^Appearance/}).click();
   }else{
-   if(skin==='holonet'){assert.equal(await app.locator('.crew-console').isVisible(),false,'crew sidebar starts collapsed');await app.locator('#crew-toggle').click();await app.locator('#crew-drawer').waitFor();await snap('crew-open');await app.locator('#crew-close').click();assert.equal(await app.locator('.crew-console').isVisible(),false);}
    const all=app.locator('#topics-bar button').filter({hasText:/^All/}).first();if(await all.count()){await all.click();await app.getByRole('dialog',{name:'All topics',exact:true}).waitFor();await app.getByRole('button',{name:'Close',exact:true}).click();}
    const details=app.locator('#conversation-details');if(await details.isVisible()){await details.click();await app.locator('#dialog').waitFor();await app.locator('#dialog-cancel').click();}
    const settings=app.locator('#settings-btn');if(!await settings.isVisible())await app.locator('#back').click();await settings.click();

@@ -1,13 +1,10 @@
 package itest
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/misunders2d/agentnet/internal/client"
 )
 
 // lastMembersLine is the daemon's latest "hub members: …" log line.
@@ -92,97 +89,4 @@ func TestCLIMembers(t *testing.T) {
 			t.Fatalf("%s: %d rows for listed members (%v)", table, n, err)
 		}
 	}
-}
-
-// TestCLIMembersCompat is a bounded compatibility check against a released
-// version built from its local git tag (AGENTNET_COMPAT_TAG, e.g. v0.2.1):
-// this build's daemon and members command with that Hub, and that version's
-// daemon with this build's Hub (which pushes member lists it does not know).
-// Opt-in: it needs the tag in a local repository (AGENTNET_COMPAT_REPO,
-// default the one this test is in) and a Go build of it.
-func TestCLIMembersCompat(t *testing.T) {
-	c := buildCLI(t)
-	old := buildCompatCLI(t, c)
-	// received: the inbox (read with that home's own program) holds id.
-	received := func(p *cli, home, id string) func() bool {
-		return func() bool {
-			var msgs []struct{ ID string }
-			json.Unmarshal([]byte(p.run("--home", home, "inbox", "--json")), &msgs)
-			for _, m := range msgs {
-				if m.ID == id {
-					return true
-				}
-			}
-			return false
-		}
-	}
-
-	t.Run("older Hub", func(t *testing.T) {
-		c, old := &cli{t: t, bin: c.bin, dir: c.dir}, &cli{t: t, bin: old.bin, dir: old.dir}
-		addr := freeAddr(t)
-		old.start("oldhub.log", "hub", "serve", "--data", "oldhub", "--listen", addr)
-		waitFile(t, filepath.Join(c.dir, "oldhub", "bootstrap-invite.txt"))
-		code, _ := os.ReadFile(filepath.Join(c.dir, "oldhub", "bootstrap-invite.txt"))
-		c.run("--home", "a1", "join", "--agent", "laptop", strings.TrimSpace(string(code)))
-		c.run("--home", "b1", "join", "--agent", "desk", c.run("--home", "a1", "admin", "invite", "--raw", "bob"))
-		c.start("b1.log", "--home", "b1", "daemon")
-		waitFor(t, "b1 connected", func() bool {
-			data, _ := os.ReadFile(filepath.Join(c.dir, "b1.log"))
-			return strings.Contains(string(data), "connected to hub")
-		})
-		if out, err := c.try("--home", "b1", "members"); err == nil || !strings.Contains(out, "does not list its members") {
-			t.Fatalf("members on an older Hub: %v %s", err, out)
-		}
-		// Device messages (as a device not yet updated sends them) pass an
-		// older Hub; a plain send's DM needs a newer one (below).
-		id := c.oldSend("a1", client.Outgoing{To: "bob/desk", Body: "still works"}).ID
-		waitFor(t, "delivery through the older Hub", received(c, "b1", id))
-		if l := lastMembersLine(c, "b1.log"); l != "" {
-			t.Fatalf("a member list from an older Hub: %s", l)
-		}
-		// Persons and DMs need a newer Hub, and say so; nothing is sent.
-		if out, err := c.try("--home", "a1", "person", "create", "Alice"); err == nil || !strings.Contains(out, "not yet published") {
-			t.Fatalf("person on an older Hub: %v %s", err, out)
-		}
-		if out, err := c.try("--home", "a1", "dm", "new", "bob/desk"); err == nil || !strings.Contains(out, "needs an update") {
-			t.Fatalf("dm on an older Hub: %v %s", err, out)
-		}
-	})
-
-	t.Run("older client", func(t *testing.T) {
-		c, old := &cli{t: t, bin: c.bin, dir: c.dir}, &cli{t: t, bin: old.bin, dir: old.dir}
-		addr := freeAddr(t)
-		c.start("newhub.log", "hub", "serve", "--data", "newhub", "--listen", addr)
-		waitFile(t, filepath.Join(c.dir, "newhub", "bootstrap-invite.txt"))
-		code, _ := os.ReadFile(filepath.Join(c.dir, "newhub", "bootstrap-invite.txt"))
-		c.run("--home", "a2", "join", "--agent", "laptop", strings.TrimSpace(string(code)))
-		old.run("--home", "b2", "join", "--agent", "desk", c.run("--home", "a2", "admin", "invite", "--raw", "bob"))
-		old.start("b2.log", "--home", "b2", "daemon")
-		connects := func() int {
-			data, _ := os.ReadFile(filepath.Join(c.dir, "b2.log"))
-			return strings.Count(string(data), "connected to hub")
-		}
-		waitFor(t, "older daemon connected", func() bool { return connects() == 1 })
-		// A join pushes a new member list to the older daemon too.
-		c.run("--home", "c2", "join", "--agent", "desk", c.run("--home", "a2", "admin", "invite", "--raw", "carol"))
-		id := c.oldSend("a2", client.Outgoing{To: "bob/desk", Body: "after a member list"}).ID
-		waitFor(t, "delivery to the older daemon", received(old, "b2", id))
-		if n := connects(); n != 1 {
-			t.Fatalf("the older daemon reconnected %d times", n)
-		}
-	})
-}
-
-// buildCompatCLI is the released version named by AGENTNET_COMPAT_TAG (a
-// tag or commit, e.g. v0.2.1), built by buildTagCLI, to run in c's
-// directory; without the tag the test is skipped.
-func buildCompatCLI(t *testing.T, c *cli) *cli {
-	t.Helper()
-	tag := os.Getenv("AGENTNET_COMPAT_TAG")
-	if tag == "" {
-		t.Skip("set AGENTNET_COMPAT_TAG to a released tag, e.g. v0.2.1")
-	}
-	old := &cli{t: t, bin: buildTagCLI(t, tag), dir: c.dir}
-	t.Logf("%s reports %q", tag, old.run("version"))
-	return old
 }

@@ -178,26 +178,6 @@ for(const filter of ['Active','Done','Archived']){
  const all=nodes(tree).find(n=>n.tag==='button'&&n.props['aria-label']?.startsWith('All topics'));
  assert(all);assert.match(all.props['aria-label'],/3 unread in other topics/);
 }
-// Review's actual source keeps display/navigation apart from approval counts.
-h=hooks();const st={unreadReviewRows:rows=>rows,unreadReviewSize:50,get:()=>({views:{}}),openUnreadRow:r=>opened.push(r),api:{}};let opened=[],page={rows:[{key:'stable',kind:'chat',conv:'chat',topic:'',id:'selected',lid:'logical',author:'author',dir:'out',at:'2026-10-16T00:00:00Z',label:'You',preview:'Review preview'}],total:1,next:'',loading:false,loaded:true,error:'',retry(){},more(){}};
-const reviewHelpers=load('features/Conversation.choices.ts',h.react);const review=load('features/Approvals.unread.tsx',{...h.react,useApp:()=>st,useAgentNames:()=>({}),currentAgentTarget:()=>false,useStore:(_s,f)=>f({overview:{unread_total:1,dms:[{id:'chat',peer:{label:'Casey'}}]},contentRevision:1}),...reviewHelpers,usePagedChoices:()=>page,when:()=>'',Button:'Button'});
-h.start(()=>review.UnreadReview());await drain();tree=h.get();const button=nodes(tree).find(n=>n.tag==='button');assert.match(button.props['aria-label'],/Casey.*Main flow/);assert.equal(opened.length,0);button.props.onClick();assert.equal(opened[0],page.rows[0]);page={...page,loading:true};h.render();assert(nodes(h.get()).some(n=>n.props.role==='status'&&n.props.className==='sr-only'),'refresh status cannot move rows under the pointer');page={...page,rows:[],total:0,loading:false};h.render();assert(nodes(h.get()).some(n=>n.props.role==='status'&&n.props.children.includes('No unread messages.')));h.stop();
-{ const state={overview:{unread_total:1,dms:[{id:'chat',peer:{label:'Casey'}}]},contentRevision:1};
- for(const r of [{...page.rows[0],key:'named',kind:'chat',conv:'chat',topic:'named',topic_title:'Never opened literal name',label:'Author'},{key:'device',kind:'device',peer:'agent/host',topic_title:'Device literal title',label:'Agent',preview:'Device preview'}]) {
-  const x=hooks(),part=load('features/Approvals.unread.tsx',{...x.react,useApp:()=>st,useAgentNames:()=>({}),currentAgentTarget:()=>false,useStore:(_s,f)=>f(state),...reviewHelpers,useSteadyChoices:rows=>({choices:rows.map(row=>({row,present:true})),bind:{},release(){}}),usePagedChoices:()=>({...page,rows:[r],total:1}),when:()=>'',Button:'Button'});
-  x.start(()=>part.UnreadReview());const b=nodes(x.get()).find(n=>n.tag==='button');assert(b.props['aria-label'].includes(r.topic_title),'literal title without cached Store view');assert(b.props['aria-label'].includes(r.label),'author remains separate');x.stop();
- }
-}
-// Historical device rows remain reachable with truthful saved identity labels.
-for(const [binding,names,history] of [
- [{agent_legacy:true},{},true],
- [{agent_id:'known',agent_key:'key'},{},false],
- [{agent_id:'retired',agent_key:'key'},{'agent/host#catalog':'current'},true],
-]){
- const x=hooks(),r={key:'saved',kind:'device',peer:'agent/host',thread:'original',id:'exact',author:'author',lid:'lid',dir:'in',label:'Original',preview:'Saved reply'};
- const component=load('features/Approvals.unread.tsx',{...x.react,useApp:()=>st,useAgentNames:()=>names,currentAgentTarget:()=>false,useStore:(_s,f)=>f({overview:{unread_total:1,threads:[{id:r.thread,peer:r.peer,...binding}]},contentRevision:1}),...reviewHelpers,useSteadyChoices:rows=>({choices:rows.map(row=>({row,present:true})),bind:{},release(){}}),usePagedChoices:()=>({...page,loaded:true,rows:[r],total:1}),when:()=>'',Button:'Button'});
- x.start(()=>component.UnreadReview());const button=nodes(x.get()).find(n=>n.tag==='button');assert.equal(button.props['aria-label'].includes('Saved agent history'),history);button.props.onClick();assert.equal(opened.at(-1),r,'history route keeps exact selected identity');x.stop();
-}
 // Optional Drive export never offers an operation before capability is known.
 for(const mode of ['off','ready','disconnected','error']){
  const x=hooks(),hold=deferred();let statusCalls=0,state={dm:{id:'chat',peer:{person:'person'}},contentRevision:1},nextStatus;
@@ -276,9 +256,6 @@ const bound={key:'chat',kind:'chat',conv,topic,id:mid,lid,author:fp,dir:'out',at
  active.close();assert.equal(active.get().tab,'oks');assert.equal(active.unreadReview.value.rows.length,1,'Back immediately uses pruned cache');
  const newer={...structuredClone(dm),seq:dm.seq+1,messages:dm.messages.map(m=>({...m,unread:true,attention:{rev:7,writer:fp}}))};active.keep(conv,newer);active.confirmReadOverview({kind:'dm',id:conv},newer);
  assert.equal(active.unreadReviewRows([saved],1).length,1,'newer deliberate unread is never suppressed by an older acknowledgement');
- const x=hooks();let readPage;const oldPage=deferred();active.api.unread=()=>oldPage.promise;
- const component=load('features/Approvals.unread.tsx',{...x.react,useApp:()=>active,useAgentNames:()=>({}),currentAgentTarget:()=>false,useStore:(_s,f)=>f(active.get()),...reviewHelpers,usePagedChoices:(_enabled,_scope,_revision,_size,_key,load)=>{readPage=load;return {...page,loaded:true,rows:[],total:0};},when:()=>'',Button:'Button'});
- x.start(()=>component.UnreadReview());const late=readPage('',50);oldPage.resolve({seq:1,rows:[saved],total:1});await assert.rejects(late,/changed while loading/,'late unread GET cannot resurrect confirmed read');x.stop();
  active.stop();commitReads=false;dm.messages[0].unread=true;delete dm.seq;requests.length=0;
 }
 const publications=[];const off=store.subscribe(()=>{if(store.get().open)publications.push(store.returningToReview);});

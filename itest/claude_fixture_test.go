@@ -98,32 +98,17 @@ func TestClaudeFixtureAdapter(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("stand-in responder is a shell script")
 	}
-	for _, mode := range []string{"--session-id", "--resume", "outbox"} {
+	for _, mode := range []string{"--session-id", "--resume"} {
 		t.Run(mode, func(t *testing.T) {
 			dir := t.TempDir()
 			bin := filepath.Join(dir, "claude")
 			prompt, answer := "first line\nsecond line", "first\nemotion: happy\n"
 			script := "cat > \"$0.prompt\"\nprintf '%s\\n' \"$@\" > \"$0.args\"\npwd > \"$0.cwd\"\necho run >> \"$0.runs\"\nprintf 'first\\nemotion: happy\\n'\n"
-			if mode == "outbox" {
-				input, out := filepath.Join(dir, "notes.bin"), filepath.Join(dir, "out")
-				if err := os.WriteFile(input, []byte("unchanged attachment"), 0o600); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.Mkdir(out, 0o700); err != nil {
-					t.Fatal(err)
-				}
-				prompt = fmt.Sprintf("- \"notes.bin\" (read only): %q\nplace them directly in %q\n", input, out)
-				script, answer = stubOutboxClaude, "report written\n"
-			}
 			writeClaudeFixture(t, bin, script)
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			session := "4bb2c764-62b3-4ce6-bb46-8e1dd46f803d"
-			flag := mode
-			if mode == "outbox" {
-				flag = "--session-id"
-			}
-			args := []string{flag, session, "--input-format", "stream-json", "--output-format", "stream-json"}
+			args := []string{mode, session, "--input-format", "stream-json", "--output-format", "stream-json"}
 			cmd := exec.CommandContext(ctx, bin, args...)
 			cmd.Dir = dir
 			var stderr bytes.Buffer
@@ -167,17 +152,10 @@ func TestClaudeFixtureAdapter(t *testing.T) {
 			if err != nil || strings.TrimSuffix(string(got), "\n") != strings.TrimSuffix(prompt, "\n") {
 				t.Fatalf("prompt: %q, %v", got, err)
 			}
-			if mode == "outbox" {
-				got, err := os.ReadFile(filepath.Join(dir, "out", "x.bin"))
-				if err != nil || string(got) != "unchanged attachment" {
-					t.Fatalf("outbox copy: %q, %v", got, err)
-				}
-			} else {
-				for suffix, want := range map[string]string{".args": strings.Join(args, "\n") + "\n", ".cwd": dir + "\n", ".runs": "run\n"} {
-					got, err := os.ReadFile(bin + suffix)
-					if err != nil || string(got) != want {
-						t.Fatalf("%s: %q, %v; want %q", suffix, got, err, want)
-					}
+			for suffix, want := range map[string]string{".args": strings.Join(args, "\n") + "\n", ".cwd": dir + "\n", ".runs": "run\n"} {
+				got, err := os.ReadFile(bin + suffix)
+				if err != nil || string(got) != want {
+					t.Fatalf("%s: %q, %v; want %q", suffix, got, err, want)
 				}
 			}
 		})

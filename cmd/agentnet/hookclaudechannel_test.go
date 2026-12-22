@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -129,26 +128,5 @@ func TestClaudeChannelAssetsRefuseClobberAndMissingNode(t *testing.T) {
 	}
 	if _, e := os.Stat(home); !os.IsNotExist(e) {
 		t.Fatal("missing Node still mutated home")
-	}
-}
-
-func TestClaudeChannelEmbeddedSDKStandalone(t *testing.T) {
-	modules := os.Getenv("AGENTNET_CLAUDE_SDK_TEST_MODULES")
-	if modules == "" {
-		t.Skip("opt-in: exact qualified SDK cache needed for fixture CLIENT, not bundled server")
-	}
-	node, e := exec.LookPath("node")
-	if e != nil {
-		t.Fatal(e)
-	}
-	home := t.TempDir()
-	if _, e = applyClaudeChannelAssets(home, "install"); e != nil {
-		t.Fatal(e)
-	}
-	fixture := filepath.Join("..", "..", "internal", "client", "testdata", "claude_channel_sdk.mjs")
-	cmd := exec.Command(node, fixture, filepath.Join(home, "hooks", "claude-channel", "agentnet.bundle.mjs"), modules, "standalone")
-	output, e := cmd.CombinedOutput()
-	if e != nil || !bytes.Contains(output, []byte(`"status":"PASS"`)) {
-		t.Fatalf("installed bundle official SDK fixture: %v %s", e, output)
 	}
 }

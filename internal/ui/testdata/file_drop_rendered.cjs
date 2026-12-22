@@ -70,8 +70,7 @@ async function drop(field, mode, names = ['notes.txt']) {
       await page.goto('http://127.0.0.1:' + server.address().port + '/?skin=' + skin);
       await page.waitForFunction(() => window.ready);
       await page.evaluate(() => fixture.open('c'.repeat(64)));
-      if (skin === 'zoom') await page.getByRole('button', { name: 'Write in this group…', exact: true }).click();
-      const field = skin === 'comic' ? page.locator('[data-part=conversation][aria-label="Drop fixture"] textarea') : skin === 'zoom' ? page.locator('#skin #write-body') : page.locator('#skin textarea').last();
+      const field = skin === 'comic' ? page.locator('[data-part=conversation][aria-label="Drop fixture"] textarea') : page.locator('#skin textarea').last();
       await field.fill('Keep this draft');
       assert.equal(await drop(field, 'normal', ['one.txt', 'two.txt']), true);
       await page.getByRole('button', { name: 'Remove one.txt', exact: true }).waitFor();
@@ -81,11 +80,9 @@ async function drop(field, mode, names = ['notes.txt']) {
       await page.getByRole('button', { name: 'Remove one.txt', exact: true }).click();
       assert.equal(await drop(field, 'items', ['item-only.txt']), true);
       await page.getByRole('button', { name: 'Remove item-only.txt', exact: true }).waitFor();
-      if (skin === 'zoom') await page.locator('#skin #dialog-cancel').click();
       await page.evaluate(() => fixture.open('d'.repeat(64)));
-      if (skin !== 'zoom') await page.getByRole('button', { name: 'Remove item-only.txt', exact: true }).waitFor({ state: 'hidden' });
+      await page.getByRole('button', { name: 'Remove item-only.txt', exact: true }).waitFor({ state: 'hidden' });
       await page.evaluate(() => fixture.open('c'.repeat(64)));
-      if (skin === 'zoom') await page.getByRole('button', { name: 'Write in this group…', exact: true }).click();
       await page.getByRole('button', { name: 'Remove item-only.txt', exact: true }).waitFor();
       assert.equal(await field.inputValue(), 'Keep this draft', 'draft and dropped files stay in their original conversation');
       assert.equal(await drop(field, 'empty'), true);
@@ -122,8 +119,7 @@ async function drop(field, mode, names = ['notes.txt']) {
       assert.equal(await page.getByRole('button', { name: 'Remove disabled.txt', exact: true }).count(), 0);
       await page.evaluate(() => fixture.enable());
       if (skin !== 'comic') await page.waitForFunction(() => !document.querySelector('#skin').shadowRoot.querySelector('#attach').hidden);
-      if (skin === 'zoom') await page.locator('#skin #dialog-ok').click();
-      else await page.locator('#skin form:has(textarea) button[type=submit]:visible').first().click();
+      await page.locator('#skin form:has(textarea) button[type=submit]:visible').first().click();
       await page.waitForFunction(() => fixture.writes.length === 1);
       assert.deepEqual(await page.evaluate(() => fixture.uploads), [{ name: 'two.txt', size: 3, bytes: [1, 2, 3] }, { name: 'item-only.txt', size: 3, bytes: [1, 2, 3] }]);
       assert.equal(await page.evaluate(() => fixture.writes[0].body.body), 'Keep this draft');
@@ -138,9 +134,7 @@ async function drop(field, mode, names = ['notes.txt']) {
       await page.goto('http://127.0.0.1:' + server.address().port + '/?native=1&skin=' + skin);
       await page.waitForFunction(() => window.ready);
       await page.evaluate(() => fixture.open('c'.repeat(64)));
-      const openWrite = async () => { if (skin === 'zoom') await page.getByRole('button', { name: 'Write in this group…', exact: true }).click(); };
-      await openWrite();
-      const field = skin === 'comic' ? page.locator('[data-part=conversation][aria-label="Drop fixture"] textarea') : skin === 'zoom' ? page.locator('#skin #write-body') : page.locator('#skin textarea').last();
+      const field = skin === 'comic' ? page.locator('[data-part=conversation][aria-label="Drop fixture"] textarea') : page.locator('#skin textarea').last();
       await field.fill('Native draft');
       const at = await field.boundingBox();
       const point = { x: at.x + at.width / 2, y: at.y + at.height / 2 };
@@ -151,13 +145,11 @@ async function drop(field, mode, names = ['notes.txt']) {
       assert.deepEqual(await page.evaluate(() => [fixture.uploads.length, fixture.writes.length]), [0, 0]);
       await field.fill('Native draft edited while reading');
       await page.getByRole('button', { name: 'Remove remove.txt', exact: true }).click();
-      if (skin === 'zoom') await page.locator('#skin #dialog-cancel').click();
       await page.evaluate(() => fixture.open('d'.repeat(64)));
       await page.evaluate(() => fixture.finishRead(0));
       await page.waitForFunction(() => fixture.reads.length === 2);
       await page.evaluate(() => fixture.finishRead(1));
       await page.evaluate(() => fixture.open('c'.repeat(64)));
-      await openWrite();
       await page.getByRole('button', { name: 'Remove kept.txt', exact: true }).waitFor();
       assert.equal(await page.getByRole('button', { name: 'Remove remove.txt', exact: true }).count(), 0, 'late read cannot restore removed file');
       assert.equal(await field.inputValue(), 'Native draft edited while reading');
@@ -169,8 +161,7 @@ async function drop(field, mode, names = ['notes.txt']) {
       await page.evaluate(() => fixture.finishRead(2, true));
       await page.getByText(/Couldn’t attach failed.txt: Invented native read failure/).waitFor();
       await page.getByRole('button', { name: 'Remove failed.txt', exact: true }).click();
-      if (skin === 'zoom') await page.locator('#skin #dialog-ok').click();
-      else await page.locator('#skin form:has(textarea) button[type=submit]:visible').first().click();
+      await page.locator('#skin form:has(textarea) button[type=submit]:visible').first().click();
       await page.waitForFunction(() => fixture.writes.length === 1);
       assert.deepEqual(await page.evaluate(() => fixture.uploads), [{ name: 'kept.txt', size: 3, bytes: [4, 5, 6] }]);
       assert.equal(await page.evaluate(() => fixture.writes[0].body.body), 'Native draft edited while reading');

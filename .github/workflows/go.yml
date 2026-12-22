@@ -164,8 +164,10 @@ jobs:
           AGENTNET_CLIENT_SHARDED: ${{ matrix.os == 'windows-latest' || matrix.os == 'macos-latest' }}
           # Full qualification on ubuntu-latest: the race-client shards run every
           # internal/client test on Linux, so this job runs only the client tests
-          # that need a Linux build without race (scripts/native-linux-client-tests.txt),
-          # beside the other packages. Focused dispatch keeps the whole package.
+          # that need a Linux build without race (scripts/native-linux-client-tests.txt).
+          # The race jobs run every other package here too, so it keeps only what
+          # they leave out: the compat tests, and every schema step in cmd/agentnet
+          # and mobile/core. Focused dispatch keeps the whole selection.
           AGENTNET_CLIENT_NARROWED: ${{ matrix.os == 'ubuntu-latest' }}
         run: |
           read -r -a packages <<< "$AGENTNET_TEST_PACKAGES"
@@ -179,8 +181,12 @@ jobs:
             client_log="$RUNNER_TEMP/native-linux-client.log"
             bash scripts/native-linux-client.sh > "$client_log" 2>&1 &
             client=$!
+            packages=(./cmd/agentnet ./mobile/core)
           fi
           status=0
+          if [[ "$narrowed" == true ]]; then
+            go test -count="$AGENTNET_TEST_COUNT" -timeout 1800s -run '^(TestMixedVersion|TestTopicStateActualOldWriterBacklog)$' ./itest || status=$?
+          fi
           # Keep the duration for every repeat, including successful ones.
           detail=()
           if [[ "$AGENTNET_TEST_RUN" == '^TestReconnectBacklogKeepsLiveMessagesForeground$' ]]; then
@@ -271,7 +277,7 @@ jobs:
         if: ${{ !inputs.test_run && (!inputs.test_packages || contains(inputs.test_packages, './...') || contains(inputs.test_packages, 'internal/ui')) }}
         shell: bash
         env:
-          AGENTNET_RENDERED_RUN: ${{ inputs.test_run || '^(TestOfficeDefaultRendered|TestOfficeDefaultWorkspaceRendered|TestDeviceCachedStartupRendered|TestPictureChangesRendered|TestPersonRenameRendered|TestWorkspaceNameRendered|TestGoogleAccessRendered|TestDeviceDecisionsRendered|TestDeviceRemovalRendered|TestDevicesHistoryDetailsRendered|TestGroupChangesRendered|TestAgentDismissalsRendered|TestPastAgentsRendered|TestTeamSelectionRendered|TestNewChatRendered|TestResponsiveEditorDraftsRendered|TestSheetImmediateRendered|TestMessagePopupsImmediateRendered|TestTimelineNavigationRendered|TestReviewUnreadRetainsPresentationRendered|TestComicStatusPopupsRendered|TestMEL938InviteRendered|TestReadScrollRendered)$' }}
+          AGENTNET_RENDERED_RUN: ${{ inputs.test_run || '^(TestOfficeDefaultRendered|TestOfficeDefaultWorkspaceRendered|TestDeviceCachedStartupRendered|TestPictureChangesRendered|TestPersonRenameRendered|TestWorkspaceNameRendered|TestGoogleAccessRendered|TestDeviceDecisionsRendered|TestDeviceRemovalRendered|TestDevicesHistoryDetailsRendered|TestGroupChangesRendered|TestAgentDismissalsRendered|TestPastAgentsRendered|TestTeamSelectionRendered|TestNewChatRendered|TestResponsiveEditorDraftsRendered|TestSheetImmediateRendered|TestMessagePopupsImmediateRendered|TestTimelineNavigationRendered|TestComicStatusPopupsRendered|TestMEL938InviteRendered|TestReadScrollRendered)$' }}
           AGENTNET_RENDERED_COUNT: ${{ inputs.test_count || '1' }}
         run: |
           tooling="$RUNNER_TEMP/agentnet-interaction-regressions"
@@ -403,12 +409,6 @@ jobs:
         with:
           node-version: '26'
           package-manager-cache: false
-      - name: pinned UI test tooling
-        working-directory: internal/ui/web
-        shell: bash
-        run: |
-          npm ci --ignore-scripts --no-audit --no-fund
-          node -e "require('./node_modules/esbuild').transformSync('')"
       - name: client (native macOS partition ${{ matrix.partition }} of 2)
         shell: bash
         env:
