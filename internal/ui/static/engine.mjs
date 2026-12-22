@@ -9005,6 +9005,10 @@ export class Engine {
 
   async admitOpened(n, env, pin, admission) {
     if (admission && (n.v === wire.Version2 || n.v === wire.Version3 && n.conv) && this.me && (this.me.state !== "self" || !this.me.devices.some(d => d.address === this.address && d.fingerprint === this.fp))) throw new Hold("invalid", "conversation recipient is not a current own device");
+    // A group's checks compare its realm with the one this relay states. A page
+    // just opened reads its first messages before that answer is here: they
+    // wait for it, as for a key not looked up yet, and are not refused for it.
+    if (this.realm === undefined && n.conv && (n.root ? JSON.parse(n.root).kind === "group" : await this.store.get("kv", "group/" + n.conv))) await this.features(admission);
     if (n.receiver_route && n.receiver_route.op !== "request") return this.admitReceiverSetup(n, env, pin);
     if (n.v === wire.Version3) return this.admitControl(n, env, pin, admission);
     if(n.sub===wire.SubHistoryArchive)return this.archives().admit(n,env,pin);

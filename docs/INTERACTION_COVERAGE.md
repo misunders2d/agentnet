@@ -198,6 +198,7 @@ The daemon still replays oldest first.
 | Check | Result |
 | --- | --- |
 | `TestBrowserNewestFirstParticipation` (group and DM) | passes; the group part fails on `7cc6fbab`, and it fails when any one of the five engine changes is undone |
+| `TestBrowserFirstBatchWaitsForRealm`: a reopened page's first stream rows arrive before the relay's version answer names the realm; group turns, reactions, history copies and carriers wait and show once, real refusals stay | passes; fails on `d8d42def` (`group belongs to another realm`) |
 | `TestBrowserRecentFollowsSignedSend`, cold reload included | passes; fails on `7cc6fbab` |
 | `TestLiveRecentFollowsSignedSend`, `TestChatActivityFollowsSignedSend` | pass |
 | `internal/hub` Notify and Push tests, `TestServiceWorker` | pass, synthetic push service |
