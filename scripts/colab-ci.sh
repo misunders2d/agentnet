@@ -113,23 +113,32 @@ runuser -u ci -- bash -ec '. /content/env.sh
 runuser -u ci -- bash -c "xargs -d '\n' -a /content/jobs -P $parallel -I{} bash /content/job.sh {}"
 REMOTE
 
+# A connection to a machine sometimes times out: try each short step again.
+again() {
+	local k
+	for k in {1..6}; do "$@" && return; sleep 10; done
+	return 1
+}
+put() { remote "$1" ssh -s "$1" -- "cat > /content/$2" < "$out/$1.$2" >> "$out/$1.log" 2>&1; }
+start() { # only once, however often it is asked
+	remote "$1" ssh -s "$1" -- "mkdir /content/started 2>/dev/null || exit 0; setsid nohup bash -c 'bash /content/setup $commit $parallel; echo \$? > /content/done' >/dev/null 2>&1 &" </dev/null >> "$out/$1.log" 2>&1
+}
+fetch() {
+	remote "$1" ssh -s "$1" -- 'tar -cz -C /content setup.log logs' </dev/null 2>> "$out/$1.log" > "$out/$1.tgz" &&
+		tar -xzf "$out/$1.tgz" -C "$out" --one-top-level="$1" && rm -f "$out/$1.tgz"
+}
 machine() {
 	local i=$1 s=$2 k log="$out/$2.log"
 	for ((k = i; k < ${#jobs[@]}; k += machines)); do printf '%s\n' "${jobs[k]}"; done > "$out/$s.jobs"
-	# A new machine may not take connections at once.
-	for k in {1..6}; do
-		remote "$s" ssh -s "$s" -- 'cat > /content/jobs' < "$out/$s.jobs" >> "$log" 2>&1 && break
-		(( k < 6 )) || return 1
-		sleep 10
-	done
-	printf '%s\n' "$setup" | remote "$s" ssh -s "$s" -- 'cat > /content/setup.sh' >> "$log" 2>&1 || return 1
+	printf '%s\n' "$setup" > "$out/$s.setup"
+	again put "$s" jobs && again put "$s" setup || return 1
 	# Detached, so a dropped connection loses nothing; the wait reconnects.
-	remote "$s" ssh -s "$s" -- "setsid nohup bash -c 'bash /content/setup.sh $commit $parallel; echo \$? > /content/done' >/dev/null 2>&1 &" </dev/null >> "$log" 2>&1 || return 1
+	again start "$s" || return 1
 	for k in {1..30}; do
 		remote "$s" ssh -s "$s" -- 'timeout 600 bash -c "until [ -e /content/done ]; do sleep 2; done"' </dev/null >> "$log" 2>&1 && break
 		sleep 5
 	done
-	remote "$s" ssh -s "$s" -- 'tar -cz -C /content setup.log logs' </dev/null 2>> "$log" | tar -xz -C "$out" --one-top-level="$s"
+	again fetch "$s" || echo "no logs from $s" >&2
 	remote "$s" stop -s "$s" >> "$log" 2>&1 && rm -f "$out/$s.session.json"
 }
 pids=()
