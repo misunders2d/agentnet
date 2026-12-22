@@ -11,7 +11,7 @@ import { errorText } from "../api";
 import { useApp } from "../context";
 import type { Host, SkinEntry } from "../host";
 import { paintTheme, type Theme } from "../owned";
-import { Button } from "../ui/Button";
+import { Button, buttonClass } from "../ui/Button";
 import { Sheet } from "../ui/Sheet";
 import { Tag } from "../ui/Tag";
 import { SkinGallery } from "./Settings.gallery";
@@ -150,17 +150,21 @@ function ImportSkins({ host }: { host: Host }) {
   useEffect(() => {
     const root = ref.current;
     if (!root || !host.manageLocalSkins) return;
-    return host.manageLocalSkins(root);
+    const stop = host.manageLocalSkins(root);
+    // Both Import controls (a file label, or the desktop app's own folder
+    // button) look like this skin's buttons. relative: the label's hidden
+    // file input stays inside it.
+    for (const b of root.querySelectorAll(".pickers > *")) b.className = "relative cursor-pointer " + buttonClass();
+    return stop;
   }, [host]);
   return (
     <Card className="mt-3 p-4">
       <div ref={ref} className={"space-y-2 text-[15px] [&_h3]:font-semibold [&_h3]:text-ink [&_p]:text-text-2 [&_p]:text-[14px] [&_[role=status]]:font-semibold [&_[role=status]]:text-ink "
         + "[&_.pickers]:flex [&_.pickers]:flex-wrap [&_.pickers]:gap-2 "
-        + "[&_label]:flex [&_label]:min-h-11 [&_label]:w-fit [&_label]:cursor-pointer [&_label]:items-center [&_label]:gap-2 [&_label]:rounded-full [&_label]:stroke [&_label]:bg-surface [&_label]:px-4 [&_label]:font-semibold [&_label]:shadow-pop-sm [&_label]:hover:bg-sunken "
         + "[&_input[type=file]]:sr-only [&_label:has(:focus-visible)]:[outline:3px_solid_var(--an-agent-ink)] [&_label:has(:focus-visible)]:outline-offset-2 "
         + "[&_.item]:flex [&_.item]:flex-wrap [&_.item]:items-center [&_.item]:gap-x-2 [&_.item]:rounded-xl [&_.item]:bg-sunken [&_.item]:px-3 [&_.item]:py-1 "
         + "[&_.item_strong]:text-ink [&_.item_span]:text-muted [&_.item_span]:text-[14px] "
-        + "[&_button]:ml-auto [&_button]:min-h-11 [&_button]:rounded-full [&_button]:px-3 [&_button]:font-semibold [&_button]:text-danger [&_button]:hover:bg-danger-bg"} />
+        + "[&_.item_button]:ml-auto [&_.item_button]:min-h-11 [&_.item_button]:rounded-full [&_.item_button]:px-3 [&_.item_button]:font-semibold [&_.item_button]:text-danger [&_.item_button]:hover:bg-danger-bg"} />
     </Card>
   );
 }

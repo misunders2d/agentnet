@@ -158,7 +158,7 @@
      dividers stay hairlines. */
   .an-root :is(input, textarea, select).stroke, .an-root :is(input, textarea).border-hairline,
   .an-root label.stroke:has(input[type=search], input[type=text], input:not([type]), textarea),
-  .an-root button.stroke.bg-surface { border-color: var(--office-control-line); }
+  .an-root :is(button, label).stroke.bg-surface { border-color: var(--office-control-line); }
   [data-part=composer] { border-top-color: var(--an-hairline); }
 
   /* Quiet controls, with readable contrast on Aa and the toolbar glyphs.

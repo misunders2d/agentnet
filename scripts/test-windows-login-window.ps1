@@ -59,6 +59,11 @@ function Probe([string]$saved, [string[]]$arguments, [string]$expect) {
     $hwnd = [IntPtr]::Zero
     for ($i = 0; $i -lt 60 -and $hwnd -eq [IntPtr]::Zero; $i++) { Start-Sleep -Milliseconds 500; $hwnd = [LoginWindowProbe]::Find([uint32]$p.Id) }
     if ($hwnd -eq [IntPtr]::Zero) { throw "saved=$saved args=${arguments}: no AgentNet window" }
+    # The window exists hidden before WebView2 is ready, and a taskbar start
+    # shows it only after that: on a slow runner more than 5 s later. Wait for
+    # the state within the same 30 s the window itself gets, then hold.
+    for ($i = 0; $i -lt 60 -and (Window-State $hwnd) -ne $expect; $i++) { Start-Sleep -Milliseconds 500 }
+    Write-Host "saved=$saved args=${arguments}: $expect after $($i / 2) s"
     Start-Sleep -Seconds 5 # let startup settle: the state must hold, not just pass by
     $state = Window-State $hwnd
     Write-Host "saved=$saved args=${arguments} -> $state"

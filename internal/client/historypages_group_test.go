@@ -30,7 +30,7 @@ func groupPagesFixtureWith(t *testing.T, per int, send func(a *Agent, conv strin
 	_, a, phone, packet := groupHistoryLinkedFixture(t)
 	conv := packet.State.Conv
 	label, name, _ := protocol.SplitAddress(phone.Address)
-	stopPhone := runAgent(t, phone)
+	stopPhone := runPublished(t, phone) // this run's own record, not AwaitLink's
 	eventually(t, "phone archive capability", func() bool {
 		var profile protocol.Profile
 		err := phone.hub.do(tctx(t), "GET", "/v1/agents/"+label+"/"+name+"/profile", nil, &profile)

@@ -44,6 +44,11 @@
     --an-title-stripe: color-mix(in srgb, var(--an-act) 35%, transparent);
   }
   .an-app { height: 100%; }
+  /* A scrolling pane holds everything in it. Without a position, a visually
+     hidden control inside (sr-only) hung from the page: it made the page
+     taller than the window, and its focus scrolled the whole app away.
+     Position utilities (absolute, sticky) still win. */
+  :where(.overflow-auto, .overflow-y-auto) { position: relative; }
   /* Short headings balance their lines. Prose must not use the pretty wrap:
      it aborts WebKitGTK 2.50 (WebKit bug 306377), taking the app with it. */
   :where(h1, h2, h3) { text-wrap: balance; }

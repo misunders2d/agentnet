@@ -17,11 +17,15 @@ const sizes: Record<BtnSize, string> = {
   lg: "min-h-13 px-5 text-base gap-2 rounded-2xl w-full",
 };
 
+/** buttonClass is Button's look, for a control the host page draws itself. */
+export const buttonClass = (variant: Variant = "outline", size: BtnSize = "md") =>
+  "inline-flex items-center justify-center font-semibold select-none disabled:pointer-events-none disabled:bg-sunken disabled:text-muted disabled:shadow-none " + variants[variant] + " " + sizes[size];
+
 export const Button = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; size?: BtnSize; icon?: ReactNode }>(
   function Button({ variant = "outline", size = "md", icon, className = "", children, type = "button", ...rest }, ref) {
     return (
       <button ref={ref} type={type} {...rest}
-        className={"inline-flex items-center justify-center font-semibold select-none disabled:pointer-events-none disabled:bg-sunken disabled:text-muted disabled:shadow-none " + variants[variant] + " " + sizes[size] + " " + className}>
+        className={buttonClass(variant, size) + " " + className}>
         {icon}{children}
       </button>
     );

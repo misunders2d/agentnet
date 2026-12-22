@@ -10,7 +10,8 @@
 # shaping, and Twemoji keys sequences such as 🏳️‍🌈, ❤️‍🔥 and 😶‍🌫️ with it,
 # so they showed as two emoji. For every ligature that contains FE0F this
 # adds the same ligature without it (Noto Color Emoji's sequences are keyed
-# that way). It also renames the font, as a modified OFL font should be.
+# that way). The one-colour black marks (✔ ✖ ➕ ➖ ➗ ➰ 〰 💲 🔙 🔚 🔛 🔜 🔝)
+# take the text colour instead, or they disappear on a dark theme. It also renames the font, as a modified OFL font should be.
 import sys
 from fontTools.ttLib import TTFont
 from fontTools.ttLib.tables.otTables import Ligature
@@ -38,6 +39,11 @@ for lookup in font["GSUB"].table.LookupList.Lookup:
                 have.add(tuple(comp))
                 added += 1
             ligatures[first].sort(key=lambda l: -len(l.Component))  # longest match first
+marks = [0x2714, 0x2716, 0x2795, 0x2796, 0x2797, 0x27B0, 0x3030, 0x1F4B2, 0x1F519, 0x1F51A, 0x1F51B, 0x1F51C, 0x1F51D]
+for mark in marks:
+    layers = font["COLR"].ColorLayers[font.getBestCmap()[mark]]
+    assert len(layers) == 1, hex(mark)
+    layers[0].colorID = 0xFFFF  # COLR: the text colour
 for rec in font["name"].names:
     if rec.nameID in (1, 3, 4, 6):
         rec.string = {1: "AgentNet Twemoji", 3: "AgentNet Twemoji 15.0.3", 4: "AgentNet Twemoji", 6: "AgentNetTwemoji"}[rec.nameID]

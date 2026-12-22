@@ -1,5 +1,26 @@
 # Next-release interaction coverage and responsiveness
 
+## The page stays still, December 22, 2026 (v0.11.36)
+
+The owner opened Settings → Appearance in the v0.11.35 desktop app and half
+the window was blank. The panel's hidden file inputs are absolutely
+positioned, and the pane that scrolls them had no position, so they hung from
+the page and made it taller than the window. Focusing one scrolled the whole
+app up. Reproduced in WebKitGTK at the owner's 1252×758: v0.11.35 scrolled
+552 px and now 0. v0.11.34 has the same code, so this is older than v0.11.35.
+Every scrolling pane of the kit now holds what is in it (`styles.css`).
+
+`TestPageFixedRendered` opens every main tab and Settings section in Comic
+and Office, in desktop and phone sizes, focuses every control, and requires
+that nothing outside the panes can scroll. It failed on the old build. It also
+requires both Import buttons to look alike: the desktop app's own folder
+button was painted as a red warning, like Remove.
+
+✔ ✖ ➕ ➖ ➗ and the other one-colour marks were black on dark themes on Linux.
+They now take the text colour. No earlier check opened this page in the
+desktop shape and looked at it; the automatic checks measured time and
+behaviour, not this.
+
 ## First emoji on Windows, December 22, 2026
 
 `TestMessagePopupsImmediateRendered` failed once on Windows at `15d861b2`:

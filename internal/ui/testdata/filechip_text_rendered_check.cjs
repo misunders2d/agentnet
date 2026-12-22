@@ -130,7 +130,10 @@ async function check(browser, phone, times) {
       });
       const after = await picture.boundingBox();
       assert.ok(phone ? after.height > press.boxStart : after.height < press.boxStart, 'the picture must acquire its final shape after release');
-      await p.getByRole('log', { name: 'Messages' }).evaluate(log => {
+      // The timeline follows its bottom from a ResizeObserver, which runs with
+      // the next frame, before it is painted: measure what a frame shows.
+      await p.getByRole('log', { name: 'Messages' }).evaluate(async log => {
+        await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
         const el = log.parentElement;
         if (el.scrollHeight - el.clientHeight - el.scrollTop > 2) throw Error('lost bottom after release');
       });
