@@ -1591,7 +1591,8 @@ Also removed the incomplete C1 self-tests (`internal/ui/testdata/c1_*.cjs`,
 four lines in `internal/ui/interaction_coverage_gate_test.go`), unreferenced
 orphan `testdata` scripts, and the stale `TestDeferredHistoryRestartWaitsForItsCost`
 row in `scripts/race-client-weights.tsv`; wired the five previously unscheduled
-Playwright tests whose names omit `Rendered` into `.github/workflows/rendered-nightly.yml`.
+Playwright tests whose names omit `Rendered` into `.github/workflows/rendered-nightly.yml`
+(since December 22 `scripts/rendered-rest.sh`).
 
 
 
@@ -1697,3 +1698,43 @@ Review findings declined for this release, with the reason:
 GitHub cancelled several macOS jobs before their first step because it had no
 free runner. Only jobs with no executed step were rerun. No failing test was
 rerun to get a pass.
+
+## December 22, 2026 — fewer tests, and Colab beside GitHub (after v0.11.36)
+
+The owner asked to remove redundant and obsolete tests, consulting agy, and to
+use Colab for test runs along with GitHub. agy listed candidates in every
+package; each was checked in the source before removal.
+
+- **Removed:** live tests behind switches that no workflow, script or document
+  set, most with paths from one computer; three of them also expected several
+  agents of one harness on one device, which the product no longer allows. Four
+  client tests whose every check another test makes with the same setup.
+  Upgrade checks against v0.8 releases, benchmarks without a limit, fixtures of
+  the retired Zoom and Holonet skins, and the old unread list with its tests.
+- **Workflows:** `interaction-qualification.yml` and `rendered-nightly.yml` are
+  gone. The nightly last ran on December 5 and was switched off. Its tests, and
+  21 IndexedDB tests no job selected, now run through `rendered-rest`
+  (docs/TESTING.md). Seven Node checks that nothing ran are now part of
+  `TestNodeModuleChecks`. The native Linux job builds and tests only what the
+  race jobs do not cover.
+- **Kept:** the live Claude, agy and five-harness checks, the documented
+  open-chat and search measurements, and the pre-v0.9.1 relay fallback test,
+  because the fallback itself still ships.
+- **Not merged:** agy also found about 12 of 230 race minutes in client tests
+  that build similar fixtures. Spread over 28 jobs that is under half a minute
+  each, and joining them would hide which case failed.
+
+### Failed jobs on the v0.11.36 commit
+
+Three jobs failed on the release commit. Codex and agy each agreed that none
+came from the release, which changes no production code in the relay, client or
+command, and allowed one rerun each. No limit or timeout changed.
+
+- Relay attachment timing on Linux: 20 of 20 repeats pass on v0.11.35 and on
+  the release commit.
+- Live messages during a 600-row catch-up on Windows: over the 1,100 ms limit
+  in 2 of 8 repeats on v0.11.35 and 1 of 8 on the release commit. This is a
+  real, older delay on slow machines and stays open.
+- Android `searchchoices.more`: the button changed 4.7 ms after the tap, but
+  the check looked for a loading state that had already passed. The check now
+  records brief states.
