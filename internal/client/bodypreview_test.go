@@ -148,6 +148,7 @@ func TestNoticeWords(t *testing.T) {
 		quote: "",
 		"**Done:** ~~old~~ `a **b** c` [site](https://example.com/x)": "Done: old a **b** c site",
 		"***both*** ^^under^^": "*both* under",
+		"`[@Ann](agentnet:person/p1)` **[@Ann](agentnet:person/p1)**": "[@Ann](agentnet:person/p1) @Ann",
 		// Nothing below is one of ours: it stays as typed.
 		"see 🎞️ [GIF · KLIPY · wow] here":           "see 🎞️ [GIF · KLIPY · wow] here",
 		"🎞️ [Sticker · KLIPY · wow]":                "🎞️ [Sticker · KLIPY · wow]",
@@ -162,20 +163,25 @@ func TestNoticeWords(t *testing.T) {
 		}
 	}
 	// A forward, exactly as the two builders write it.
-	item := HistoryContributionItem{ID: strings.Repeat("a", 32), From: "bob/desk", Label: "Bob", SentAt: "2026-11-26T17:28:41Z", Body: "**look**\n🎞️ [GIF · KLIPY · wow]"}
+	item := HistoryContributionItem{ID: strings.Repeat("a", 32), From: "bob/desk", Label: "Bob", SentAt: "2026-11-26T17:28:41Z", Body: "**look** [@Ann](agentnet:person/p1)\n🎞️ [GIF · KLIPY · wow]", ReplyTo: strings.Repeat("b", 32), Files: []HistoryContributionFile{{Name: "a b.txt", Size: 3, Selected: true}, {Name: "c.txt", Size: 4}}}
 	for _, body := range []string{
 		contributionText([]HistoryContributionItem{item, item}, "ann/desk", "2026-11-26T18:00:00Z", strings.Repeat("c", 64)),
 		transferQuoteText([]HistoryContributionItem{item}, TopicTransferReview{CreatedAt: "2026-11-26T18:00:00Z"}, "ann/desk"),
 	} {
-		if got := noticeWords(body); got != "Forwarded: look\n🎞️ wow GIF" {
+		if got := noticeWords(body); got != "Forwarded: look @Ann\n🎞️ wow GIF" {
 			t.Errorf("forward: got %q", got)
+		}
+		if got := noticeWords(body + "\nmy words"); strings.HasPrefix(got, "Forwarded") || !strings.HasSuffix(got, "my words") {
+			t.Errorf("words added to a forward: got %q", got)
 		}
 	}
 	// Hidden text that starts in a forwarded item's own quote stays hidden.
 	item.Body = "> ||old\n> [](agentnet:quote/v1/x/0/3)\n\nSECRET||"
 	secret := contributionText([]HistoryContributionItem{item}, "ann/desk", "2026-11-26T18:00:00Z", strings.Repeat("c", 64))
-	if got := noticeWords(secret); strings.Contains(got, "SECRET") {
-		t.Errorf("a forward showed hidden text: %q", got)
+	for _, body := range []string{item.Body, secret} {
+		if got := noticeWords(body); strings.Contains(got, "SECRET") {
+			t.Errorf("hidden text is shown: %q", got)
+		}
 	}
 	// Nearly a forward is ordinary text.
 	if near := strings.Replace(secret, "Bob — 2026", "Bob — soon", 1); strings.HasPrefix(noticeWords(near), "Forwarded") {

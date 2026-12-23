@@ -31,35 +31,42 @@ func mentionWords(text string) string {
 	})
 }
 
+func forwardItem(quote string) string {
+	return `\n[^\n]+ — ` + forwardTime + `\n\n` + quote + `\n\[Open source message\]\(agentnet:message/[0-9a-f]{32}(?:\?conv=[0-9a-f]{64})?\)\n` +
+		`(?:\n(?:Reply to selected item \d+\.|Reply outside the selected history; parent not shared\.|Original reply relationship retained in the source chat\.|Attached (?:selected|source) file: [^\n]+ \(\d+ bytes\)\.|\d+ source file\(s\) omitted\.)\n)*`
+}
+
 const forwardTime = `\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z`
 
 var (
 	// A reply's own quote, as web/src/reply-quote.mjs writes it.
 	noticeQuote = regexp.MustCompile(`\A(?:> .+\n)+> \[\]\(agentnet:quote/v1/[A-Za-z0-9_-]{1,64}/(?:0|[1-9]\d{0,6})/[1-9]\d{0,3}\)(?:\n\n|\z)`)
-	// The first message of a forward, as contributionText and transferQuoteText write it.
-	noticeForward = regexp.MustCompile(`\AShared by \S+ at ` + forwardTime + ` · quoted (?:context|topic snapshot) from another chat\.\n\nOriginal speakers [^\n]+\n\n[^\n]+ — ` + forwardTime + `\n\n((?:> [^\n]*\n)+)\n\[Open source message\]\(agentnet:message/[0-9a-f]{32}(?:\?conv=[0-9a-f]{64})?\)\n`)
+	// A whole forward, as contributionText and transferQuoteText write it, and
+	// its first message. Words added to it later make it ordinary text, as in
+	// web/src/forwarded.mjs.
+	noticeForward = regexp.MustCompile(`\AShared by \S+ at ` + forwardTime + ` · quoted (?:context|topic snapshot) from another chat\.\n\nOriginal speakers [^\n]+\n` + forwardItem(`((?:> [^\n]*\n)+)`) + `(?:` + forwardItem(`(?:> [^\n]*\n)+`) + `)*\z`)
 	// Whole-line media, as web/src/features/media-pack.mjs writes it.
 	noticePack  = regexp.MustCompile(`(?m)^([^\x00-\x7F]\S*) \[(GIF|Sticker) · ([^·\[\]\n]+) · an1/[a-z0-9-]+\]$`)
 	noticeKlipy = regexp.MustCompile(`(?m)^(🎞️|🏷️) \[(GIF|Sticker) · KLIPY · ([a-zA-Z0-9][a-zA-Z0-9_-]{0,127})\]$`)
 	klipySuffix = regexp.MustCompile(`-(?:-[a-zA-Z0-9_-]{9}|[a-zA-Z0-9_]{10})$`)
 	klipyDashes = regexp.MustCompile(`[-_]+`)
-	// Inline formatting around words. Code comes first and stays literal.
-	noticeMarks = regexp.MustCompile("`([^`\\n]+)`" + `|\[([^\[\]\n]+)\]\(https?://[^\s()]+\)|\*\*(\S|\S.*?\S)\*\*|~~(\S|\S.*?\S)~~|\^\^(\S|\S.*?\S)\^\^`)
+	// Mentions and inline formatting. Code comes first and stays literal.
+	noticeMarks = regexp.MustCompile("`([^`\\n]+)`" + `|(\[@[^\[\]\r\n]{1,80}\]\(agentnet:[^\s()]+\))|\[([^\[\]\n]+)\]\(https?://[^\s()]+\)|\*\*(\S|\S.*?\S)\*\*|~~(\S|\S.*?\S)~~|\^\^(\S|\S.*?\S)\^\^`)
 )
 
 // noticeWords is a message body as a notification says it: what the chat list
 // shows for the same message, never the text's own codes. A line that is not
 // exactly one of them stays as typed.
 func noticeWords(body string) string {
-	body = noticeQuote.ReplaceAllString(body, "")
 	forwarded := ""
 	if first := noticeForward.FindStringSubmatch(body); first != nil {
 		forwarded = "Forwarded: "
-		body = strings.ReplaceAll(strings.TrimPrefix(first[1], "> "), "\n> ", "\n")
-		// Hidden text is hidden first: its opening mark may stand in the quote.
-		body = noticeQuote.ReplaceAllString(MaskSpoilers(strings.TrimSuffix(body, "\n")), "")
+		body = strings.TrimSuffix(strings.ReplaceAll(strings.TrimPrefix(first[1], "> "), "\n> ", "\n"), "\n")
+		// A topic snapshot writes its mention links inert.
+		body = strings.ReplaceAll(body, "](agentnet&#58;", "](agentnet:")
 	}
-	text := MaskSpoilers(body)
+	// Hidden text is hidden first: its opening mark may stand in the quote.
+	text := noticeQuote.ReplaceAllString(MaskSpoilers(body), "")
 	text = noticeKlipy.ReplaceAllStringFunc(text, func(line string) string {
 		parts := noticeKlipy.FindStringSubmatch(line)
 		if (parts[1] == "🎞️") != (parts[2] == "GIF") {
@@ -76,7 +83,7 @@ func noticeWords(body string) string {
 		parts := noticePack.FindStringSubmatch(line)
 		return mediaWords(parts[1], parts[3], parts[2])
 	})
-	return forwarded + plainMarks(mentionWords(text))
+	return forwarded + plainMarks(text)
 }
 
 func mediaWords(emoji, name, kind string) string {
@@ -92,7 +99,10 @@ func plainMarks(text string) string {
 		if parts[1] != "" {
 			return parts[1]
 		}
-		return plainMarks(parts[2] + parts[3] + parts[4] + parts[5])
+		if parts[2] != "" {
+			return mentionWords(parts[2])
+		}
+		return plainMarks(parts[3] + parts[4] + parts[5] + parts[6])
 	})
 }
 
