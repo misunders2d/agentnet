@@ -82,6 +82,17 @@ await context.setup(new Engine({base:home,fetch}));
 context.pending({id,chan:'secondary-chat'});context.route();assert.equal(opened.length,0);
 window.agentnetWorkspaces.shell.register(records[1],new Engine({base:other,fetch}));context.route();
 assert.deepEqual(opened,['secondary-chat']);assert.equal(window.agentnetWorkspaces.shell.active,id);
+// A device that joined just now opens with its server's realm, as after a
+// reload, so nothing sees its workspace change; without an answer it still opens.
+for(const answers of [true,false]){
+ values.delete('agentnet.workspaces.v1');
+ const fresh=new Engine({base:home,fetch});
+ fresh.features=async()=>{if(!answers)throw Error('offline');fresh.realm=realm;};
+ await context.bootstrap(fresh,true);assert(fresh.running);
+ const shell=window.agentnetWorkspaces.shell;
+ assert.equal(shell.bind().workspace.realm,answers?realm:undefined);
+ if(answers)assert.equal(shell.list()[0].realm,shell.bind().workspace.realm);
+}
 // Explicit consent precedes even the page's CSP probe.
 let probes=0,cspSignal;
 context.fetch=async(u,o)=>{probes++;cspSignal=o.signal;await new Promise(()=>{});};

@@ -390,6 +390,9 @@ async function start(engine, joinedNow) {
   if (!engine.storage && navigator.storage && navigator.storage.persisted) {
     try { engine.storage = { persisted: await navigator.storage.persisted() }; } catch (e) { engine.storage = { persisted: null }; }
   }
+  // A device that joined just now pins its server's realm from the start, as
+  // it will after a reload: what is kept for this workspace is kept under it.
+  if (joinedNow && !engine.realm) await engine.features().catch(() => { /* learned at the first connection */ });
   // The shell first: adopting this device installs the realm guard on its
   // transport, and the first stream must not outrun it.
   let configuration;

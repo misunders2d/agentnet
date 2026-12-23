@@ -1,5 +1,19 @@
 # Next-release interaction coverage and responsiveness
 
+## Sending on the first visit after joining in a browser, December 23, 2026
+
+A person who had just joined in a browser could read but not send: "The
+selected workspace identity changed. Your draft was kept." The page opened
+before the server had stated its realm, and learning it looked like another
+workspace. A reload cleared it. A device that joins now asks for the realm
+before it opens, and a realm learned later never refuses Send; a changed or
+missing one still does.
+
+Check: `cancel_send_draft_check.mjs` (browser Send with a learned, changed and
+missing realm; the learned case refused before the fix) and
+`device_bootstrap_check.mjs` (first join, with and without an answer). A real
+first join on Windows was not repeated by hand.
+
 ## Editing a message at every stage of sending, December 23, 2026
 
 Owner: "I should be able to edit message at ANY stage." Since December 16
