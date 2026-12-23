@@ -89,6 +89,16 @@ for(const field of ["workspace","address","fingerprint","endpoint","realm"])test
  const w=draftWorld();assert.throws(()=>w.saved.restore(send,conv,{...owner,[field]:"other"}));
  assert(w.saved.pending(send,conv,owner),"original is retained");
 });
+test("a send saved before the realm was known is recovered once it is; never the reverse",()=>{
+ const w=draftWorld(),id="d".repeat(32),first={...owner,realm:""};
+ w.saved.prepare(id,conv,first,originalDraft,w.revision);
+ const reloaded=savedSendDrafts(w.storage,draftKey);
+ assert(reloaded.entries(owner).some(r=>r.id===id));
+ assert(!reloaded.entries(first).some(r=>r.id===send),"a known realm never matches an unknown one");
+ for(const field of ["workspace","address","fingerprint","endpoint"])assert(!reloaded.entries({...owner,[field]:"other"}).some(r=>r.id===id),field);
+ assert.deepEqual(reloaded.restore(id,conv,owner).draft,originalDraft);
+ assert.deepEqual(savedSendDrafts(w.storage,draftKey).read(conv,owner).draft,originalDraft);
+});
 test("conversation is bound independently from same send ID",()=>{const w=draftWorld();assert.throws(()=>w.saved.restore(send,"another",owner));assert(w.saved.pending(send,conv,owner));});
 test("newer writer interleaved at restore cannot be overwritten",()=>{
  const w=draftWorld(),other=savedSendDrafts(w.storage,draftKey);let once=true;
