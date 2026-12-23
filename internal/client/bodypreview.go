@@ -14,7 +14,11 @@ var previewMention = regexp.MustCompile(`\[@([^\[\]\r\n]{1,80})\]\((agentnet:[^\
 // a message's first line. Literal names must use their existing plain clipping.
 func BodyPreview(body string) string {
 	line, _, _ := strings.Cut(MaskSpoilers(body), "\n")
-	line = previewMention.ReplaceAllStringFunc(line, func(anchor string) string {
+	return firstLine(mentionWords(line))
+}
+
+func mentionWords(text string) string {
+	return previewMention.ReplaceAllStringFunc(text, func(anchor string) string {
 		parts := previewMention.FindStringSubmatch(anchor)
 		units := 0
 		for _, r := range parts[1] {
@@ -25,7 +29,59 @@ func BodyPreview(body string) string {
 		}
 		return "@" + parts[1]
 	})
-	return firstLine(line)
+}
+
+var (
+	// A reply's own quote, as web/src/reply-quote.mjs writes it.
+	noticeQuote = regexp.MustCompile(`\A(?:> .+\n)+> \[\]\(agentnet:quote/v1/[A-Za-z0-9_-]{1,64}/(?:0|[1-9]\d{0,6})/[1-9]\d{0,3}\)(?:\n\n|\z)`)
+	// Whole-line media, as web/src/features/media-pack.mjs writes it.
+	noticePack  = regexp.MustCompile(`(?m)^(\S+) \[(GIF|Sticker) · ([^·\[\]\n]+) · an1/[a-z0-9-]+\]$`)
+	noticeKlipy = regexp.MustCompile(`(?m)^(🎞️|🏷️) \[(GIF|Sticker) · KLIPY · ([a-zA-Z0-9][a-zA-Z0-9_-]{0,127})\]$`)
+	klipySuffix = regexp.MustCompile(`-(?:-[a-zA-Z0-9_-]{9}|[a-zA-Z0-9_]{10})$`)
+	klipyDashes = regexp.MustCompile(`[-_]+`)
+	// Inline formatting around words. Code comes first and stays literal.
+	noticeMarks = regexp.MustCompile("`([^`\\n]+)`" + `|\[([^\[\]\n]+)\]\(https?://[^\s()]+\)|\*\*(\S|\S.*?\S)\*\*|~~(\S|\S.*?\S)~~|\^\^(\S|\S.*?\S)\^\^`)
+)
+
+// noticeWords is a message body as a notification says it: what the chat list
+// shows for the same message, never the text's own codes. A line that is not
+// exactly one of them stays as typed.
+func noticeWords(body string) string {
+	text := MaskSpoilers(noticeQuote.ReplaceAllString(body, ""))
+	text = noticeKlipy.ReplaceAllStringFunc(text, func(line string) string {
+		parts := noticeKlipy.FindStringSubmatch(line)
+		if (parts[1] == "🎞️") != (parts[2] == "GIF") {
+			return line
+		}
+		// The provider's tracking suffix is no part of the name.
+		name := parts[3]
+		if suffix := klipySuffix.FindString(name); strings.HasPrefix(suffix, "--") || strings.ContainsAny(suffix, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") {
+			name = strings.TrimSuffix(name, suffix)
+		}
+		return mediaWords(parts[1], klipyDashes.ReplaceAllString(name, " "), parts[2])
+	})
+	text = noticePack.ReplaceAllStringFunc(text, func(line string) string {
+		parts := noticePack.FindStringSubmatch(line)
+		return mediaWords(parts[1], parts[3], parts[2])
+	})
+	return plainMarks(mentionWords(text))
+}
+
+func mediaWords(emoji, name, kind string) string {
+	if kind == "Sticker" {
+		kind = "sticker"
+	}
+	return emoji + " " + name + " " + kind
+}
+
+func plainMarks(text string) string {
+	return noticeMarks.ReplaceAllStringFunc(text, func(marked string) string {
+		parts := noticeMarks.FindStringSubmatch(marked)
+		if parts[1] != "" {
+			return parts[1]
+		}
+		return plainMarks(parts[2] + parts[3] + parts[4] + parts[5])
+	})
 }
 
 func previewMentionTarget(href string) bool {

@@ -371,7 +371,7 @@ func (a *Agent) notificationMessageDirection(n *NativeNotification, id, wantDire
 		n.Body = "Message deleted."
 		return
 	}
-	preview := notificationText(MaskSpoilers(controls.Shown(m.Body)), 240)
+	preview := notificationText(noticeWords(controls.Shown(m.Body)), 240)
 	if preview == "" {
 		if len(m.Attachments) > 0 {
 			preview = "Attachment: " + m.Attachments[0].Name

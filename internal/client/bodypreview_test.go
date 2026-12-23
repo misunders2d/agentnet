@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -129,5 +130,53 @@ func TestDeviceCollectivePreview(t *testing.T) {
 	}
 	if got := topicOf(t, w.alice, sent.ID); got.Last != "Message deleted" || got.Title != literal {
 		t.Fatalf("retracted preview title=%q last=%q", got.Title, got.Last)
+	}
+}
+
+// MEL-958: a notification says what the chat list says for the same message.
+func TestNoticeWords(t *testing.T) {
+	quote := "> old words\n> more\n> [](agentnet:quote/v1/abc_1/0/9)"
+	for body, want := range map[string]string{
+		"🎞️ [GIF · KLIPY · long-tears--kxn6EJLWM]":                       "🎞️ long tears GIF",
+		"🎞️ [GIF · KLIPY · fox-LmN1234567]":                              "🎞️ fox GIF",
+		"🎞️ [GIF · KLIPY · dancing-abcdefghij]":                          "🎞️ dancing abcdefghij GIF",
+		"🏷️ [Sticker · KLIPY · happy_cat]":                               "🏷️ happy cat sticker",
+		"look\n\n🎞️ [GIF · KLIPY · dark-eyes-3]":                         "look\n\n🎞️ dark eyes 3 GIF",
+		"[@Ann Lee](agentnet:person/p1) and [@Bot](agentnet:agent/a-1)?": "@Ann Lee and @Bot?",
+		quote + "\n\nyes, **that** one":                                  "yes, that one",
+		quote + "\n\n🎞️ [GIF · KLIPY · wow]":                             "🎞️ wow GIF",
+		quote: "",
+		"**Done:** ~~old~~ `a **b** c` [site](https://example.com/x)": "Done: old a **b** c site",
+		"***both*** ^^under^^": "*both* under",
+		// Nothing below is one of ours: it stays as typed.
+		"see 🎞️ [GIF · KLIPY · wow] here":           "see 🎞️ [GIF · KLIPY · wow] here",
+		"🎞️ [Sticker · KLIPY · wow]":                "🎞️ [Sticker · KLIPY · wow]",
+		"😄 [GIF · Grin · an9/unknown]":              "😄 [GIF · Grin · an9/unknown]",
+		"> typed quote\n\nreply":                    "> typed quote\n\nreply",
+		"[@Ann](agentnet:other/p1) 2 ** 3 ** 4 [x]": "[@Ann](agentnet:other/p1) 2 ** 3 ** 4 [x]",
+		"||secret **x**|| ok":                       "[Hidden text] ok",
+	} {
+		if got := noticeWords(body); got != want {
+			t.Errorf("%q: got %q, want %q", body, got, want)
+		}
+	}
+	// Every built-in item, read from the list the app itself uses.
+	pack, err := os.ReadFile("../ui/web/src/features/media-pack.mjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := regexp.MustCompile(`id: "(an1/[^"]+)", kind: "(gif|sticker)".*? name: "([^"]+)", emoji: "([^"]+)"`).FindAllStringSubmatch(string(pack), -1)
+	if len(items) < 20 {
+		t.Fatalf("found %d built-in items", len(items))
+	}
+	for _, item := range items {
+		label, kind := "GIF", "GIF"
+		if item[2] == "sticker" {
+			label, kind = "Sticker", "sticker"
+		}
+		body, want := item[4]+" ["+label+" · "+item[3]+" · "+item[1]+"]", item[4]+" "+item[3]+" "+kind
+		if got := noticeWords(body); got != want {
+			t.Errorf("%q: got %q, want %q", body, got, want)
+		}
 	}
 }
