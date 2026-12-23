@@ -17,6 +17,7 @@ export function onJournalChange(fn: () => void): () => void;
 export interface SavedDraftOwner {workspace:string;handle:string;endpoint:string;realm:string;address:string;fingerprint:string}
 export interface SavedDraftText {text:string;replyTo?:string;agent?:string;topic?:string;newTopic?:boolean;plainReply?:boolean;mediaMode?:"original"|"smaller"}
 export interface SavedSendDraft {version:1;id:string;conversation:string;owner:SavedDraftOwner;draft:SavedDraftText;revision:string;hadFiles:boolean}
+export function sameRealm(before: string | undefined, now: string | undefined): boolean;
 export function savedSendDrafts(storage: Storage, draftsKey: string): {
  read(conv:string,owner?:SavedDraftOwner):{draft:SavedDraftText;revision:string};
  all(owner?:SavedDraftOwner):Record<string,{draft:SavedDraftText;revision:string}>;

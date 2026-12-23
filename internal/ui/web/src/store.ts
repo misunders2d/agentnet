@@ -6,7 +6,7 @@
 // again with a new host when the person switches workspace, so nothing here
 // can act on another workspace by accident.
 import { pendingSends, sendID } from "./optimistic.mjs";
-import { savedSendDrafts, readPending, type SavedDraftOwner, type SavedSendDraft } from "./send-journal.mjs";
+import { savedSendDrafts, readPending, sameRealm, type SavedDraftOwner, type SavedSendDraft } from "./send-journal.mjs";
 import { savedStorage, savedReadOnly, readOnlyTitle } from "./saved-storage";
 import { useSyncExternalStore } from "react";
 import { api, errorText, type Api, type ReminderResult, type T } from "./api";
@@ -2272,9 +2272,7 @@ export class Store {
     if(members?.list){
       const current=members.list().find(w=>w.id===workspace.id);
       if(!current || current.state!=="enrolled" || (current.handle || "")!==this.draftHandle
-        || current.address && current.address!==me.address || current.endpoint!==workspace.endpoint
-        // A realm learned after this workspace opened is no other workspace; a changed or missing one is.
-        || workspace.realm && current.realm!==workspace.realm)return;
+        || current.address && current.address!==me.address || current.endpoint!==workspace.endpoint || !sameRealm(workspace.realm,current.realm))return;
     }
     return {workspace:this.host.workspace.id,handle:this.draftHandle,endpoint:this.host.workspace.endpoint || "",realm:this.host.workspace.realm || "",address:me.address,fingerprint:me.fingerprint};
   }

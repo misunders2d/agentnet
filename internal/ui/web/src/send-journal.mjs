@@ -105,10 +105,11 @@ const validOwner = o => o && ownerFields.every(k => typeof o[k] === "string") &&
 // Native mount handles rotate on a core restart. A fresh renderer can read its
 // same verified membership's saved text; in-flight callbacks still fence the
 // exact current handle in Store. This never grants a transport capability.
-// A first visit saves before its server has stated a realm. That record is still
-// this owner's once the realm is known; a known realm never matches another or none.
+// A first visit opens, and saves, before its server has stated a realm: the same
+// workspace once the realm is known. A known realm never matches another or none.
+export const sameRealm = (before,now) => !before || before===now;
 const sameOwner = (saved,now) => validOwner(saved) && validOwner(now) &&
-  ownerFields.every(k => k==="handle" || saved[k]===now[k] || k==="realm" && saved.realm==="");
+  ownerFields.every(k => k==="handle" || (k==="realm" ? sameRealm(saved.realm,now.realm) : saved[k]===now[k]));
 const token = () => crypto.randomUUID().replaceAll("-", "");
 
 export function savedSendDrafts(storage, draftsKey) {
