@@ -643,7 +643,7 @@ test('a choice that cannot be saved still stays off for this visit', async () =>
   storage.setItem = () => {throw Error('locked')};
   const k = createKlipy(MOCK_KEY, { storage, events: makeEvents() });
   assert.equal(k.enabled(),true);
-  k.consent(false);
+  assert.throws(() => k.consent(false), /could not save/, 'the person is told');
   assert.equal(k.enabled(),false);
   await assert.rejects(k.search('gif', 'cats'), /turned off/);
 });
@@ -676,6 +676,12 @@ test('clips seen on this page cost no more requests, within a bound, until KLIPY
   broken = true;
   await assert.rejects(show(9)); await assert.rejects(show(9));
   assert.equal(api, 11, 'a failed picture is looked up again');
+});
+
+test('a clip answered by its own name is never given to another request', async () => {
+  const k = createKlipy(MOCK_KEY, { storage: makeStorage(), events: makeEvents(), fetcher: async () => jsonResp({ result: true, data: { data: [
+    klipyEntry({ slug: 'cat', title: 'Cat' }), klipyEntry({ slug: 'cat-abcdefghij', title: 'Other' })] } }) });
+  assert.deepEqual((await k.resolve('gif', ['cat', 'cat-abcdefghij'])).map(item => [item.slug, item.title]), [['cat', 'Cat'], ['cat-abcdefghij', 'Other']]);
 });
 
 test('one unusable clip does not take the others in a chat with it', async () => {

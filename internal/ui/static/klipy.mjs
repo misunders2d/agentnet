@@ -298,11 +298,12 @@ export function createKlipy(clientKey = '', deps = {}) {
     try {
       storage?.setItem(CONSENT_KEY, '0');
     } catch {
-      blocked = true; // This visit stays off.
+      blocked = true;
     }
     revokeActive();
     lastEnabled = false;
     if (prev) notify();
+    if (blocked) throw new Error('KLIPY is off for now. This browser could not save the choice, so it is on again next time.');
   }
 
   function subscribe(listener) {
@@ -454,7 +455,7 @@ export function createKlipy(clientKey = '', deps = {}) {
 
   function buildItems(rawList, kind, reqEpoch, expectedSlugs) {
     const out = [];
-    const seenSlugs = new Set();
+    const seenSlugs = new Set(), exact = new Set(expectedSlugs && rawList.map(raw => raw?.slug));
     for (const raw of rawList) {
       if (!raw || typeof raw !== 'object') {
         throw new Error('KLIPY returned an invalid response.');
@@ -478,7 +479,7 @@ export function createKlipy(clientKey = '', deps = {}) {
         slugs = [...expectedSlugs].filter(s => s === raw.slug || s.startsWith(raw.slug + '-') &&
           /^[a-zA-Z0-9_-]{10}$/.test(s.slice(raw.slug.length + 1)));
         if (!slugs.length) throw new Error('KLIPY returned an invalid response.');
-        slugs = slugs.filter(s => !seenSlugs.has(s));
+        slugs = slugs.filter(s => !seenSlugs.has(s) && (s === raw.slug || !exact.has(s)));
         for (const s of slugs) seenSlugs.add(s);
       }
       const rendition = pickRendition(raw.file);
