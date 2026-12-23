@@ -218,9 +218,10 @@ packs. No Telegram account, bot or Telegram media is bundled.
 - A relay starts with online content off. `TestKlipyRelayMember` and
   `TestTypingHooksPendingStreamAndSignalAdmission` check what an ordinary
   enrolled member receives on connection and loses on disconnect, and
-  the pending admission boundary. Only the device talks to KLIPY after
-  consent. Online messages carry a reference in the encrypted text.
-  A received reference requires a tap. Files use normal encrypted uploads.
+  the pending admission boundary. Only the device talks to KLIPY.
+  Online messages carry a reference in the encrypted text. Since December 23
+  a reference shows its clip without a click, as it comes near view (owner
+  decision, docs/DECISIONS.md). Files use normal encrypted uploads.
 - `TestComposerMediaPickerRendered` (Comic and Office, Chromium desktop and
   touch with reduced motion) covers navigation, focus, an observer held
   back during keyboard selection, offline artwork, favorites, drafts,

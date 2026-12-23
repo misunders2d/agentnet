@@ -1,5 +1,25 @@
 # AgentNet Revival — Architectural Decision Records & Linear Roadmap
 
+## 2026-12-23 — GIFs show by default (MEL-951)
+
+Sergey: "all gifs are shown by default". v0.11.35 and v0.11.36 kept KLIPY off
+until each person enabled it, and then asked for a click on every clip. The
+implementing agents added both; the owner was never asked. Now a relay's key
+turns KLIPY on for its members, and a clip in a chat loads as it comes near
+view and plays (reduced motion still shows a still frame). "Turn off KLIPY"
+stays, per device. Those releases stored nothing when a person turned KLIPY
+off, so such a device cannot be told from an untouched one and is on again
+after this update; from now on "off" is stored.
+
+Agy and Astra were consulted and chose direct loading. Telegram and Slack
+serve GIFs from their own servers; KLIPY's integration requirements forbid
+proxying, re-hosting or caching without written approval, so each viewer's
+device contacts KLIPY, which sees its IP address. Clips just seen stay in the
+page's memory (24 MiB) so that going back to a chat neither waits nor spends
+the key's request quota, which a KLIPY test key limits to 100 an hour for the
+whole relay. Asking KLIPY to approve sending the clip as an encrypted
+attachment, as Telegram does in effect, is open.
+
 ## 2026-12-18 — older history as on-demand encrypted pages (MEL-646)
 
 Sergey chose Telegram-style on-demand older text kept as small end-to-end

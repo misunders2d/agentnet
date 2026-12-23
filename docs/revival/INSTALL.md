@@ -447,15 +447,15 @@ still work.
    service's environment file and restart that service. Keep its existing
    data volume, keys, address and other settings. No client rebuild is needed.
 4. Verify on a current, ordinary member device. Once connected, open the
-   composer's sticker button and choose **GIFs**. The device shows a privacy
-   choice before the first online request. Choose **Enable KLIPY**, search
-   for a clip and confirm that previews appear. No member needs an admin
+   composer's sticker button and choose **GIFs**. Search for a clip, send it
+   and confirm that it plays in the chat without a click. No member needs an admin
    role, an individual API key or a KLIPY login.
 
 **Privacy and removal**
 
-- After consent, the device contacts KLIPY directly for searches, trending
-  results and previews. Received clips and chat history wait for a tap.
+- Setting the key turns KLIPY on for every member. Each device contacts KLIPY
+  directly for searches, trending results, previews and the clips in a chat
+  as they come into view. Tell your members.
   KLIPY sees IP addresses, queries and media requests. Its
   [privacy policy](https://klipy.com/support/privacy-policy) allows IP-linked
   viewing history to be used for advertising even with the Ads API off.
@@ -464,7 +464,7 @@ still work.
   [KLIPY’s API and media hosts](https://docs.klipy.com/network-requirements).
 - The encrypted chat carries the item reference. Favorites and recents keep
   IDs on the device. Online playback requires the provider to have the item
-  and the recipient to allow KLIPY. An unavailable clip may stop playing.
+  and the recipient not to have turned KLIPY off. An unavailable clip may stop playing.
   To share a private file, attach it normally instead.
 - For one device, choose **Turn off KLIPY** in the picker. To disable online
   media for everyone, unset the variable and recreate or restart the Hub

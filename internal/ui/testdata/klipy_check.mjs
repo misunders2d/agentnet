@@ -107,9 +107,10 @@ test('unconfigured, missing, and placeholder keys stay disabled and make zero re
   assert.deepEqual(Object.keys(k).sort(), ['configured', 'consent', 'enabled', 'image', 'resolve', 'search', 'subscribe']);
 });
 
-test('negative proof: unconsented device makes zero network requests and defaults off', async () => {
+test('on by default; a device turned off makes zero network requests', async () => {
+  assert.equal(createKlipy(MOCK_KEY, { storage: makeStorage(), events: makeEvents() }).enabled(), true, 'GIFs show without a choice');
   let calls = 0;
-  const storage = makeStorage();
+  const storage = makeStorage({ 'agentnet.klipy.consent.v1': '0' });
   const k = createKlipy(MOCK_KEY, {
     storage,
     events: makeEvents(),
@@ -121,7 +122,7 @@ test('negative proof: unconsented device makes zero network requests and default
   await assert.rejects(() => k.search('sticker', 'hi', 1), /turned off/);
   await assert.rejects(() => k.resolve('gif', ['happy-Cat-B2cX']), /turned off/);
   await assert.rejects(() => k.image({ kind: 'gif', slug: 'happy-Cat-B2cX', title: 'x', width: 10, height: 10 }), /turned off/);
-  assert.equal(calls, 0, 'zero fetch calls when consent is off');
+  assert.equal(calls, 0, 'zero fetch calls when turned off');
 });
 
 test('search, trending, stickers, resolve, private URLs, exact fetch constraints, and md/gif fallbacks', async () => {
@@ -386,7 +387,7 @@ test('media response enforces MIME, magic bytes, and 4 MiB streaming bound (no s
 });
 
 test('consent revoke cancels active requests, discards in-flight results, invalidates old handles, and notifies across windows', async () => {
-  const storage = makeStorage();
+  const storage = makeStorage({ 'agentnet.klipy.consent.v1': '0' });
   const events = makeEvents();
   let abortedSignals = 0;
   let releaseInflight;
@@ -425,7 +426,7 @@ test('consent revoke cancels active requests, discards in-flight results, invali
   const inflight = k.search('gif', 'slow', 1);
   k.consent(false);
   assert.deepEqual(changes, [true, false]);
-  assert.equal(storage.getItem('agentnet.klipy.consent.v1'), null);
+  assert.equal(storage.getItem('agentnet.klipy.consent.v1'), '0', 'off is remembered');
   assert.equal(abortedSignals, 1, 'active request aborted immediately on revoke');
 
   await assert.rejects(
@@ -445,8 +446,8 @@ test('consent revoke cancels active requests, discards in-flight results, invali
 
   // Cross-window storage revoke cancels in-flight request, invalidates handle, notifies subscriber
   const inflight2 = k.search('gif', 'slow', 1);
-  storage.removeItem('agentnet.klipy.consent.v1');
-  events.emit('storage', { key: 'agentnet.klipy.consent.v1', newValue: null, storageArea: storage });
+  storage.setItem('agentnet.klipy.consent.v1', '0');
+  events.emit('storage', { key: 'agentnet.klipy.consent.v1', newValue: '0', storageArea: storage });
   assert.equal(k.enabled(), false);
   assert.deepEqual(changes, [true, false, true, false]);
   assert.equal(abortedSignals, 2);
@@ -587,7 +588,7 @@ test('mixed-case search slugs survive canonical items replies without guessing p
   await assert.rejects(() => request([saved,'happy-cat-AA12345678','second']), /invalid response/);
 });
 
-test('relay opt-in isolates device consent, survives reconnect and turns off on retirement', async () => {
+test('relay opt-in isolates each device’s choice, survives reconnect and turns off on retirement', async () => {
   const { bindKlipy } = await import('../static/workspaces.mjs');
   const events = makeEvents(), storage = makeStorage();
   let imports = 0, calls = 0;
@@ -609,11 +610,11 @@ test('relay opt-in isolates device consent, survives reconnect and turns off on 
   a.accept(view); b.accept(view);
   await Promise.resolve();
   assert.equal(a.api.configured, true);
-  assert.equal(a.api.enabled(), false);
-  a.api.consent(true);
+  assert.equal(a.api.enabled(), true);
+  b.api.consent(false);
   assert.equal(a.api.enabled(), true);
   assert.equal(b.api.enabled(), false);
-  assert.equal(calls,0, 'enabling by itself does not fetch');
+  assert.equal(calls,0, 'being on by itself does not fetch');
   assert.ok(!JSON.stringify([...storage.map]).includes(MOCK_KEY));
   const pending = a.api.search('gif','cat',1);
   assert.equal(calls,1);
@@ -624,19 +625,22 @@ test('relay opt-in isolates device consent, survives reconnect and turns off on 
   assert.equal(a.api.configured,false);
   a.accept({...view,seq:4}); await Promise.resolve();
   assert.equal(a.api.enabled(),true);
+  a.api.consent(false);
   a.accept({...view,seq:5,me:{fingerprint:'phone-b'}}); await Promise.resolve();
-  assert.equal(a.api.enabled(),false);
+  assert.equal(a.api.enabled(),true, 'another device has its own choice');
+  a.accept({...view,seq:6}); await Promise.resolve();
+  assert.equal(a.api.enabled(),false, 'off survives a reconnect');
   a.close(); b.close();
   assert.equal(events.count('storage'),0);
   assert.equal(a.api.configured,false);
   assert.equal(calls,1);
 });
 
-test('blocked removal cannot silently turn consent back on', async () => {
+test('a choice that cannot be saved still stays off for this visit', async () => {
   const storage = makeStorage();
-  storage.removeItem = () => {throw Error('locked')};
+  storage.setItem = () => {throw Error('locked')};
   const k = createKlipy(MOCK_KEY, { storage, events: makeEvents() });
-  k.consent(true);
+  assert.equal(k.enabled(),true);
   k.consent(false);
   assert.equal(k.enabled(),false);
   await assert.rejects(k.search('gif', 'cats'), /turned off/);

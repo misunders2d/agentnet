@@ -1362,10 +1362,11 @@ operator supplies a distributable client key. The loader owns that setting.
 The [operator guide](revival/INSTALL.md#optional-online-gifs-and-stickers)
 explains setup, consent and removal.
 
-- Check `enabled()` before showing online content. Explain what KLIPY can
-  see and how it can use viewing history for ads. Call `consent(true)` only
-  on an explicit choice. Offer `consent(false)` to stop requests. Clear
-  previews and object URLs on withdrawal, workspace change or unmount.
+- `enabled()` is true until the person turns KLIPY off on this device. Check
+  it before showing online content. Offer `consent(false)` to stop requests
+  and `consent(true)` to resume, and say there what KLIPY can see and that it
+  can use viewing history for ads. Clear previews and object URLs when it is
+  turned off, on workspace change or unmount.
 - `search(kind, query, page, signal?)` returns a promise for `{items, more}`.
   Use `"gif"` or `"sticker"`, start at page 1 and use an empty query for
   trending results. Keep results in order, separate from bundled packs.
@@ -1375,8 +1376,8 @@ explains setup, consent and removal.
   `credit`. Pass the original item to `image(item, signal?)` for a blob.
   Discard late responses. Show an unavailable state when a clip disappears.
 - Use the exact whole-line references in `features/media-pack.mjs` with
-  normal encrypted sends. Wait for a tap before loading received items.
-  Never treat text as a media URL, proxy provider requests through the
+  normal encrypted sends. Show sent and received items without a click, as
+  they come near view. Never treat text as a media URL, proxy provider requests through the
   relay or save provider bytes. Store only item IDs for favorites and
   recent choices, scoped to the workspace and device.
 

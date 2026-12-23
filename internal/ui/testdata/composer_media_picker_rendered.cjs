@@ -354,14 +354,14 @@ async function check(browser, skin, phone, {mediaPack, mediaText}) {
 }
 
 // KLIPY, with the real client and a made-up key: each request is answered here,
-// none leaves this computer. Nothing is asked before the person turns it on,
-// for a hidden tab, or for words typed before that.
+// none leaves this computer. A GIF in a chat shows without a click (owner,
+// 2026-12-23). Nothing is asked for a hidden tab, or once the person turns it off.
 async function online(browser, skin, phone, picture, pack) {
   const tag = skin + (phone ? '-phone' : '-desktop') + '-online';
   const context = await browser.newContext({viewport: phone ? {width: 390, height: 844} : {width: 1440, height: 900}, hasTouch: phone, isMobile: phone,
     reducedMotion: phone ? 'reduce' : 'no-preference', colorScheme: phone ? 'dark' : 'light'});
   const page = await context.newPage(), asked = [], errors = [], held = [];
-  let mode = 'ok';
+  let mode = 'fail';
   page.setDefaultTimeout(6000);
   page.on('pageerror', error => errors.push(String(error)));
   page.on('console', message => { if (/Content Security Policy/.test(message.text())) errors.push(message.text()); });
@@ -397,28 +397,66 @@ async function online(browser, skin, phone, picture, pack) {
     const ids = name => tiles(name).evaluateAll(all => all.map(t => t.dataset.mediaTile.split('/').at(-1)));
     await composer.locator('textarea').fill('A typed caption');
 
+    // A received GIF is asked for as it comes into view, with no click. A
+    // failure can be tried again, or goes away when the device is back online.
+    const received = page.locator('[data-mid="m-mixed"] [data-media-item="klipy/gif/bird-8"]');
+    await received.scrollIntoViewIfNeeded();
+    await received.getByText('Show again').waitFor();
+    mode = 'hold';
+    const retryRequest = page.waitForRequest(r => new URL(r.url()).searchParams.get('slugs') === 'bird-8');
+    await received.getByText('Show again').click();
+    await retryRequest;
+    await received.getByText('Loading…').waitFor();
+    assert.equal(await received.getByText('Show again').count(), 0, 'retry cannot issue a duplicate while loading');
+    mode = 'fail'; held.splice(0).forEach(done => done());
+    await received.getByText('Show again').waitFor();
+    mode = 'ok'; await page.evaluate(() => dispatchEvent(new Event('online')));
+    await received.locator('img,canvas').first().waitFor();
+    await received.getByText('KLIPY · Test studio').waitFor();
+    assert.equal(asked.filter(x => x === 'saved').length, 3, 'one lookup per attempt');
+    assert.equal(await page.getByText('Load from KLIPY').count(), 0);
+    await shot('received');
+    // Back in the chat, the clip is there again without another request.
+    asked.length = 0;
+    const back = page.getByRole('button', {name: /^(Back|All chats|Back to chats)/}).first();
+    for (const [name, left] of [[/^Media group/, 'picture-chat'], [/^Bob/, 'media-group']]) {
+      if (phone) await back.click();
+      await page.getByRole('button', {name}).first().click();
+      await page.locator('form[data-conv="' + left + '"]').waitFor({state: 'detached'});
+    }
+    await received.locator('img,canvas').first().waitFor();
+    assert.deepEqual(asked, [], 'a clip just seen is not asked for again');
+
+    // The person can turn it off.
+    await openPicker(); await tab('GIFs').click();
+    await tiles('Trending on KLIPY').first().waitFor();
+    await named('Turn off KLIPY').click();
+    await received.getByText(/KLIPY is off on this device/).waitFor();
+    await page.keyboard.press('Escape'); await panel.waitFor({state: 'detached'});
+    asked.length = 0;
+
     // Off: stickers work, the offer explains itself, and nothing is asked. GIFs have only the offer.
     await openPicker(); await tab('Stickers').click();
     await tiles(pack).first().waitFor();
     assert.equal(await box.getAttribute('placeholder'), 'Search');
-    const notice = picker.getByText('KLIPY sees your IP address and searches. It can link what you view to your IP and use it for ads. Shared clips load on tap. Chat text stays private.', {exact: true});
+    const notice = picker.getByText('KLIPY sees your IP address, searches and the clips you view, and can use them for ads. Chat text stays private.', {exact: true});
     await named('Search online').click(); await notice.waitFor(); await shot('notice');
     await named('Cancel').click(); await named('Search online').waitFor();
     await box.fill('only here'); await page.waitForTimeout(400);
     await tab('GIFs').click(); await notice.waitFor();
     await picker.getByText('GIFs come from KLIPY, which is off on this device.').waitFor();
     assert.equal(await box.count(), 0); await shot('off');
-    assert.deepEqual(asked, [], 'nothing is asked before the choice');
+    assert.deepEqual(asked, [], 'nothing is asked while it is off');
 
     // On: words typed before are dropped, and only the tab in view asks.
     mode = 'hold';
     // Some browsers leave focus on the popup or the tab when pressing a button.
-    if (skin === 'office') await named('Enable KLIPY').evaluate((button, touch) => {
+    if (skin === 'office') await named('Turn on KLIPY').evaluate((button, touch) => {
       const popup = button.closest('[role="dialog"]');
       (touch ? popup : popup.querySelector('[data-picker-tab="gif"]')).focus({preventScroll: true});
       button.addEventListener('mousedown', e => e.preventDefault(), {once: true});
     }, phone);
-    await named('Enable KLIPY').click();
+    await named('Turn on KLIPY').click();
     await section('Trending on KLIPY').getByText('Loading from KLIPY…').waitFor();
     assert.equal(await box.inputValue(), ''); assert.equal(await box.getAttribute('placeholder'), 'Search KLIPY');
     assert(await box.evaluate(el => { const c = document.createElement('canvas').getContext('2d'); c.font = getComputedStyle(el).font; return c.measureText(el.placeholder).width <= el.clientWidth; }), 'the whole placeholder shows');
@@ -440,29 +478,6 @@ async function online(browser, skin, phone, picture, pack) {
     assert(new Set(mosaic.rows.flat().map(([l, r]) => r - l)).size > 1, 'widths follow the clips');
     assert.equal(await picker.locator('[data-media-state="moving"]').count() > 0, !phone);
     await shot('trending');
-
-    // A sender can supply an ID. Only the reader can disclose a view.
-    const received = page.locator('[data-mid="m-mixed"] [data-media-item="klipy/gif/bird-8"]');
-    assert(!asked.includes('saved'), 'a received clip made no lookup when consent changed');
-    await page.keyboard.press('Escape'); await panel.waitFor({state:'detached'});
-    const loadReceived = received.getByRole('button', {name:/Load from KLIPY/});
-    await loadReceived.scrollIntoViewIfNeeded();
-    await page.waitForTimeout(200);
-    assert(!asked.includes('saved'), 'bringing received media into view makes no provider request');
-    mode = 'fail'; await loadReceived.click();
-    await received.getByText('Show again').waitFor();
-    mode = 'hold';
-    const retryRequest = page.waitForRequest(r => new URL(r.url()).searchParams.get('slugs') === 'bird-8');
-    await received.getByText('Show again').click();
-    await retryRequest;
-    await received.getByText('Loading…').waitFor();
-    assert.equal(await received.getByText('Show again').count(), 0, 'retry cannot issue a duplicate while loading');
-    mode = 'ok'; held.splice(0).forEach(done => done());
-    await received.locator('img,canvas').first().waitFor();
-    await received.getByText('KLIPY · Test studio').waitFor();
-    assert.equal(asked.filter(x => x === 'saved').length, 2, 'one lookup per explicit attempt');
-    await openPicker(); await tab('GIFs').click();
-    await tiles('Trending on KLIPY').first().waitFor();
 
     // Typing settles into one search; the next page comes on scrolling, without repeats.
     asked.length = 0;

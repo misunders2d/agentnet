@@ -1,7 +1,7 @@
 // GIFs and more stickers from KLIPY in the picker (MEL-951): there only where the
-// relay's owner set a key, and off until the person turns it on, on this device
-// only. The host's client owns the choice and the requests; here is the offer,
-// its notice, and the results of the tab in view.
+// relay's owner set a key, and on until the person turns it off, on this device
+// only. The host's client owns the choice and the requests; here is the way
+// back on, its notice, and the results of the tab in view.
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { IconWorldSearch } from "@tabler/icons-react";
 import { useApp } from "../context";
@@ -20,8 +20,8 @@ export function useKlipy(): { klipy?: Klipy; on: boolean } {
 
 const button = "min-h-11 rounded-full px-4 text-[14px] font-semibold fine-only:min-h-9 ";
 
-/** OnlineOffer says what KLIPY will see before anything is asked of it: at once
- *  where there is nothing else to show (told), behind a button beside stickers. */
+/** OnlineOffer turns KLIPY on again and says what it sees: at once where there
+ *  is nothing else to show (told), behind a button beside stickers. */
 export function OnlineOffer({ klipy, told }: { klipy: Klipy; told?: boolean }) {
   const [asked, setAsked] = useState(!!told);
   const [why, setWhy] = useState("");
@@ -33,7 +33,7 @@ export function OnlineOffer({ klipy, told }: { klipy: Klipy; told?: boolean }) {
   );
   return (
     <div ref={read} role="group" tabIndex={-1} aria-label="Search online with KLIPY" className="mx-2 mb-1 shrink-0 rounded-xl bg-sunken p-3 text-left text-[14px] text-ink">
-      <p>KLIPY sees your IP address and searches. It can link what you view to your IP and use it for ads. Shared clips load on tap. Chat text stays private.</p>
+      <p>KLIPY sees your IP address, searches and the clips you view, and can use them for ads. Chat text stays private.</p>
       {why && <p role="alert" className="mt-1 font-semibold">{why}</p>}
       <div className="mt-2 flex flex-wrap gap-2">
         <button type="button" className={button + "bg-act text-act-ink"} onClick={(event) => {
@@ -41,7 +41,7 @@ export function OnlineOffer({ klipy, told }: { klipy: Klipy; told?: boolean }) {
           // press. Own it before this button disappears and the picker restores it.
           event.currentTarget.focus({preventScroll: true});
           try { klipy.consent(true); } catch (e) { setWhy(e instanceof Error ? e.message : String(e)); }
-        }}>Enable KLIPY</button>
+        }}>Turn on KLIPY</button>
         <button type="button" className={button + "stroke hover:bg-surface"} onClick={() => { setAsked(false); setWhy(""); requestAnimationFrame(() => open.current?.focus()); }}>Cancel</button>
       </div>
     </div>

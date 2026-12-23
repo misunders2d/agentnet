@@ -5,7 +5,8 @@
 //     preserving returned query parameters verbatim.
 //   - No proxy, no rehosting, no persistent media/URL cache, no ad endpoints,
 //     no customer_id or user telemetry, no keys embedded here.
-//   - Per-device opt-in consent defaults off; revoking immediately aborts
+//   - On by default where the relay has a key (owner, 2026-12-23): GIFs show
+//     without a click. A person can turn it off per device, which aborts
 //     in-flight work, discards results, invalidates issued item handles, and
 //     notifies subscribers (including cross-window localStorage updates).
 
@@ -213,7 +214,7 @@ export function createKlipy(clientKey = '', deps = {}) {
   function readStoredConsent() {
     if (!configured || !storage || blocked || deps.signal?.aborted) return false;
     try {
-      return storage.getItem(CONSENT_KEY) === '1';
+      return storage.getItem(CONSENT_KEY) !== '0'; // on until this person turns it off
     } catch {
       return false;
     }
@@ -288,10 +289,9 @@ export function createKlipy(clientKey = '', deps = {}) {
       return;
     }
     try {
-      storage?.removeItem(CONSENT_KEY);
+      storage?.setItem(CONSENT_KEY, '0');
     } catch {
-      blocked = true;
-      try { storage?.setItem(CONSENT_KEY, '0'); } catch { /* This visit stays off. */ }
+      blocked = true; // This visit stays off.
     }
     revokeActive();
     lastEnabled = false;

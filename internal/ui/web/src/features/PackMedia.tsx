@@ -1,6 +1,6 @@
-// The package supplies local stickers. The opt-in client resolves an exact
+// The package supplies local stickers. The relay's client resolves an exact
 // provider ID for an online item. A message never supplies a fetch URL.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { IconStar, IconStarFilled, IconX } from "@tabler/icons-react";
 import { AnimatedImage } from "./AnimatedImage";
 import { useApp } from "../context";
@@ -79,27 +79,42 @@ export function PackMedia(props: PackProps) {
 function SharedClip(props: PackProps) {
   const { klipy, on } = useKlipy();
   if (!on) return <span className="block rounded-lg bg-ink/[.06] p-3 text-sm">
-    {mediaLabel(props.item)}<span className="block text-text-2">{klipy ? "KLIPY is off on this device. Enable it in the picker to view." : "Online media is off for this workspace."}</span>
+    {mediaLabel(props.item)}<span className="block text-text-2">{klipy ? "KLIPY is off on this device. Turn it on in the picker to view." : "Online media is off for this workspace."}</span>
   </span>;
   return <Picture {...props} klipy={klipy} />;
 }
 
 function Picture({ item, small, sending, klipy }: PackProps & { klipy?: Klipy }) {
-  // Only previews chosen here load at once. Entering a chat or scrolling
-  // through history must not disclose which clips the reader has seen.
-  const [attempt, setAttempt] = useState(small || sending || !klipy ? 1 : 0);
-  const {url, credit} = usePackPicture(attempt ? item : undefined, klipy, attempt);
+  // A clip shows without a click (owner, 2026-12-23). An online one is asked
+  // for as it comes near view, so a long history doesn't fetch every clip.
+  const [attempt, setAttempt] = useState(1);
+  const [near, setNear] = useState(!!small || !!sending || !klipy);
+  const frame = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (near) return;
+    const io = new IntersectionObserver((seen) => { if (seen[seen.length - 1].isIntersecting) setNear(true); }, { rootMargin: "200px" });
+    io.observe(frame.current!);
+    return () => io.disconnect();
+  }, [near]);
+  const {url, credit} = usePackPicture(near ? item : undefined, klipy, attempt);
+  const failed = url === null;
+  useEffect(() => { // back online: try again without a click
+    if (!failed || !klipy) return;
+    const again = () => setAttempt((n) => n + 1);
+    addEventListener("online", again);
+    return () => removeEventListener("online", again);
+  }, [failed, klipy]);
   const gif = item.kind === "gif", side = small ? 96 : gif ? 256 : 144;
   const ratio = gif ? (item.width || 4) / (item.height || 3) : 1;
   const box = { width: Math.round(Math.min(side, side * ratio)), aspectRatio: String(ratio) };
-  return <span className="group/media relative block max-w-full" style={box}>
-    {(!attempt || url === null) && (
+  return <span ref={frame} className="group/media relative block max-w-full" style={box}>
+    {failed && (
       <button type="button" onClick={(e) => { e.stopPropagation(); setAttempt((n) => n + 1); }}
         className="grid size-full max-w-full place-items-center overflow-hidden rounded-xl bg-ink/[.06] p-2 text-center text-[14px] font-semibold">
-        <span className="min-w-0 max-w-full"><span className="block truncate">{attempt && klipy ? "Couldn’t load from KLIPY" : mediaLabel(item)}</span><span className="block font-normal underline">{attempt ? "Show again" : "Load from KLIPY"}</span></span>
+        <span className="min-w-0 max-w-full"><span className="block truncate">{klipy ? "Couldn’t load from KLIPY" : mediaLabel(item)}</span><span className="block font-normal underline">Show again</span></span>
       </button>
     )}
-    {!!attempt && url === undefined && klipy && <span role="status" className="grid size-full place-items-center rounded-xl bg-ink/[.06] text-sm">Loading…</span>}
+    {url === undefined && klipy && <span role="status" className="grid size-full place-items-center rounded-xl bg-ink/[.06] text-sm">Loading…</span>}
     {url && <AnimatedImage src={url} alt={item.name + (gif ? " GIF" : " sticker")} animated={moves(item)} kind="sticker" className="size-full" mediaClassName="block size-full object-contain" />}
     {url && klipy && <ProviderCredit credit={credit} />}
     {!small && url && <Favorite item={item} overlay />}

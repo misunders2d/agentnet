@@ -500,8 +500,8 @@ runs as a non-root user; keep the data volume writable by that user.
 
 **Online GIFs and stickers are off by default.** Each relay operator can
 [enable KLIPY for their members](docs/revival/INSTALL.md#optional-online-gifs-and-stickers)
-with their own client key. Members need no account or key. Each device asks
-before contacting KLIPY. Bundled stickers and encrypted file attachments
+with their own client key. Members need no account or key. GIFs then show in
+chats without a click; a member can turn KLIPY off on a device. Bundled stickers and encrypted file attachments
 work without the integration.
 
 For an existing deployment, preserve its configured data volume, sign-in

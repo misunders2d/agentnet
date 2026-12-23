@@ -187,7 +187,7 @@ function MediaPane({ instant, kind, live, klipy, on, label, search, onSearch, on
           <section key={s.title} aria-label={s.title}>
             <div className="flex items-center gap-2 px-1 pt-1.5 pb-1 text-[14px] text-muted">
               <h3 className="min-w-0 flex-1 truncate font-semibold">{s.title}</h3>
-              {s.online && <button type="button" onClick={() => klipy!.consent(false)} className="min-h-11 shrink-0 px-1 underline hover:text-ink fine-only:min-h-8">Turn off KLIPY</button>}
+              {s.online && <button type="button" onClick={() => klipy!.consent(false)} title="KLIPY sees your IP address, searches and the clips you view" className="min-h-11 shrink-0 px-1 underline hover:text-ink fine-only:min-h-8">Turn off KLIPY</button>}
             </div>
             <div className={gif ? "flex flex-wrap gap-[3px]" : "grid grid-cols-[repeat(auto-fill,minmax(4rem,1fr))] gap-1"}>
               {s.items.map((item, i) => {
