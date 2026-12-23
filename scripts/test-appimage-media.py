@@ -7,7 +7,8 @@ media libraries. Only the bundled backend is replaced, by one that opens a test
 page. The page uses the built Comic video module. The clip has one sound
 channel: WebKitGTK 2.50 then copies decoded sound in the way that killed the
 page (linux.rs, SLICE_ALLOCATOR). Preparing comes first, before anything else on
-the page has used media.
+the page has used media. Then it plays what phones and other apps send: H.264,
+HEVC, AV1 and VP9, whole and fragmented, recognised as the app recognises them.
 """
 
 import argparse
@@ -25,7 +26,18 @@ import time
 from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parent.parent
-STEPS = ("prepared", "previewed", "played", "done")
+FRAGMENTED = ("-movflags", "frag_keyframe+empty_moov+default_base_moof")
+FORMATS = {
+    "h264.mp4": ("-c:v", "libx264", "-c:a", "aac"),
+    "h264-fragmented.mp4": ("-c:v", "libx264", "-c:a", "aac", *FRAGMENTED),
+    "hevc.mp4": ("-c:v", "libx265", "-x265-params", "log-level=none", "-tag:v", "hvc1", "-c:a", "aac"),
+    "hevc-fragmented.mp4": ("-c:v", "libx265", "-x265-params", "log-level=none", "-tag:v", "hvc1", "-c:a", "aac", *FRAGMENTED),
+    "av1.mp4": ("-c:v", "libaom-av1", "-cpu-used", "8", "-c:a", "aac"),
+    # The brands an Android phone's clip had.
+    "av1-fragmented.mp4": ("-c:v", "libaom-av1", "-cpu-used", "8", "-c:a", "aac", "-brand", "iso6", *FRAGMENTED),
+    "vp9.webm": ("-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-c:a", "libopus"),
+}
+STEPS = ("prepared", "previewed", "played", *("played " + name for name in FORMATS), "done")
 PAGE = """<!doctype html><title>AgentNet media check</title><script type="module">
 const say = m => fetch("/say?" + encodeURIComponent(m), {method: "POST", cache: "no-store"});
 const until = (v, name) => new Promise((ok, no) => { v["on" + name] = ok; v.onerror = () => no(Error("video error " + v.error?.message)); });
@@ -43,6 +55,20 @@ try {
     await until(v, "loadeddata");
     if (step === "played") { const end = until(v, "ended"); await v.play(); await end; }
     await say(step);
+    v.remove();
+  }
+  const {sniffVideo} = await import("/pictures.mjs");
+  for (const name of %s) {
+    const bytes = new Uint8Array(await (await fetch("/clips/" + name)).arrayBuffer()), type = sniffVideo(bytes);
+    if (!type) throw Error(name + " is not recognised as a video");
+    const v = document.createElement("video");
+    v.muted = true; v.src = URL.createObjectURL(new Blob([bytes], {type}));
+    document.body.append(v);
+    const end = until(v, "ended").catch(e => { throw Error(name + ": " + e.message); });
+    await Promise.all([v.play(), end]);
+    if (v.videoWidth !== 320 || v.currentTime < .9) throw Error(name + " showed " + v.videoWidth + " px until " + v.currentTime + " s");
+    await say("played " + name);
+    v.remove();
   }
   await say("done");
 } catch (e) { await say("failed: " + e); }
@@ -71,6 +97,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.reply(self.page, "text/html")
         elif self.path == "/clip.mp4":
             self.reply(self.clip.read_bytes(), "video/mp4")
+        elif self.path == "/pictures.mjs":
+            self.reply((ROOT / "internal/ui/static/pictures.mjs").read_bytes(), "text/javascript")
+        elif self.path.removeprefix("/clips/") in FORMATS:
+            self.reply((self.clip.parent / self.path.removeprefix("/clips/")).read_bytes(), "application/octet-stream")
         else:
             super().do_GET()
 
@@ -88,6 +118,9 @@ def check(appdir):
         subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=640x480:rate=30,noise=alls=20:allf=t",
                         "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100", "-t", "3", "-c:v", "libx264", "-preset", "ultrafast",
                         "-b:v", "6M", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ac", "1", str(clip)], check=True, timeout=60)
+        for name, codec in FORMATS.items():
+            subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=15", "-f", "lavfi",
+                            "-i", "sine=frequency=440:sample_rate=48000", "-t", "1", "-pix_fmt", "yuv420p", *codec, str(root / name)], check=True, timeout=60)
         # A copy of the tree by links; WebKit finds its helpers from there.
         app = root / "app"
         shutil.copytree(appdir, app, copy_function=os.link if os.stat(appdir).st_dev == os.stat(root).st_dev else shutil.copy2, symlinks=True)
@@ -99,7 +132,7 @@ def check(appdir):
                 print(message, flush=True)
                 steps.append(message)
 
-        page = (PAGE % ("/" + str(video.relative_to(comic)))).encode()
+        page = (PAGE % ("/" + str(video.relative_to(comic)), json.dumps(list(FORMATS)))).encode()
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(
             Handler, directory=str(comic), page=page, clip=clip, said=said))
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -140,7 +173,7 @@ def check(appdir):
             text = (root / "app.log").read_text(errors="replace")
             print("\n".join(line for line in text.splitlines() if "portal" not in line and "dbus" not in line)[-3000:])
             raise SystemExit("FAIL: " + (", ".join(steps) or "the page never opened"))
-    print("PASS: the packaged app prepared, previewed and played a video in one living page")
+    print("PASS: the packaged app prepared, previewed and played videos in one living page")
 
 
 def main():

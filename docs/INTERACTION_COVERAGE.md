@@ -25,6 +25,21 @@ Mbit/s could make a small clip larger and then throw the work away.
 build: prepare first, then preview, then play to the end, in one living page.
 It fails on v0.11.36. Not covered: a real GPU session and audible output.
 
+The rate rule follows Telegram for Android (`MediaController.makeVideoBitrate`,
+DrKLO/Telegram 4a0740dc): the target is a share of the original's rate, under a
+cap. The 70% share and the early refusal are AgentNet's.
+
+### Videos from phones
+
+An Android phone's clip (AV1 and AAC, fragmented, brands iso6, av01, dash) was
+offered only as a file on every platform: `sniffVideo` knew six brands. It now
+reads the file's index and accepts any MP4-family file that lists a picture
+track, leaving the codec to the player. HEIC and AVIF pictures and M4A sound
+are still refused (`video_container_check.mjs`). In the packaged Linux app that
+clip is recognised, makes its still picture, and plays all 14.9 s; no other
+decoder or conversion was needed. The packaged check also plays H.264, HEVC and
+AV1, each whole and fragmented, and VP9 to their ends.
+
 ## The page stays still, December 22, 2026 (v0.11.36)
 
 The owner opened Settings → Appearance in the v0.11.35 desktop app and half

@@ -2,19 +2,37 @@
 export const MaxPictureBytes = 65536;
 export const MaxPicturePixels = 256;
 // Container hints only; the native media decoder still decides codec support.
-// Inspect at most one small ftyp box, never scan an attachment's full contents.
+// An MP4 family file is a video when its index (moov) lists a picture track,
+// whatever brands it names: phones write iso6, av01, dash and others. Only box
+// headers on the way to each track's handler are read, never the media. Sound
+// alone plays too, except in files that call themselves M4A/M4B; HEIC and AVIF
+// pictures have no index, and their sequences' handler is "pict".
 export function sniffVideo(b) {
   if (!(b instanceof Uint8Array)) return "";
   const at = (i,s) => [...s].every((c,j) => b[i+j] === c.charCodeAt(0));
   if (b.length >= 4 && b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) return "video/webm";
   if (b.length >= 4 && at(0,"OggS")) return "video/ogg";
   if (b.length < 16 || !at(4,"ftyp")) return "";
-  const n = new DataView(b.buffer,b.byteOffset,b.byteLength).getUint32(0);
+  const view = new DataView(b.buffer,b.byteOffset,b.byteLength), n = view.getUint32(0);
   if (n < 16 || n > 1024 || n > b.length || n % 4) return "";
-  const brands = [8];
-  for (let i=16;i+4<=n;i+=4) brands.push(i);
-  if (brands.some(i => at(i,"qt  "))) return "video/quicktime";
-  return brands.some(i => ["isom","iso2","mp41","mp42","avc1","M4V "].some(s => at(i,s))) ? "video/mp4" : "";
+  // The boxes of one type directly inside from..to, as [start, end] of their contents.
+  const boxes = (type,from,to) => {
+    const out = [];
+    for (let i=from, size, head; i+8<=to; i+=size) {
+      size = view.getUint32(i); head = 8;
+      if (size === 1 && i+16<=to) { size = Number(view.getBigUint64(i+8)); head = 16; }
+      else if (size === 0) size = to-i;
+      if (size < head || size > to-i) break;
+      if (at(i+4,type)) out.push([i+head,i+size]);
+    }
+    return out;
+  };
+  const inside = (type,parents) => parents.flatMap(([from,to]) => boxes(type,from,to));
+  const handlers = inside("hdlr",inside("mdia",inside("trak",boxes("moov",n,b.length)))).filter(([from,to]) => to-from >= 12);
+  const has = kind => handlers.some(([from]) => at(from+8,kind));
+  if (!has("vide") && (!has("soun") || at(8,"M4A ") || at(8,"M4B "))) return "";
+  for (let i=8;i+4<=n;i+=i===8?8:4) if (at(i,"qt  ")) return "video/quicktime";
+  return "video/mp4";
 }
 // MEL-845: WAV, or MP3 by ID3 tag or a valid MPEG layer III frame header
 // (WHATWG mimesniff "mp3 without ID3": no reserved version, bitrate or rate).
