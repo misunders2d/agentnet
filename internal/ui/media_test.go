@@ -278,7 +278,7 @@ func TestLocalVideoPreparationLongDuration(t *testing.T) {
 	input, output := filepath.Join(dir, "long-source.mp4"), filepath.Join(dir, "long-prepared.mp4")
 	// Encode 900 small frames without a real-time input clock. The clip's actual
 	// three-minute duration exercises the duration-based output budget cheaply.
-	makeSource := exec.CommandContext(ctx, ffmpeg, "-nostdin", "-v", "error", "-cpucount", "2", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=5", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "180", "-c:v", "libx264", "-threads", "2", "-preset", "ultrafast", "-crf", "10", "-c:a", "aac", "-b:a", "128k", "-shortest", input)
+	makeSource := exec.CommandContext(ctx, ffmpeg, "-nostdin", "-v", "error", "-cpucount", "2", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=5,noise=alls=40:allf=t", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "180", "-c:v", "libx264", "-threads", "2", "-preset", "ultrafast", "-crf", "10", "-c:a", "aac", "-b:a", "128k", "-shortest", input)
 	if out, err := makeSource.CombinedOutput(); err != nil {
 		t.Fatalf("long source: %v %s", err, out)
 	}
@@ -360,16 +360,20 @@ func TestMediaBitrateBudget(t *testing.T) {
 	for _, tc := range []struct {
 		duration  float64
 		audio     bool
-		cap, want int64
+		size, cap int64
+		want      int64
 		fits      bool
 	}{
-		{1.5, true, maxMediaOutput, 2500000, true}, {120, true, maxMediaOutput, 1885265, true},
-		{300, true, maxMediaOutput, 677306, true}, {300, false, maxMediaOutput, 805306, true},
-		{301, true, maxMediaOutput, 0, false}, {300, true, 1 << 20, 0, false}, {0, false, maxMediaOutput, 0, false},
+		{1.5, true, 1 << 30, maxMediaOutput, 2500000, true}, {120, true, 1 << 30, maxMediaOutput, 1885265, true},
+		{300, true, 1 << 30, maxMediaOutput, 677306, true}, {300, false, 1 << 30, maxMediaOutput, 805306, true},
+		{301, true, 1 << 30, maxMediaOutput, 0, false}, {300, true, 1 << 30, 1 << 20, 0, false}, {0, false, 1 << 30, maxMediaOutput, 0, false},
+		// Below the source's own rate; nothing to gain just under the floor.
+		{15, true, 2900000, maxMediaOutput, 954666, true}, {15, true, 2083930, maxMediaOutput, 650000, true},
+		{15, true, 2083900, maxMediaOutput, 0, true}, {15, false, 1741080, maxMediaOutput, 650003, true}, {15, false, 1741000, maxMediaOutput, 0, true},
 	} {
-		got, fits := mediaBitrate(tc.duration, tc.audio, tc.cap)
+		got, fits := mediaBitrate(tc.duration, tc.audio, tc.size, tc.cap)
 		if got != tc.want || fits != tc.fits {
-			t.Errorf("duration=%v audio=%v cap=%d: %d/%v want %d/%v", tc.duration, tc.audio, tc.cap, got, fits, tc.want, tc.fits)
+			t.Errorf("duration=%v audio=%v size=%d cap=%d: %d/%v want %d/%v", tc.duration, tc.audio, tc.size, tc.cap, got, fits, tc.want, tc.fits)
 		}
 	}
 	// The browser executes the same long-duration fixtures using its actual TS.

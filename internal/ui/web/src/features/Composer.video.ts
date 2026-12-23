@@ -9,6 +9,10 @@ const MAX_OUTPUT = 32 * 1024 * 1024;
 
 export async function compressVideo(file: File, signal: AbortSignal, progress: (n: number) => void): Promise<File> {
   signal.throwIfAborted();
+  // The Linux app's WebKit registers its codecs from worker threads. If nothing
+  // on the page has used media yet, those threads race GStreamer's start and
+  // abort the page. Asking a media element starts it here first.
+  if (typeof document !== "undefined") document.createElement("video").canPlayType("video/mp4");
   const input = new Input({ source: new BlobSource(file, { maxCacheSize: 8 * 1024 * 1024 }), formats: [MP4, WEBM, MATROSKA] });
   let conversion: Conversion | undefined;
   let timedOut = false;
@@ -22,7 +26,8 @@ export async function compressVideo(file: File, signal: AbortSignal, progress: (
     if (!video || video.displayWidth <= 0 || video.displayHeight <= 0 || video.displayWidth > 4096 || video.displayHeight > 4096 || video.displayWidth * video.displayHeight > 3840 * 2160) throw Error("This video's dimensions exceed the preparation limit.");
     const duration = await input.computeDuration();
     if (!(duration > 0 && duration <= 300)) throw Error("Video preparation supports clips up to five minutes.");
-    const bitrate = videoBitrate(duration, !!audio, MAX_OUTPUT);
+    const bitrate = videoBitrate(duration, !!audio, file.size, MAX_OUTPUT);
+    if (bitrate === 0) return file;
     if (!bitrate) throw Error("This video's duration cannot fit the output limit at usable quality. Send the original file.");
     const stats = await video.computePacketStats(100);
     const frameRate = Math.min(30, stats.averagePacketRate || 30);

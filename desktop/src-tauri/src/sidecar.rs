@@ -76,13 +76,18 @@ pub fn app_exe(appimage: Option<OsString>, current: &Path) -> OsString {
 /// The environment the program gets: an AppImage's runtime points library
 /// and data variables into its mount, which the person's coding agents,
 /// started by the program, must not inherit. Variables naming appdir are
-/// dropped; list variables keep their other entries.
+/// dropped; list variables keep their other entries. The allocator setting
+/// for the app's own web pages (linux::configure_media) is dropped too.
 pub fn clean_env(vars: impl Iterator<Item = (OsString, OsString)>, appdir: Option<&str>) -> Vec<(OsString, Option<OsString>)> {
-    let Some(appdir) = appdir.filter(|d| !d.is_empty()) else {
-        return Vec::new();
-    };
+    let appdir = appdir.filter(|d| !d.is_empty());
     let mut out = Vec::new();
     for (k, v) in vars {
+        #[cfg(target_os = "linux")]
+        if k == crate::linux::SLICE_ALLOCATOR.0 && v == crate::linux::SLICE_ALLOCATOR.1 {
+            out.push((k, None));
+            continue;
+        }
+        let Some(appdir) = appdir else { continue };
         let value = v.to_string_lossy().to_string();
         if !value.contains(appdir) {
             continue;
@@ -335,6 +340,15 @@ mod tests {
             ]
         );
         assert!(clean_env(std::iter::empty(), None).is_empty());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn page_allocator_setting_is_not_inherited() {
+        let set = |v: &str| vec![(OsString::from("G_SLICE"), OsString::from(v))].into_iter();
+        assert_eq!(clean_env(set("always-malloc"), Some("/tmp/.mount_AgentXYZ")), vec![(OsString::from("G_SLICE"), None)]);
+        assert_eq!(clean_env(set("always-malloc"), None), vec![(OsString::from("G_SLICE"), None)]);
+        assert!(clean_env(set("debug-blocks"), None).is_empty(), "the person's own setting stays");
     }
 
     #[test]

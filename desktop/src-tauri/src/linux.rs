@@ -11,10 +11,21 @@ use std::path::{Path, PathBuf};
 
 const ICON: &[u8] = include_bytes!("../icons/128x128.png");
 
+/// Ubuntu 22.04's WebKitGTK 2.50 releases a block of GLib's slice allocator
+/// with free() when a page copies decoded sound, as preparing a video does.
+/// Before GLib 2.76 that corrupts the heap and kills the page. Slices taken
+/// from malloc make it correct; newer GLib always does so and ignores this.
+/// WebKit's page process inherits it; sidecar::clean_env drops it for others.
+/// Fixed upstream in https://bugs.webkit.org/show_bug.cgi?id=329665.
+pub const SLICE_ALLOCATOR: (&str, &str) = ("G_SLICE", "always-malloc");
+
 /// linuxdeploy disables scanner reuse. That launches a helper for every
 /// plugin on the first Play. Restore GStreamer's default for this bundle
 /// only, before WebKit starts. Keep its scanner and plugin paths intact.
 pub fn configure_media() {
+    if std::env::var_os(SLICE_ALLOCATOR.0).is_none() {
+        std::env::set_var(SLICE_ALLOCATOR.0, SLICE_ALLOCATOR.1);
+    }
     let Some(root) = std::env::var_os("APPDIR") else { return };
     let scanner = Path::new(&root).join("usr/lib/gstreamer1.0/gstreamer-1.0/gst-plugin-scanner");
     if scanner.is_absolute()

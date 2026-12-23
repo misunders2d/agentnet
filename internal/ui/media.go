@@ -28,19 +28,26 @@ const maxMediaOutput = 32 << 20
 const mediaDeadline = 2 * time.Minute
 
 // Keep this budget identical to web/src/features/Composer.media-budget.ts.
-func mediaBitrate(duration float64, audio bool, cap int64) (int64, bool) {
+// The target stays below the source's own rate, since only a result at least
+// 20% smaller is used; (0, true) means the original is the better file.
+func mediaBitrate(duration float64, audio bool, size, cap int64) (int64, bool) {
 	if !(duration > 0 && duration <= 300) || cap <= 0 {
 		return 0, false
 	}
 	budget := math.Floor(float64(cap) * 8 * .9 / duration)
+	smaller := math.Floor(float64(size) * 8 * .7 / duration)
 	if audio {
 		budget -= 128000
+		smaller -= 128000
 	}
 	budget = math.Min(2500000, budget)
 	if budget < 650000 {
 		return 0, false
 	}
-	return int64(budget), true
+	if smaller < 650000 {
+		return 0, true
+	}
+	return int64(math.Min(budget, smaller)), true
 }
 
 // Shared across local memberships: one preparation at a time per process.
@@ -191,9 +198,16 @@ func transcodeVideo(ctx context.Context, ffmpeg, ffprobe, input, output string, 
 	if !video {
 		return errors.New("This file has no supported video track. Send the original file.")
 	}
-	bitrate, fits := mediaBitrate(duration, audio, limit)
+	source, err := os.Stat(input)
+	if err != nil {
+		return errors.New("Could not read this video. Send the original file.")
+	}
+	bitrate, fits := mediaBitrate(duration, audio, source.Size(), limit)
 	if !fits {
 		return errors.New("This video's duration cannot fit the output limit at usable quality. Send the original file.")
+	}
+	if bitrate == 0 {
+		return errors.New("This video cannot get at least 20% smaller. Send the original file.")
 	}
 	filter := fmt.Sprintf("scale=w='min(1280,iw)':h='min(1280,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,fps=%g", rate)
 	cmd := exec.CommandContext(ctx, ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-cpucount", "2", "-threads", "2", "-filter_threads", "1", "-filter_complex_threads", "1", "-protocol_whitelist", "file", "-format_whitelist", "mov,matroska,webm", "-i", input,

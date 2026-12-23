@@ -2,7 +2,9 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const web=createRequire(path.resolve(__dirname,'../web/package.json'));
 const load=(file)=>{const m={exports:{}};new Function('module','exports',web('esbuild').transformSync(fs.readFileSync(path.resolve(__dirname,'../web/src/features',file),'utf8'),{loader:'ts',format:'cjs',target:'es2022'}).code)(m,m.exports);return m.exports;};
 const{videoBitrate}=load('Composer.media-budget.ts');
-for(const[d,a,cap,rate]of[[1.5,true,33554432,2500000],[120,true,33554432,1885265],[300,true,33554432,677306],[300,false,33554432,805306],[301,true,33554432,null],[300,true,1048576,null],[0,false,33554432,null],[NaN,true,33554432,null]])assert.equal(videoBitrate(d,a,cap),rate);
+const cap=33554432,big=1073741824;
+for(const[d,a,size,max,rate]of[[1.5,true,big,cap,2500000],[120,true,big,cap,1885265],[300,true,big,cap,677306],[300,false,big,cap,805306],[301,true,big,cap,null],[300,true,big,1048576,null],[0,false,big,cap,null],[NaN,true,big,cap,null],
+ [15,true,2900000,cap,954666],[15,true,2083930,cap,650000],[15,true,2083900,cap,0],[15,false,1741080,cap,650003],[15,false,1741000,cap,0]])assert.equal(videoBitrate(d,a,size,max),rate,[d,a,size,max].join());
 const{sendFailure}=load('Message.send-error.ts');
 for(const code of['relay_quota','file_too_large','relay_disk_full','local_disk_full','network_unavailable']){const m=sendFailure('send_error:'+code+': Exact producer reason.',false);assert.equal(m.code,code);assert(m.reason&&m.action&&!m.reason.includes('send_error:'));}
 assert.equal(sendFailure('quota full',true),null);assert.equal(sendFailure('send_error:unknown: fail',true),null);

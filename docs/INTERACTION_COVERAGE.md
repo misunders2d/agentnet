@@ -1,5 +1,30 @@
 # Next-release interaction coverage and responsiveness
 
+## Smaller video in the Linux app, December 23, 2026
+
+The owner pressed "Smaller video" on a 2.7 MB clip in the v0.11.36 Linux app:
+"Preparing on this device…" stood still and the window turned grey. The page
+process had aborted. Ubuntu 22.04's WebKitGTK 2.50.4, which the AppImage
+bundles, releases a GLib slice with `free()` in `AudioData.copyTo()` (fixed
+upstream in WebKit bug 329665, October 31, 2026); with GLib before 2.76 that
+corrupts the heap. It needs a clip whose sound is copied without conversion:
+one sound channel, or a first block that is trimmed, as in his clip. An
+ordinary stereo ffmpeg clip never does that, so the earlier checks passed.
+
+`linux::configure_media` now sets `G_SLICE=always-malloc` for the page. In the
+packaged v0.11.36, his clip died in 4 of 4 runs without it and finished in 4 of
+4 with it. A second abort, when preparing was the first media use on a page
+(3 of 3), is gone since a media element starts GStreamer first (3 of 3).
+
+A result is used only when it is at least 20% smaller. The target rate now
+stays at 70% of the source's, and a clip that cannot get there at usable
+quality keeps its original at once, before any codec starts. The old fixed 2.5
+Mbit/s could make a small clip larger and then throw the work away.
+
+`scripts/test-appimage-media.py` runs the real packaged app on every Linux
+build: prepare first, then preview, then play to the end, in one living page.
+It fails on v0.11.36. Not covered: a real GPU session and audible output.
+
 ## The page stays still, December 22, 2026 (v0.11.36)
 
 The owner opened Settings → Appearance in the v0.11.35 desktop app and half
