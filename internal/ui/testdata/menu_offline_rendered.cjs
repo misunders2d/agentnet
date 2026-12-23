@@ -66,6 +66,7 @@ const output=()=>{if(evidence){fs.mkdirSync(evidence,{recursive:true});fs.writeF
   if(viewport.width===640&&admin)await shot('menu-640-'+theme+'-bottom');
   await page.keyboard.press('Home');for(let i=0;i<labels.length;i++){const active=await page.evaluate(()=>fixture.root.getRootNode().activeElement?.textContent);assert.equal(active.trim(),labels[i].trim(),'keyboard reaches each exact item');assert(inView(await fit(items.nth(i))));if(i<labels.length-1)await page.keyboard.press('ArrowDown');}
   await page.keyboard.press('End');await page.keyboard.press('Enter');await page.getByRole('alertdialog').waitFor();await page.getByRole('button',{name:'Keep it',exact:true}).click();await page.getByRole('alertdialog').waitFor({state:'detached'});
+  await menu.waitFor({state:'detached'}); // the closing menu's items are no longer there to be picked
   await page.getByRole('button',{name:'More',exact:true}).click();await page.getByRole('menuitem',{name:'Leave group…',exact:true}).scrollIntoViewIfNeeded();await page.getByRole('menuitem',{name:'Leave group…',exact:true}).click();await page.getByRole('dialog').waitFor();await page.getByRole('button',{name:'Cancel',exact:true}).click();await page.getByRole('dialog').waitFor({state:'detached'});
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth||document.documentElement.scrollHeight>innerHeight),false,'view does not scroll outside its frame');
  }
