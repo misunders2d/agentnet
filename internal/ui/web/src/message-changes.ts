@@ -38,14 +38,30 @@ export const messageVersion = (m: Message) => JSON.stringify([
   queuedRev(m),
   messageFiles(m).map((f) => [f.name, f.size]),
 ]);
+// The exact copy of client.SafeName, from wire.mjs, which a skin bundle cannot
+// import; early-actions.test.mjs keeps the two the same.
+const utf8 = new TextEncoder();
+const windowsReserved = new Set(["CON", "PRN", "AUX", "NUL", ...[1, 2, 3, 4, 5, 6, 7, 8, 9].flatMap((n) => ["COM" + n, "LPT" + n])]);
+const unsafeNameChar = /[\p{Cc}\p{Cf}]/u;
+export function safeName(name: string): string {
+  let s = [...String(name)].map((c) => { const cp = c.codePointAt(0); return (unsafeNameChar.test(c) && cp !== 0x200c && cp !== 0x200d) || '/\\:*?"<>|'.includes(c) ? "_" : c; }).join("");
+  s = s.replace(/^[ .]+|[ .]+$/g, "");
+  if (!s) return "attachment";
+  if (windowsReserved.has(s.split(".")[0].toUpperCase())) s = "_" + s;
+  const dot = s.lastIndexOf(".");
+  let stem = s, ext = "";
+  if (dot > 0 && utf8.encode(s.slice(dot)).length <= 32) [stem, ext] = [s.slice(0, dot), s.slice(dot)];
+  const extBytes = utf8.encode(ext).length;
+  while (utf8.encode(stem).length + extBytes > 200) stem = [...stem].slice(0, -1).join("");
+  return stem + ext;
+}
 // contentVersion: what the message says, whatever its stage of sending. A person
 // can edit at every stage, so going out (_local -> queued_send -> stored) keeps
 // it, and only an edit or deletion moves it. The queue's revision is left out:
-// it also counts send attempts. Storing cleans file names ("10:30.png"), which
-// never touches their letters and digits.
+// it also counts send attempts. File names compare as storing cleans them.
 export const contentVersion = (m: Message) => JSON.stringify([
   logicalID(m), m.dir, m.from, m.body, m.revision || 0, m.revision_key || "", !!m.edited, m.edited ? m.text || "" : "", !!m.deleted,
-  messageFiles(m).map((f) => [f.name.replace(/[^\p{L}\p{N}]/gu, "").slice(0, 40), f.size]),
+  messageFiles(m).map((f) => [safeName(f.name), f.size]),
 ]);
 export const messageMatches = (m: Message, c: T.ControlAction) => m.dir === c.dir && (m.id === c.id || m.dir === "out" && !!(m as T.DMMessage).lid && (m as T.DMMessage).lid === c.id);
 

@@ -3,7 +3,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { pendingSends } from "../../static/optimistic.mjs";
-import { changeConfirmed, contentVersion, logicalID, messageMatches, messageVersion, presentMessage } from "./message-changes.ts";
+import { changeConfirmed, contentVersion, logicalID, messageMatches, messageVersion, presentMessage, safeName } from "./message-changes.ts";
+import { safeName as storedName } from "../../static/wire.mjs";
 
 const lid = "a".repeat(32), stored = "b".repeat(32), conv = "c".repeat(64);
 const host = () => ({ workspace: { id: "early-" + Math.random() }, api: async () => ({}) });
@@ -94,12 +95,21 @@ test("going out never makes a message look changed; an edit always does", () => 
       ["deleted", { deleted: true }],
       ["edited while queued", { body: "Other" }],
       ["a file of the same size replaced while queued", file("b.png")],
+      ["a file renamed by one sign while queued", file("1030.png")],
       ["a file removed while queued", { attachments: [] }],
     ]) assert.notEqual(contentVersion({ ...m, ...change }), contentVersion(local), why);
   }
   const queued = stages[1];
   const p = { action: "edit", control: { conv, id: lid, dir: "out", text: "Hello" }, view: conv, original: messageVersion(queued), content: contentVersion(queued), status: "pending" };
   for (const m of stages) assert.equal(presentMessage(m, p).text, "Hello", "an edit waiting for its answer stays shown while the message goes out");
+});
+
+test("a file name compares exactly as storing cleans it", () => {
+  const long = "Звіт ".repeat(50);
+  for (const name of ["a-b.png", "ab.png", "10:30.png", " . ", "", "con.txt", "a\u202egpj.exe", "👨‍👩‍👧.png", long + "1.pdf", long + "2.pdf", "x".repeat(300)]) {
+    assert.equal(safeName(name), storedName(name), name);
+    assert.equal(safeName(storedName(name)), storedName(name), name);
+  }
 });
 
 // An edit or deletion made while its files are still staging rides with the
