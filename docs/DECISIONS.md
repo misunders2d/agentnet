@@ -1,5 +1,23 @@
 # AgentNet Revival — Architectural Decision Records & Linear Roadmap
 
+## 2026-12-23 — v0.11.37 release evidence
+
+Two exceptions, decided by the implementing agent with Astra and agy.
+
+One rerun of a failed job. On 20e0f6ec, windows-client (5) failed once in
+run 51322641390: `TestReconnectBacklogKeepsLiveMessagesForeground` took
+5226 ms on a runner whose idle median was 3.3 s (MEL-942). The release changes
+nothing in the client, Hub or protocol. The test then passed 4 of 4 on the
+candidate (run 51325471925) and 4 of 4 on v0.11.36 (run 51325476817). The
+agreed single rerun passed; a second failure would have held the release.
+Every other rerun was of a Mac job that GitHub never started.
+
+The video interaction check ran on another commit. Small clips are now sent as
+they are, so the check's own (10 and 22 KB) no longer reached the converter it
+is there to exercise. 5d748521 is 20e0f6ec plus larger test clips and nothing
+else; the desktop (Linux, Windows, macOS) and Android checks passed on it in
+run 51326039970. The release is tagged at 20e0f6ec; the clips follow it.
+
 ## 2026-12-23 — GIFs show by default (MEL-951)
 
 Sergey: "all gifs are shown by default". v0.11.35 and v0.11.36 kept KLIPY off
