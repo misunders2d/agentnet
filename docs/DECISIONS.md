@@ -1737,3 +1737,13 @@ Review findings declined for this release, with the reason:
 GitHub cancelled several macOS jobs before their first step because it had no
 free runner. Only jobs with no executed step were rerun. No failing test was
 rerun to get a pass.
+
+## December 23, 2026 — a Mac job GitHub never starts (v0.11.38)
+
+GitHub dropped `macos-client (0)` three times on 6718a508: no Mac was free for
+15 minutes, and no step ran. The whole `internal/client` package, of which that
+job is one half, then ran on the same commit on a `macos-15` machine
+([run 51397862996](https://github.com/misunders2d/agentnet/actions/runs/51397862996),
+passed in 1,413 s). That run counted for the dropped job. Every other check
+passed in the pull request's own run, and no failing test was rerun to get a
+pass.
