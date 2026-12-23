@@ -327,6 +327,11 @@ async function openEditFor(page, mid, mobile) {
   const row = page.locator(`[data-mid="${mid}"]`);
   await row.scrollIntoViewIfNeeded();
   if (mobile) {
+    // These steps save faster than their notices leave, and a pile of them can
+    // reach the message. Windows opens the menu on release at a whole pixel, so a
+    // click beside a notice's Dismiss button landed on that button.
+    await page.evaluate(() => { const { store } = window.fixture; for (const t of store.state.toasts) store.dismissToast(t.id); });
+    await page.locator("[data-status-popup]").first().waitFor({ state: "detached" });
     const bubble = row.locator("[data-message-bubble]");
     await bubble.click({ button: "right" });
     await page.getByRole("button", { name: "Edit" }).click();
