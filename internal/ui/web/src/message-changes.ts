@@ -58,10 +58,11 @@ export function safeName(name: string): string {
 // contentVersion: what the message says, whatever its stage of sending. A person
 // can edit at every stage, so going out (_local -> queued_send -> stored) keeps
 // it, and only an edit or deletion moves it. The queue's revision is left out:
-// it also counts send attempts. File names compare as storing cleans them.
+// it also counts send attempts. File names compare as storing cleans them:
+// twice, as cutting a long name can leave an end that the next cleaning trims.
 export const contentVersion = (m: Message) => JSON.stringify([
   logicalID(m), m.dir, m.from, m.body, m.revision || 0, m.revision_key || "", !!m.edited, m.edited ? m.text || "" : "", !!m.deleted,
-  messageFiles(m).map((f) => [safeName(f.name), f.size]),
+  messageFiles(m).map((f) => [safeName(safeName(f.name)), f.size]),
 ]);
 export const messageMatches = (m: Message, c: T.ControlAction) => m.dir === c.dir && (m.id === c.id || m.dir === "out" && !!(m as T.DMMessage).lid && (m as T.DMMessage).lid === c.id);
 

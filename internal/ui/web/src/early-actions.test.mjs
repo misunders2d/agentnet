@@ -106,9 +106,10 @@ test("going out never makes a message look changed; an edit always does", () => 
 
 test("a file name compares exactly as storing cleans it", () => {
   const long = "Звіт ".repeat(50);
-  for (const name of ["a-b.png", "ab.png", "10:30.png", " . ", "", "con.txt", "a\u202egpj.exe", "👨‍👩‍👧.png", long + "1.pdf", long + "2.pdf", "x".repeat(300)]) {
+  for (const name of ["a-b.png", "ab.png", "10:30.png", " . ", "", "con.txt", "a\u202egpj.exe", "👨‍👩‍👧.png", long + "1.pdf", long + "2.pdf", "x".repeat(300), "a".repeat(199) + " " + "b".repeat(10)]) {
     assert.equal(safeName(name), storedName(name), name);
-    assert.equal(safeName(storedName(name)), storedName(name), name);
+    const at = (n) => contentVersion(ordinary({ attachments: [{ index: 0, name: n, size: 8 }] }));
+    assert.equal(at(storedName(name)), at(name), name);
   }
 });
 
