@@ -1,5 +1,25 @@
 # Next-release interaction coverage and responsiveness
 
+## Editing a message at every stage of sending, December 23, 2026
+
+Owner: "I should be able to edit message at ANY stage." Since December 16
+(MEL-913) an open editor refused Save, saying the message had changed, when the
+message only went out: the version compared included the send queue's
+revision, which every attempt, hold and Retry also moves. The behavior is that
+of the December 11-12 entry below (Telegram, tdesktop); only the comparison
+changed. An editor and its draft now follow what the message says
+(`contentVersion`), in Comic and Office on every platform. Classic keeps its
+own, unaffected check.
+
+| Control or state | Immediate local feedback | Confirmed / failed | Check |
+| --- | --- | --- | --- |
+| Editor open while the message is attempted, held, retried and stored | Draft and Save stay | Save goes to the stored message with its revision | `early-actions.test.mjs`, step 13 of `TestEditAttachmentsRendered` (Comic and Office, 1440 and 390 px, Chromium) |
+| Message edited, deleted or its files changed elsewhere meanwhile | The editor warns and keeps the draft | Reload latest | the same |
+
+A file replaced from another window of the same device by one of the same name
+and exact size, while the message is still unsent, is not noticed. Native
+WebViews and physical devices were not checked by hand.
+
 ## Smaller video in the Linux app, December 23, 2026
 
 The owner pressed "Smaller video" on a 2.7 MB clip in the v0.11.36 Linux app:
