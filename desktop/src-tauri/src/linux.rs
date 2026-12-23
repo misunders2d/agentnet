@@ -23,9 +23,8 @@ pub const SLICE_ALLOCATOR: (&str, &str) = ("G_SLICE", "always-malloc");
 /// plugin on the first Play. Restore GStreamer's default for this bundle
 /// only, before WebKit starts. Keep its scanner and plugin paths intact.
 pub fn configure_media() {
-    if std::env::var_os(SLICE_ALLOCATOR.0).is_none() {
-        std::env::set_var(SLICE_ALLOCATOR.0, SLICE_ALLOCATOR.1);
-    }
+    // Over any other value: with one, preparing a video still kills the page.
+    std::env::set_var(SLICE_ALLOCATOR.0, SLICE_ALLOCATOR.1);
     let Some(root) = std::env::var_os("APPDIR") else { return };
     let scanner = Path::new(&root).join("usr/lib/gstreamer1.0/gstreamer-1.0/gst-plugin-scanner");
     if scanner.is_absolute()

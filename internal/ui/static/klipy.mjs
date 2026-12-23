@@ -23,6 +23,7 @@ const MAX_DIMENSION = 4096;
 const MAX_API_BYTES = 512 * 1024;
 const MAX_MEDIA_BYTES = 4 * 1024 * 1024;
 const MAX_SHOWN_BYTES = 24 * 1024 * 1024;
+const MAX_FOUND = 500;
 const DEFAULT_TIMEOUT_MS = 12_000;
 
 const KEY_RE = /^[A-Za-z0-9._-]{8,256}$/;
@@ -503,7 +504,11 @@ export function createKlipy(clientKey = '', deps = {}) {
           expectedMime: rendition.expectedMime,
           epoch: reqEpoch,
         }));
-        found.set(kind + '/' + slug, item);
+        const id = kind + '/' + slug, before = found.get(id);
+        if (shown.has(before)) { shown.set(item, shown.get(before)); shown.delete(before); } // found again: the same picture
+        found.delete(id);
+        found.set(id, item);
+        if (found.size > MAX_FOUND) found.delete(found.keys().next().value);
         out.push(item);
       }
     }

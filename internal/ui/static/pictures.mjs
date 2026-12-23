@@ -15,22 +15,25 @@ export function sniffVideo(b) {
   if (b.length < 16 || !at(4,"ftyp")) return "";
   const view = new DataView(b.buffer,b.byteOffset,b.byteLength), n = view.getUint32(0);
   if (n < 16 || n > 1024 || n > b.length || n % 4) return "";
-  // The boxes of one type directly inside from..to, as [start, end] of their contents.
-  const boxes = (type,from,to) => {
-    const out = [];
+  // Calls visit(start,end) with the contents of each box of a type directly
+  // inside from..to, keeping none, until one visit returns true.
+  const each = (type,from,to,visit) => {
     for (let i=from, size, head; i+8<=to; i+=size) {
       size = view.getUint32(i); head = 8;
       if (size === 1 && i+16<=to) { size = Number(view.getBigUint64(i+8)); head = 16; }
       else if (size === 0) size = to-i;
-      if (size < head || size > to-i) break;
-      if (at(i+4,type)) out.push([i+head,i+size]);
+      if (size < head || size > to-i) return false;
+      if (at(i+4,type) && visit(i+head,i+size)) return true;
     }
-    return out;
+    return false;
   };
-  const inside = (type,parents) => parents.flatMap(([from,to]) => boxes(type,from,to));
-  const handlers = inside("hdlr",inside("mdia",inside("trak",boxes("moov",n,b.length)))).filter(([from,to]) => to-from >= 12);
-  const has = kind => handlers.some(([from]) => at(from+8,kind));
-  if (!has("vide") && (!has("soun") || at(8,"M4A ") || at(8,"M4B "))) return "";
+  let sound = false, picture = false;
+  const film = each("moov",n,b.length,(f,t) => each("trak",f,t,(f,t) => each("mdia",f,t,(f,t) => each("hdlr",f,t,(f,t) => {
+    if (t-f < 12) return false;
+    sound ||= at(f+8,"soun"); picture ||= at(f+8,"pict");
+    return at(f+8,"vide");
+  }))));
+  if (!film && (!sound || picture || at(8,"M4A ") || at(8,"M4B "))) return "";
   for (let i=8;i+4<=n;i+=i===8?8:4) if (at(i,"qt  ")) return "video/quicktime";
   return "video/mp4";
 }

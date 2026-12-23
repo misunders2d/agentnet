@@ -678,6 +678,24 @@ test('clips seen on this page cost no more requests, within a bound, until KLIPY
   assert.equal(api, 11, 'a failed picture is looked up again');
 });
 
+test('a clip found again keeps its picture, and old finds are forgotten', async () => {
+  let api = 0, media = 0;
+  const k = createKlipy(MOCK_KEY, { storage: makeStorage(), events: makeEvents(), fetcher: async (url) => {
+    if (!url.startsWith('https://api.')) { media++; return new Response(WEBP_BYTES, { headers: { 'content-type': 'image/webp' } }); }
+    api++;
+    const page = +new URL(url).searchParams.get('page'), slugs = new URL(url).searchParams.get('slugs')?.split(',');
+    const data = slugs || (page === 1 ? ['clip'] : Array.from({ length: 24 }, (_, i) => 'p' + page + '-' + i));
+    return jsonResp({ result: true, data: { data: data.map(slug => klipyEntry({ slug })), has_next: true } });
+  } });
+  const first = await k.image((await k.search('gif', 'cat', 1)).items[0]);
+  await k.search('gif', 'cat', 1);
+  assert.equal(await k.image((await k.resolve('gif', ['clip']))[0]), first);
+  assert.deepEqual([api, media], [2, 1]);
+  for (let page = 2; page <= 23; page++) await k.search('gif', 'cat', page);
+  await k.resolve('gif', ['clip']);
+  assert.equal(api, 25, 'asked again after 500 newer finds');
+});
+
 test('a clip answered by its own name is never given to another request', async () => {
   const k = createKlipy(MOCK_KEY, { storage: makeStorage(), events: makeEvents(), fetcher: async () => jsonResp({ result: true, data: { data: [
     klipyEntry({ slug: 'cat', title: 'Cat' }), klipyEntry({ slug: 'cat-abcdefghij', title: 'Other' })] } }) });

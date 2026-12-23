@@ -18,7 +18,7 @@ assert.equal(sniffVideo(join(ftyp("mp42","isomqt  "),film)),"video/quicktime");
 assert.equal(sniffVideo(join(ftyp("isom"),moov("soun"))),"video/mp4","sound alone still plays");
 for(const [what,b] of Object.entries({"M4A audio":join(ftyp("M4A ","mp42isom"),moov("soun"),mdat),"M4B audio":join(ftyp("M4B "),moov("soun")),
   "HEIC picture":join(ftyp("heic","mif1heic"),box("meta",new Uint8Array(40)),mdat),"AVIF picture":join(ftyp("avif","mif1miafMA1B"),box("meta",new Uint8Array(40)),mdat),
-  "AVIF sequence":join(ftyp("avis","avifmsf1"),moov("pict"),mdat),"no index":ftyp("isom"),"index hidden by the rest":join(ftyp("isom"),rest,film),
+  "AVIF sequence":join(ftyp("avis","avifmsf1"),moov("pict"),mdat),"AVIF sequence with sound":join(ftyp("avis","avifmsf1"),moov("pict","soun"),mdat),"no index":ftyp("isom"),"index hidden by the rest":join(ftyp("isom"),rest,film),
   "word in the media":join(ftyp("isom"),box("mdat",film)),"subtitles only":join(ftyp("isom"),moov("text")),
   "cut index":join(ftyp("isom"),film).subarray(0,120),"box larger than the file":join(ftyp("isom"),Uint8Array.of(0,0,255,255),enc("free"),film),
   "box smaller than its header":join(ftyp("isom"),Uint8Array.of(0,0,0,4),enc("free"),film)})) assert.equal(sniffVideo(b),"",what);
@@ -28,6 +28,13 @@ for(const b of [new Uint8Array(),enc("<html>.mp4</html>"),enc("ftypisom"),ftyp("
 const huge = join(ftyp("isom"," ".repeat(4096)),film);assert.equal(sniffVideo(huge),"");
 const offset = join(new Uint8Array(7),ftyp("isom"),film);assert.equal(sniffVideo(offset.subarray(7)),"video/mp4");
 const tiny = join(ftyp("isom"),new Uint8Array(16*1024*1024-32).map((_,i)=>i%8<3?0:i%8===3?8:97));const began = performance.now();assert.equal(sniffVideo(tiny),"");assert(performance.now()-began<1000,"smallest boxes, largest inline file");
+// Millions of the very boxes it looks for, at each level: visited, none kept.
+const pack = (type,room) => { const b = new Uint8Array(room); for (let i=0;i<room;i+=8) { b[i+3] = 8; b.set(enc(type),i+4); } return b; };
+for (const [level,wrap] of [["moov",x=>x],["trak",x=>box("moov",x)],["mdia",x=>box("moov",box("trak",x))],["hdlr",x=>box("moov",box("trak",box("mdia",x)))]]) {
+  const hostile = join(ftyp("isom"),wrap(pack(level,16*1024*1024-64))), before = process.memoryUsage().heapUsed, from = performance.now();
+  assert.equal(sniffVideo(hostile),"",level);
+  assert(performance.now()-from < 1000 && process.memoryUsage().heapUsed-before < 32*1024*1024,level+" boxes stay cheap");
+}
 assert.equal(sniffAudio(enc("RIFF\0\0\0\0WAVEfmt ")),"audio/wav");
 assert.equal(sniffAudio(enc("ID3\x04")),"audio/mpeg");
 assert.equal(sniffAudio(Uint8Array.of(0xff,0xfb,0x90,0x64)),"audio/mpeg");
