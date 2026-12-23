@@ -124,6 +124,9 @@ and fix reproducible failures. Every required test still gates publication.
   Platform-specific and opt-in skips must not be reported as executed tests.
   Add a focused regression for every bug. Tests that need a real model or
   infrastructure are opt-in (`AGENTNET_LIVE=claude`, `scripts/hub-container-test.sh`).
+  The Windows client shards keep their test files on the runner's own drive
+  (`TMP` = `runner.temp`): on `C:` one disk flush took up to 1.5 s for minutes
+  at a time, which stalled group fixtures past their 15 s (December 2026).
 
 For a focused native reconnect measurement, set `test_packages` to
 `./internal/client` and `test_run` to

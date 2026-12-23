@@ -392,6 +392,10 @@ jobs:
         env:
           AGENTNET_TEST_COUNT: ${{ inputs.test_count || '1' }}
           AGENTNET_NATIVE_PARTITION: ${{ matrix.partition }}
+          # The runner's C: drive has minutes when one disk flush takes up to
+          # 1.5 s, and a group fixture needs dozens. Its own drive stays fast.
+          TMP: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
         run: bash scripts/native-client-shard.sh "$AGENTNET_NATIVE_PARTITION" 6
   # macOS internal/client in two disjoint partitions, each on its own runner
   # (the package alone took about 22 minutes of the macOS native job).
