@@ -160,6 +160,16 @@ func TestNoticeWords(t *testing.T) {
 			t.Errorf("%q: got %q, want %q", body, got, want)
 		}
 	}
+	// A forward, exactly as the two builders write it.
+	item := HistoryContributionItem{ID: strings.Repeat("a", 32), From: "bob/desk", Label: "Bob", SentAt: "2026-11-26T17:28:41Z", Body: "**look**\n🎞️ [GIF · KLIPY · wow]"}
+	for _, body := range []string{
+		contributionText([]HistoryContributionItem{item, item}, "ann/desk", "2026-11-26T18:00:00Z", strings.Repeat("c", 64)),
+		transferQuoteText([]HistoryContributionItem{item}, TopicTransferReview{CreatedAt: "2026-11-26T18:00:00Z"}, "ann/desk"),
+	} {
+		if got := noticeWords(body); got != "Forwarded: look\n🎞️ wow GIF" {
+			t.Errorf("forward: got %q", got)
+		}
+	}
 	// Every built-in item, read from the list the app itself uses.
 	pack, err := os.ReadFile("../ui/web/src/features/media-pack.mjs")
 	if err != nil {

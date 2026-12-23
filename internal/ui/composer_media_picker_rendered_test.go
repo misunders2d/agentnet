@@ -59,6 +59,24 @@ func (f *mediaPickerFixture) reset(gif, sticker, listed string) {
 		},
 		mediaPickerGroup: {row("g-hello", sticker)},
 	}
+	// The same picture as a reply, as a reply to picked words, as an answer to
+	// a message that is gone, and forwarded (MEL-959). Sent and received.
+	long := row("g-long", "Words to answer that are much longer than any picture is wide, so that a card above it has to stay within it")
+	reply := func(id, dir, quote, body string) DMMessage {
+		m := row(id, body)
+		m.Dir, m.Quote = dir, quote
+		if dir == "out" {
+			m.From, m.State = "alice/laptop", "delivered"
+		}
+		return m
+	}
+	f.messages[mediaPickerGroup] = append([]DMMessage{long,
+		reply("g-reply-in", "in", "g-long", sticker),
+		reply("g-reply-out", "out", "g-long", sticker),
+		reply("g-part", "out", "g-long", "> Words to answer\n> [](agentnet:quote/v1/g-long/0/15)\n\n"+sticker),
+		reply("g-lost", "in", "g-missing", sticker),
+		row("g-forward", "Shared by bob/desk at 2026-11-26T18:00:00Z · quoted context from another chat.\n\nOriginal speakers and times below are attributed by the person sharing this snapshot. Source tasks and permissions stay in the source chat.\n\n1. Bob — 2026-11-26T17:28:41Z\n\n> "+sticker+"\n\n[Open source message](agentnet:message/"+strings.Repeat("a", 32)+"?conv="+strings.Repeat("c", 64)+")\n"),
+	}, f.messages[mediaPickerGroup]...)
 }
 
 func (f *mediaPickerFixture) Overview() (Overview, error) {

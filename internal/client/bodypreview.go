@@ -34,6 +34,8 @@ func mentionWords(text string) string {
 var (
 	// A reply's own quote, as web/src/reply-quote.mjs writes it.
 	noticeQuote = regexp.MustCompile(`\A(?:> .+\n)+> \[\]\(agentnet:quote/v1/[A-Za-z0-9_-]{1,64}/(?:0|[1-9]\d{0,6})/[1-9]\d{0,3}\)(?:\n\n|\z)`)
+	// The first message of a forward, as contributionText and transferQuoteText write it.
+	noticeForward = regexp.MustCompile(`\AShared by \S+ at \S+ · quoted (?:context|topic snapshot) from another chat\.\n\nOriginal speakers [^\n]+\n\n[^\n]+ — \S+\n\n((?:> [^\n]*\n)+)\n\[Open source message\]\(agentnet:message/`)
 	// Whole-line media, as web/src/features/media-pack.mjs writes it.
 	noticePack  = regexp.MustCompile(`(?m)^(\S+) \[(GIF|Sticker) · ([^·\[\]\n]+) · an1/[a-z0-9-]+\]$`)
 	noticeKlipy = regexp.MustCompile(`(?m)^(🎞️|🏷️) \[(GIF|Sticker) · KLIPY · ([a-zA-Z0-9][a-zA-Z0-9_-]{0,127})\]$`)
@@ -47,7 +49,14 @@ var (
 // shows for the same message, never the text's own codes. A line that is not
 // exactly one of them stays as typed.
 func noticeWords(body string) string {
-	text := MaskSpoilers(noticeQuote.ReplaceAllString(body, ""))
+	body = noticeQuote.ReplaceAllString(body, "")
+	forwarded := ""
+	if first := noticeForward.FindStringSubmatch(body); first != nil {
+		forwarded = "Forwarded: "
+		body = strings.ReplaceAll(strings.TrimPrefix(first[1], "> "), "\n> ", "\n")
+		body = noticeQuote.ReplaceAllString(strings.TrimSuffix(body, "\n"), "")
+	}
+	text := MaskSpoilers(body)
 	text = noticeKlipy.ReplaceAllStringFunc(text, func(line string) string {
 		parts := noticeKlipy.FindStringSubmatch(line)
 		if (parts[1] == "🎞️") != (parts[2] == "GIF") {
@@ -64,7 +73,7 @@ func noticeWords(body string) string {
 		parts := noticePack.FindStringSubmatch(line)
 		return mediaWords(parts[1], parts[3], parts[2])
 	})
-	return plainMarks(mentionWords(text))
+	return forwarded + plainMarks(mentionWords(text))
 }
 
 func mediaWords(emoji, name, kind string) string {

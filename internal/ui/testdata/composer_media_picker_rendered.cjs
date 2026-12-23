@@ -426,10 +426,29 @@ async function online(browser, skin, phone, picture, pack) {
     assert(fit.gap <= 1 && fit.off < .02 && fit.time, tag + ' GIF alone ' + JSON.stringify(fit));
     assert.equal(await page.getByText('Load from KLIPY').count(), 0);
     await shot('received');
+    // A reply, a reply to picked words and a forward are the same: only what
+    // they are about stands above the picture, no wider than it, on its own ground.
+    const back = page.getByRole('button', {name: /^(Back|All chats|Back to chats)/}).first();
+    if (phone) await back.click();
+    await page.getByRole('button', {name: /^Media group/}).first().click();
+    await page.locator('form[data-conv="picture-chat"]').waitFor({state: 'detached'});
+    for (const [id, card] of [['g-reply-in', '[data-reply-quote="message"]'], ['g-reply-out', '[data-reply-quote="message"]'], ['g-part', '[data-reply-quote="fragment"]'], ['g-lost', 'p'], ['g-forward', '[data-forwarded] p']]) {
+      const reply = page.locator('[data-mid="' + id + '"] [data-message-bubble]');
+      await reply.scrollIntoViewIfNeeded();
+      await reply.locator('[data-media-item] :is(img,canvas)').first().waitFor();
+      const seen = await reply.evaluate((el, card) => {
+        const art = el.querySelector('[data-media-item] :is(img,canvas)').getBoundingClientRect(), box = el.getBoundingClientRect(), t = el.querySelectorAll('time'), last = t[t.length - 1].getBoundingClientRect();
+        const cards = [...el.querySelectorAll(card)].map(c => ({r: c.getBoundingClientRect(), ground: getComputedStyle(c).backgroundColor}));
+        return {bare: el.hasAttribute('data-bare-gif'), side: Math.max(Math.abs(art.left - box.left), Math.abs(art.right - box.right), Math.abs(art.bottom - box.bottom)), cards: cards.length,
+          card: cards.every(c => c.r.height > 10 && c.r.bottom <= art.top && c.r.left >= box.left - 1 && c.r.right <= box.right + 1 && !/^rgba\(.*, 0(\.\d+)?\)$|transparent/.test(c.ground)),
+          ground: getComputedStyle(el).backgroundColor, times: [...t].filter(x => x.closest('.pointer-events-none')).length, time: last.top > art.top && last.bottom <= art.bottom};
+      }, card);
+      assert(seen.bare && seen.side <= 1 && seen.cards && seen.card && /, 0\)$/.test(seen.ground) && seen.times === 1 && seen.time, tag + ' ' + id + ' ' + JSON.stringify(seen));
+    }
+    await page.locator('[data-mid="g-reply-in"]').scrollIntoViewIfNeeded(); await shot('replies');
     // Back in the chat, the clip is there again without another request.
     asked.length = 0;
-    const back = page.getByRole('button', {name: /^(Back|All chats|Back to chats)/}).first();
-    for (const [name, left] of [[/^Media group/, 'picture-chat'], [/^Bob/, 'media-group']]) {
+    for (const [name, left] of [[/^Bob/, 'media-group']]) {
       if (phone) await back.click();
       await page.getByRole('button', {name}).first().click();
       await page.locator('form[data-conv="' + left + '"]').waitFor({state: 'detached'});
