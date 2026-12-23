@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { pendingSends } from "../../static/optimistic.mjs";
-import { changeConfirmed, changedSince, logicalID, messageMatches, messageVersion, presentMessage } from "./message-changes.ts";
+import { changeConfirmed, contentVersion, logicalID, messageMatches, messageVersion, presentMessage } from "./message-changes.ts";
 
 const lid = "a".repeat(32), stored = "b".repeat(32), conv = "c".repeat(64);
 const host = () => ({ workspace: { id: "early-" + Math.random() }, api: async () => ({}) });
@@ -82,19 +82,24 @@ test("an edit made while sending applies to the stored row that keeps its lid", 
 
 test("going out never makes a message look changed; an edit always does", () => {
   const file = (name) => ({ attachments: [{ index: 0, name, size: 8 }] });
+  const storing = (state, rev) => ({ ...ordinary(file("10_30.png")), queued_send: { state, rev } });
   const local = { ...ordinary(file("10:30.png")), _local: true };
-  const queued = { ...ordinary(file("10_30.png")), queued_send: { state: "pending", rev: 1 } };
   const storedRow = { ...ordinary(file("10_30.png")), id: stored };
-  const stages = [local, queued, storedRow];
-  stages.forEach((from, i) => stages.slice(i).forEach(to => assert.equal(changedSince(to, messageVersion(from)), false)));
-  for (const from of stages) {
-    assert.ok(changedSince({ ...storedRow, edited: true, text: "Other", revision: 1 }, messageVersion(from)), "edited on another device");
-    assert.ok(changedSince({ ...storedRow, deleted: true }, messageVersion(from)), "deleted");
-    assert.ok(changedSince({ ...storedRow, body: "Other" }, messageVersion(from)), "edited while queued");
+  // Each attempt to send moves the queue's revision; so do holding and Retry.
+  const stages = [local, storing("pending", 1), storing("dispatching", 2), storing("needs_review", 3), storing("pending", 4), storedRow];
+  for (const m of stages) assert.equal(contentVersion(m), contentVersion(local), m.queued_send?.state || m.id);
+  for (const m of stages.slice(1)) {
+    for (const [why, change] of [
+      ["edited on another device", { edited: true, text: "Other", revision: 1 }],
+      ["deleted", { deleted: true }],
+      ["edited while queued", { body: "Other" }],
+      ["a file of the same size replaced while queued", file("b.png")],
+      ["a file removed while queued", { attachments: [] }],
+    ]) assert.notEqual(contentVersion({ ...m, ...change }), contentVersion(local), why);
   }
-  assert.ok(changedSince({ ...queued, queued_send: { state: "pending", rev: 2 } }, messageVersion(queued)), "edited again while queued");
-  const p = { action: "edit", control: { conv, id: lid, dir: "out", text: "Hello" }, view: conv, original: messageVersion(queued), status: "pending" };
-  assert.equal(presentMessage(storedRow, p).text, "Hello", "an edit waiting for its answer stays shown while the message goes out");
+  const queued = stages[1];
+  const p = { action: "edit", control: { conv, id: lid, dir: "out", text: "Hello" }, view: conv, original: messageVersion(queued), content: contentVersion(queued), status: "pending" };
+  for (const m of stages) assert.equal(presentMessage(m, p).text, "Hello", "an edit waiting for its answer stays shown while the message goes out");
 });
 
 // An edit or deletion made while its files are still staging rides with the

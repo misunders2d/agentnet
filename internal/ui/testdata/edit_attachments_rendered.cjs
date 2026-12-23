@@ -200,6 +200,12 @@ f.pushRemoteEdit = async (mid, { text, attachments, payloads, revision, revision
   view.seq++;
   await store.refreshOpen();
 };
+f.attempt = async (lid) => {
+  const m = view.messages.find(x => x.lid === lid);
+  m.queued_send = { state: 'dispatching', rev: m.queued_send.rev + 1 };
+  view.seq++;
+  await store.refreshOpen();
+};
 // goesOut: the queued message is sent. Its id becomes the stored one; its lid stays.
 f.goesOut = async (lid, id) => {
   const m = view.messages.find(x => x.lid === lid);
@@ -767,6 +773,8 @@ async function runScenario(browser, skinName, bundle, viewport) {
     await openEditFor(page, m10, mobile);
     const row10 = page.locator(`[data-mid="${m10Stored}"]`);
     await page.locator(`[data-mid="${m10}"]`).getByLabel("New text").fill("Fixed while it went out");
+    await page.evaluate((id) => window.fixture.attempt(id), m10);
+    assert.equal(await page.locator("[data-edit-stale-base]").count(), 0, "an attempt to send is not a change");
     await page.evaluate(([a, b]) => window.fixture.goesOut(a, b), [m10, m10Stored]);
     await row10.getByLabel("New text").waitFor({ state: "visible" });
     assert.equal(await row10.getByLabel("New text").inputValue(), "Fixed while it went out", "the draft survives the send");
@@ -777,6 +785,7 @@ async function runScenario(browser, skinName, bundle, viewport) {
     const write14 = await page.evaluate(() => window.fixture.writes[14].b);
     assert.equal(write14.id, m10Stored);
     assert.equal(write14.text, "Fixed while it went out");
+    assert.equal(write14.base_rev, 0);
     await page.evaluate(() => window.fixture.finish(14, false));
     await row10.locator("[data-message-change]").waitFor({ state: "detached" });
     await openEditFor(page, m10Stored, mobile);

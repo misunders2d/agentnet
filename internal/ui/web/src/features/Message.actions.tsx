@@ -16,7 +16,7 @@ import {
 } from "@tabler/icons-react";
 import { useApp } from "../context";
 import { discardRetainedText, useRetainedText } from "../retained-text";
-import { changedSince, logicalID, messageVersion } from "../message-changes";
+import { contentVersion, logicalID } from "../message-changes";
 import {
   attachmentsDiffer, captureRetainedEditFiles, discardRetainedEditFiles, getRetainedEditFiles, initialEditAttachments, isBlankEditText, nextEditFileKey, setRetainedEditFiles,
   type EditDraftItem, type EditSubmission,
@@ -264,7 +264,7 @@ export function DeleteMessage({ open, onOpenChange, m, ctx }: { open: boolean; o
 // inherits stale keep indices.
 const editDraftKeyFor = (m: AnyMsg, ctx: Ctx, version: string) =>
   JSON.stringify(["edit", ctx.conv || "", logicalID(m), m.dir, version]);
-const editDraftKey = (m: AnyMsg, ctx: Ctx) => editDraftKeyFor(m, ctx, messageVersion(m));
+const editDraftKey = (m: AnyMsg, ctx: Ctx) => editDraftKeyFor(m, ctx, contentVersion(m));
 // A change begun while the message was sending names it by its lid.
 const changeRef = (m: AnyMsg, ctx: Ctx) => m._change?.control || controlRef(m, ctx);
 
@@ -279,7 +279,7 @@ interface EditBase {
 }
 
 const makeEditBase = (m: AnyMsg, ctx: Ctx, rebasedFromFailed = false): EditBase => {
-  const version = messageVersion(m);
+  const version = contentVersion(m);
   return {
     rev: m.revision || 0,
     ...(m.revision_key ? { revisionKey: m.revision_key } : {}),
@@ -295,7 +295,7 @@ export function discardEditDraft(store: ReturnType<typeof useApp>, m: AnyMsg, ct
   const key = editDraftKey(m, ctx);
   discardRetainedText(store, key);
   discardRetainedEditFiles(store, key);
-  const failedOrig = m._change?.action === "edit" && m._change.status === "failed" ? m._change.original : "";
+  const failedOrig = m._change?.action === "edit" && m._change.status === "failed" ? m._change.content : "";
   if (failedOrig) {
     const oldKey = editDraftKeyFor(m, ctx, failedOrig);
     if (oldKey !== key) {
@@ -310,8 +310,8 @@ export function EditBox({ m, ctx, wide, onDone }: { m: AnyMsg; ctx: Ctx; wide: b
   const store = useApp();
   // Shown as @Name; a mention left untouched keeps its exact reference when saved, an edited one becomes text.
   const failed = m._change?.action === "edit" && m._change.status === "failed" ? m._change : undefined;
-  const failedVersion = failed?.original || "";
-  const [base, setBase] = useState<EditBase>(() => makeEditBase(m, ctx, !!failed && failedVersion !== messageVersion(m)));
+  const failedVersion = failed?.content || "";
+  const [base, setBase] = useState<EditBase>(() => makeEditBase(m, ctx, !!failed && failedVersion !== contentVersion(m)));
   const failedText = failed && (failedVersion === base.version || failed.edit?.baseText === undefined || failed.control.text !== failed.edit.baseText)
     ? failed.control.text
     : undefined;
@@ -327,7 +327,7 @@ export function EditBox({ m, ctx, wide, onDone }: { m: AnyMsg; ctx: Ctx; wide: b
     }
     return base.initial.items;
   });
-  const staleBase = changedSince(m, base.version);
+  const staleBase = contentVersion(m) !== base.version;
   const setItems = (next: EditDraftItem[] | ((cur: EditDraftItem[]) => EditDraftItem[])) => {
     setItemsState((cur) => {
       const resolved = typeof next === "function" ? next(cur) : next;

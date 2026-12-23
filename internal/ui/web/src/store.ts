@@ -20,7 +20,7 @@ import { chatPreferences } from "./chat-preferences";
 import { checkMoved, deletedMessage, exactLanding, failedLanding, failedOpen, leaveUnloaded, nothingOpen, startLanding, viewRequests } from "./exact-landing";
 import { clearScheduledDraft, type ScheduleAttempt } from "./features/Composer.schedule-model";
 import { replyText } from "./reply-quote.mjs";
-import { canRetireMessageChange, changedSince, messageChangeKey, messageVersion, messageMatches, changeConfirmed, presentMessage, queuedRev, type MessageChange } from "./message-changes";
+import { canRetireMessageChange, contentVersion, messageChangeKey, messageVersion, messageMatches, changeConfirmed, presentMessage, queuedRev, type MessageChange } from "./message-changes";
 import { buildOptimisticEditFiles, clearRetainedEditFiles, editChangeSignature, needsExplicitEditFiles, sendEditWithAttachments, type EditSubmission } from "./edit-attachments";
 import { presentTopic, topicVersion, type TopicPreview } from "./topic-changes";
 import { invitationResult, type InvitationSend, type InvitationTarget } from "./invitation-sends";
@@ -1068,7 +1068,7 @@ export class Store {
     }
     if (action === "edit" && edit) {
       if (!original && edit.baseVersion) return Promise.reject(Error("This message is no longer available to edit."));
-      if (original && (edit.baseVersion ? changedSince(original, edit.baseVersion) : (original.revision || 0) !== edit.baseRev || (edit.baseRevisionKey !== undefined && (original.revision_key || "") !== edit.baseRevisionKey))) {
+      if (original && (edit.baseVersion ? contentVersion(original) !== edit.baseVersion : (original.revision || 0) !== edit.baseRev || (edit.baseRevisionKey !== undefined && (original.revision_key || "") !== edit.baseRevisionKey))) {
         return Promise.reject(Error("This message changed before your edit was sent. Review the latest version and try again."));
       }
     }
@@ -1077,7 +1077,7 @@ export class Store {
     const early: { send: string; superseded?: boolean } | undefined = edit?.filesChanged ? undefined : replaces ? { send: replaces } : sending && this.sends.intend(sending, { action, text: control.text }) ? { send: sending } : undefined;
     const optimisticFiles = sendsFiles && !early && edit ? buildOptimisticEditFiles(original, edit, control.text || "") : undefined;
     let p: MessageChange = {
-      action, control: { ...control }, view, original: messageVersion(original), status: "pending", token: ++this.messageChangeSeq,
+      action, control: { ...control }, view, original: messageVersion(original), content: contentVersion(original), status: "pending", token: ++this.messageChangeSeq,
       ...(edit ? { baseRev: edit.baseRev, ...(edit.baseRevisionKey ? { baseRevisionKey: edit.baseRevisionKey } : {}), baseQueuedRev: queuedRev(original), fromLocalSend: !!sending, hasFileChanges: sendsFiles && !early, edit, optimisticFiles } : {}),
     };
     const messageChanges = Object.fromEntries(Object.entries(this.state.messageChanges).filter(([k, c]) => k === key || c.view !== view || c.status !== "failed" || !messageMatches(original, c.control)));
@@ -1109,7 +1109,7 @@ export class Store {
           if (now && action === "edit" && sendsFiles && edit && ((now.revision || 0) !== edit.baseRev || (edit.baseRevisionKey !== undefined && (now.revision_key || "") !== edit.baseRevisionKey) || now.deleted)) {
             throw Error("This message changed before your edit was sent. Review the latest version and try again.");
           }
-          if (now && this.state.messageChanges[key] === p) { p = { ...p, original: messageVersion(now), baseQueuedRev: queuedRev(now) }; this.set({ messageChanges: { ...this.state.messageChanges, [key]: p } }); }
+          if (now && this.state.messageChanges[key] === p) { p = { ...p, original: messageVersion(now), content: contentVersion(now), baseQueuedRev: queuedRev(now) }; this.set({ messageChanges: { ...this.state.messageChanges, [key]: p } }); }
         }
         const result = await call();
         if (action === "delete" && (result as { cancelled?: boolean } | undefined)?.cancelled === true) {

@@ -10,6 +10,7 @@ export interface MessageChange {
   control: T.ControlAction;
   view: string;
   original: string;
+  content?: string;
   status: "pending" | "saved" | "failed";
   error?: string;
   token?: number;
@@ -37,17 +38,15 @@ export const messageVersion = (m: Message) => JSON.stringify([
   queuedRev(m),
   messageFiles(m).map((f) => [f.name, f.size]),
 ]);
-// changedSince: whether the message is another one than a person began to edit
-// at that version. Going out (_local -> queued_send -> stored) is not a change:
-// a message can be edited at every stage. Only while it stays queued does its
-// queue revision tell another edit. File names do not count, since storing may
-// clean one ("10:30.png"); a file edit always moves a revision.
-export const changedSince = (m: Message, version: string): boolean => {
-  const now = JSON.parse(messageVersion(m)), then = JSON.parse(version), queued = 9, files = 10;
-  if (now[queued] >= 0 && then[queued] >= 0 && now[queued] !== then[queued]) return true;
-  for (const v of [now, then]) { v[queued] = 0; v[files] = v[files].map((f: [string, number]) => f[1]); }
-  return JSON.stringify(now) !== JSON.stringify(then);
-};
+// contentVersion: what the message says, whatever its stage of sending. A person
+// can edit at every stage, so going out (_local -> queued_send -> stored) keeps
+// it, and only an edit or deletion moves it. The queue's revision is left out:
+// it also counts send attempts. Storing cleans file names ("10:30.png"), which
+// never touches their letters and digits.
+export const contentVersion = (m: Message) => JSON.stringify([
+  logicalID(m), m.dir, m.from, m.body, m.revision || 0, m.revision_key || "", !!m.edited, m.edited ? m.text || "" : "", !!m.deleted,
+  messageFiles(m).map((f) => [f.name.replace(/[^\p{L}\p{N}]/gu, "").slice(0, 40), f.size]),
+]);
 export const messageMatches = (m: Message, c: T.ControlAction) => m.dir === c.dir && (m.id === c.id || m.dir === "out" && !!(m as T.DMMessage).lid && (m as T.DMMessage).lid === c.id);
 
 function expectedFilesMatch(m: Message, opt?: OptimisticEditFiles): boolean {
@@ -96,7 +95,7 @@ export function canRetireMessageChange(m: Message, p: MessageChange, fetchSeq: n
 export function presentMessage(m: Message, p: MessageChange): Message & { _change?: MessageChange; _files?: (Blob | undefined)[]; _fileSourceIndex?: (number | undefined)[] } {
   if (changeConfirmed(m, p)) return m;
   if (p.status === "failed") return { ...m, _change: p };
-  if (changedSince(m, p.original)) return m;
+  if (p.content ? contentVersion(m) !== p.content : messageVersion(m) !== p.original) return m;
   if (p.action === "delete") return { ...m, deleted: true, _change: p };
   const opt = p.optimisticFiles;
   return {
