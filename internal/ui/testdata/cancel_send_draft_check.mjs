@@ -231,7 +231,7 @@ await check('a realm learned after opening keeps the draft owner: Send submits',
 });
 for(const realm of ['another-realm',''])await check('a '+(realm?'changed':'missing')+' realm refuses Send',async()=>{
   const w=await world({text:'refused send'},'browser',false,{beforeSend:({host})=>{host.workspaces.list=()=>[{...host.workspace,realm}];},expectedPosts:0});
-  try{assert.equal(w.posts.length,0);}finally{await w.stop();}
+  try{assert.equal(w.posts.length,0);assert.equal(w.store.draft(conv).text,'refused send','the draft is kept');}finally{await w.stop();}
 });
 await check('wrong conversation cannot use original recovery for a Cancel',async()=>{
   const w=await world();try{const wrong=w.store.sends.merge(other,w.rows()).find(m=>m.queued_send);await assert.rejects(wrong._discard,/another conversation/);assert.equal(w.rows().length,1);assert.equal(w.store.draft(conv).text,'');}finally{await w.stop();}

@@ -82,6 +82,12 @@ await context.setup(new Engine({base:home,fetch}));
 context.pending({id,chan:'secondary-chat'});context.route();assert.equal(opened.length,0);
 window.agentnetWorkspaces.shell.register(records[1],new Engine({base:other,fetch}));context.route();
 assert.deepEqual(opened,['secondary-chat']);assert.equal(window.agentnetWorkspaces.shell.active,id);
+// A device that joined just now opens at once: a server that never answers
+// cannot hold the page.
+values.delete('agentnet.workspaces.v1');
+const fresh=new Engine({base:home,fetch});fresh.features=()=>new Promise(()=>{});
+let waited;await Promise.race([context.bootstrap(fresh,true),new Promise((_,no)=>{waited=setTimeout(()=>no(Error('a silent server held the first open')),2000);})]);
+clearTimeout(waited);assert(fresh.running);
 // Explicit consent precedes even the page's CSP probe.
 let probes=0,cspSignal;
 context.fetch=async(u,o)=>{probes++;cspSignal=o.signal;await new Promise(()=>{});};

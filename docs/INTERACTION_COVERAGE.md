@@ -11,7 +11,8 @@ changed or missing one still refuses. Opening waits for no server.
 
 Check: `cancel_send_draft_check.mjs` (browser Send with a learned, changed and
 missing realm; the learned case refused before the fix) and
-`send-journal.test.mjs` (recovery across the reload that learns the realm). A
+`send-journal.test.mjs` (recovery across the reload that learns the realm) and
+`device_bootstrap_check.mjs` (a silent server does not hold the first open). A
 real first join on Windows was not repeated by hand.
 
 ## Editing a message at every stage of sending, December 23, 2026
