@@ -126,6 +126,11 @@ async function withSkinPage(browser, skinName, bundle, viewport, title, run) {
   try {
     await page.goto(url, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => window.ready === true);
+    // Chromium destroys the blank page this one replaced a second after the
+    // navigation, on this page's main thread. On a Mac runner that waits up to
+    // 1.6 s for the GPU, and a first click then would time the browser, not the app.
+    // The evaluate below returns only once that task has ended.
+    await page.waitForTimeout(1100);
     const actToken = await page.evaluate(() =>
       getComputedStyle(document.getElementById('root')).getPropertyValue('--an-act').trim().toLowerCase(),
     );

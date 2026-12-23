@@ -114,12 +114,25 @@ func TestHubConnectionsResetHTTP2Route(t *testing.T) {
 	if posts.Load() != 0 {
 		t.Fatal("timed-out POST was replayed")
 	}
-	req, _ = http.NewRequestWithContext(ctx, "POST", server.URL+"/send", nil)
-	resp, err := c.sendRequest(req)
-	if err != nil {
-		t.Fatal("fresh route failed:", err)
+	// HTTP/2 can still hand out the socket a reset has just closed until its
+	// reader notices. Such a request never reaches the Hub, and senders try
+	// again, so this does too. Any other failure is a real one.
+	fresh := func(method, path string) {
+		t.Helper()
+		for {
+			req, _ := http.NewRequestWithContext(ctx, method, server.URL+path, nil)
+			resp, err := c.sendRequest(req)
+			if err == nil {
+				resp.Body.Close()
+				return
+			}
+			if ctx.Err() != nil || !errors.Is(err, net.ErrClosed) {
+				t.Fatalf("fresh route failed: %v", err)
+			}
+			time.Sleep(time.Millisecond)
+		}
 	}
-	resp.Body.Close()
+	fresh("POST", "/send")
 	if dials.Load() < 2 || posts.Load() != 1 {
 		t.Fatalf("dials=%d posts=%d", dials.Load(), posts.Load())
 	}
@@ -129,12 +142,7 @@ func TestHubConnectionsResetHTTP2Route(t *testing.T) {
 	// An old failure must not kill the healthy replacement connection.
 	old := uint64(0)
 	c.resetConnectionsAt(&old)
-	req, _ = http.NewRequestWithContext(ctx, "GET", server.URL+"/ok", nil)
-	resp, err = c.sendRequest(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
+	fresh("GET", "/ok")
 	if dials.Load() != 2 {
 		t.Fatal("old generation reset healthy route")
 	}
@@ -149,12 +157,7 @@ func TestHubConnectionsResetHTTP2Route(t *testing.T) {
 	if err := c.doBytes(ctx, "GET", "/headers", nil, nil); !errors.Is(err, context.DeadlineExceeded) || !errors.As(err, &timeout) || !timeout.Timeout() {
 		t.Fatalf("owned header deadline: %v", err)
 	}
-	req, _ = http.NewRequestWithContext(ctx, "GET", server.URL+"/ok", nil)
-	resp, err = c.sendRequest(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
+	fresh("GET", "/ok")
 	if dials.Load() != dialsBeforeOwned+2 {
 		t.Fatal("owned header timeout did not reset route")
 	}
@@ -162,12 +165,7 @@ func TestHubConnectionsResetHTTP2Route(t *testing.T) {
 	if err := c.doBytes(ctx, "GET", "/body", nil, &out); err == nil {
 		t.Fatal("body blackhole did not time out")
 	}
-	req, _ = http.NewRequestWithContext(ctx, "GET", server.URL+"/ok", nil)
-	resp, err = c.sendRequest(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
+	fresh("GET", "/ok")
 	if dials.Load() != dialsBeforeOwned+3 {
 		t.Fatal("body timeout did not reset route")
 	}
@@ -175,12 +173,7 @@ func TestHubConnectionsResetHTTP2Route(t *testing.T) {
 	if err := c.getRange(ctx, "/range", 0, 2, &sink); err == nil {
 		t.Fatal("range blackhole did not time out")
 	}
-	req, _ = http.NewRequestWithContext(ctx, "GET", server.URL+"/ok", nil)
-	resp, err = c.sendRequest(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
+	fresh("GET", "/ok")
 	if dials.Load() != dialsBeforeOwned+4 {
 		t.Fatal("range timeout did not reset route")
 	}
@@ -188,12 +181,7 @@ func TestHubConnectionsResetHTTP2Route(t *testing.T) {
 	if _, err := a.PersonPicture(ctx, resetPictureHash); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("picture blackhole: %v", err)
 	}
-	req, _ = http.NewRequestWithContext(ctx, "GET", server.URL+"/ok", nil)
-	resp, err = c.sendRequest(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
+	fresh("GET", "/ok")
 	if dials.Load() != dialsBeforeOwned+5 {
 		t.Fatal("picture timeout did not reset route")
 	}

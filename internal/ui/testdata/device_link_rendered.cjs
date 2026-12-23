@@ -33,6 +33,8 @@ const server=http.createServer((req,res)=>{if(req.url==='/entry.mjs'){res.setHea
  for(const width of [1440,390]){
   const page=await browser.newPage({viewport:{width,height:900}}),errors=[];page.on('pageerror',e=>errors.push(String(e)));page.setDefaultTimeout(5000);
   await page.goto('http://127.0.0.1:'+server.address().port);const add=page.getByRole('button',{name:'Add a device',exact:true});await add.waitFor();
+  // Let Chromium finish destroying the blank page first (see rendered_skin_helper.cjs).
+  await page.waitForTimeout(1100);
   const feedback=async(button,copy=false)=>{
    await button.evaluate((button,copy)=>{
     window.fixture.feedback=null;
