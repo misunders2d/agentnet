@@ -154,6 +154,7 @@ func TestNoticeWords(t *testing.T) {
 		"😄 [GIF · Grin · an9/unknown]":              "😄 [GIF · Grin · an9/unknown]",
 		"> typed quote\n\nreply":                    "> typed quote\n\nreply",
 		"[@Ann](agentnet:other/p1) 2 ** 3 ** 4 [x]": "[@Ann](agentnet:other/p1) 2 ** 3 ** 4 [x]",
+		"hello [GIF · Fake · an1/unknown]":          "hello [GIF · Fake · an1/unknown]",
 		"||secret **x**|| ok":                       "[Hidden text] ok",
 	} {
 		if got := noticeWords(body); got != want {
@@ -169,6 +170,16 @@ func TestNoticeWords(t *testing.T) {
 		if got := noticeWords(body); got != "Forwarded: look\n🎞️ wow GIF" {
 			t.Errorf("forward: got %q", got)
 		}
+	}
+	// Hidden text that starts in a forwarded item's own quote stays hidden.
+	item.Body = "> ||old\n> [](agentnet:quote/v1/x/0/3)\n\nSECRET||"
+	secret := contributionText([]HistoryContributionItem{item}, "ann/desk", "2026-11-26T18:00:00Z", strings.Repeat("c", 64))
+	if got := noticeWords(secret); strings.Contains(got, "SECRET") {
+		t.Errorf("a forward showed hidden text: %q", got)
+	}
+	// Nearly a forward is ordinary text.
+	if near := strings.Replace(secret, "Bob — 2026", "Bob — soon", 1); strings.HasPrefix(noticeWords(near), "Forwarded") {
+		t.Error("a malformed forward was rewritten")
 	}
 	// Every built-in item, read from the list the app itself uses.
 	pack, err := os.ReadFile("../ui/web/src/features/media-pack.mjs")

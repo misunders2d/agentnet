@@ -31,13 +31,15 @@ func mentionWords(text string) string {
 	})
 }
 
+const forwardTime = `\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z`
+
 var (
 	// A reply's own quote, as web/src/reply-quote.mjs writes it.
 	noticeQuote = regexp.MustCompile(`\A(?:> .+\n)+> \[\]\(agentnet:quote/v1/[A-Za-z0-9_-]{1,64}/(?:0|[1-9]\d{0,6})/[1-9]\d{0,3}\)(?:\n\n|\z)`)
 	// The first message of a forward, as contributionText and transferQuoteText write it.
-	noticeForward = regexp.MustCompile(`\AShared by \S+ at \S+ · quoted (?:context|topic snapshot) from another chat\.\n\nOriginal speakers [^\n]+\n\n[^\n]+ — \S+\n\n((?:> [^\n]*\n)+)\n\[Open source message\]\(agentnet:message/`)
+	noticeForward = regexp.MustCompile(`\AShared by \S+ at ` + forwardTime + ` · quoted (?:context|topic snapshot) from another chat\.\n\nOriginal speakers [^\n]+\n\n[^\n]+ — ` + forwardTime + `\n\n((?:> [^\n]*\n)+)\n\[Open source message\]\(agentnet:message/[0-9a-f]{32}(?:\?conv=[0-9a-f]{64})?\)\n`)
 	// Whole-line media, as web/src/features/media-pack.mjs writes it.
-	noticePack  = regexp.MustCompile(`(?m)^(\S+) \[(GIF|Sticker) · ([^·\[\]\n]+) · an1/[a-z0-9-]+\]$`)
+	noticePack  = regexp.MustCompile(`(?m)^([^\x00-\x7F]\S*) \[(GIF|Sticker) · ([^·\[\]\n]+) · an1/[a-z0-9-]+\]$`)
 	noticeKlipy = regexp.MustCompile(`(?m)^(🎞️|🏷️) \[(GIF|Sticker) · KLIPY · ([a-zA-Z0-9][a-zA-Z0-9_-]{0,127})\]$`)
 	klipySuffix = regexp.MustCompile(`-(?:-[a-zA-Z0-9_-]{9}|[a-zA-Z0-9_]{10})$`)
 	klipyDashes = regexp.MustCompile(`[-_]+`)
@@ -54,7 +56,8 @@ func noticeWords(body string) string {
 	if first := noticeForward.FindStringSubmatch(body); first != nil {
 		forwarded = "Forwarded: "
 		body = strings.ReplaceAll(strings.TrimPrefix(first[1], "> "), "\n> ", "\n")
-		body = noticeQuote.ReplaceAllString(strings.TrimSuffix(body, "\n"), "")
+		// Hidden text is hidden first: its opening mark may stand in the quote.
+		body = noticeQuote.ReplaceAllString(MaskSpoilers(strings.TrimSuffix(body, "\n")), "")
 	}
 	text := MaskSpoilers(body)
 	text = noticeKlipy.ReplaceAllStringFunc(text, func(line string) string {

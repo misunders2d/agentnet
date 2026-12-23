@@ -74,6 +74,11 @@ func (f *mediaPickerFixture) reset(gif, sticker, listed string) {
 		reply("g-reply-in", "in", "g-long", sticker),
 		reply("g-reply-out", "out", "g-long", sticker),
 		reply("g-part", "out", "g-long", "> Words to answer\n> [](agentnet:quote/v1/g-long/0/15)\n\n"+sticker),
+		func() DMMessage {
+			m := reply("g-answer", "in", "", sticker)
+			m.Kind, m.ReplyTo = KindAnswer, "g-long"
+			return m
+		}(),
 		reply("g-lost", "in", "g-missing", sticker),
 		row("g-forward", "Shared by bob/desk at 2026-11-26T18:00:00Z · quoted context from another chat.\n\nOriginal speakers and times below are attributed by the person sharing this snapshot. Source tasks and permissions stay in the source chat.\n\n1. Bob — 2026-11-26T17:28:41Z\n\n> "+sticker+"\n\n[Open source message](agentnet:message/"+strings.Repeat("a", 32)+"?conv="+strings.Repeat("c", 64)+")\n"),
 	}, f.messages[mediaPickerGroup]...)

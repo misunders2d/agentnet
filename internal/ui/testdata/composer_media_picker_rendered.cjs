@@ -432,7 +432,7 @@ async function online(browser, skin, phone, picture, pack) {
     if (phone) await back.click();
     await page.getByRole('button', {name: /^Media group/}).first().click();
     await page.locator('form[data-conv="picture-chat"]').waitFor({state: 'detached'});
-    for (const [id, card] of [['g-reply-in', '[data-reply-quote="message"]'], ['g-reply-out', '[data-reply-quote="message"]'], ['g-part', '[data-reply-quote="fragment"]'], ['g-lost', 'p'], ['g-forward', '[data-forwarded] p']]) {
+    for (const [id, card] of [['g-reply-in', '[data-reply-quote="message"]'], ['g-reply-out', '[data-reply-quote="message"]'], ['g-part', '[data-reply-quote="fragment"]'], ['g-answer', 'button.truncate'], ['g-lost', 'p'], ['g-forward', '[data-forwarded] p']]) {
       const reply = page.locator('[data-mid="' + id + '"] [data-message-bubble]');
       await reply.scrollIntoViewIfNeeded();
       await reply.locator('[data-media-item] :is(img,canvas)').first().waitFor();
