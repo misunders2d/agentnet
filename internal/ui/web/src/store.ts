@@ -20,7 +20,7 @@ import { chatPreferences } from "./chat-preferences";
 import { checkMoved, deletedMessage, exactLanding, failedLanding, failedOpen, leaveUnloaded, nothingOpen, startLanding, viewRequests } from "./exact-landing";
 import { clearScheduledDraft, type ScheduleAttempt } from "./features/Composer.schedule-model";
 import { replyText } from "./reply-quote.mjs";
-import { canRetireMessageChange, messageChangeKey, messageVersion, messageMatches, changeConfirmed, presentMessage, queuedRev, type MessageChange } from "./message-changes";
+import { canRetireMessageChange, changedSince, messageChangeKey, messageVersion, messageMatches, changeConfirmed, presentMessage, queuedRev, type MessageChange } from "./message-changes";
 import { buildOptimisticEditFiles, clearRetainedEditFiles, editChangeSignature, needsExplicitEditFiles, sendEditWithAttachments, type EditSubmission } from "./edit-attachments";
 import { presentTopic, topicVersion, type TopicPreview } from "./topic-changes";
 import { invitationResult, type InvitationSend, type InvitationTarget } from "./invitation-sends";
@@ -1068,7 +1068,7 @@ export class Store {
     }
     if (action === "edit" && edit) {
       if (!original && edit.baseVersion) return Promise.reject(Error("This message is no longer available to edit."));
-      if (original && (edit.baseVersion ? messageVersion(original) !== edit.baseVersion : (original.revision || 0) !== edit.baseRev || (edit.baseRevisionKey !== undefined && (original.revision_key || "") !== edit.baseRevisionKey))) {
+      if (original && (edit.baseVersion ? changedSince(original, edit.baseVersion) : (original.revision || 0) !== edit.baseRev || (edit.baseRevisionKey !== undefined && (original.revision_key || "") !== edit.baseRevisionKey))) {
         return Promise.reject(Error("This message changed before your edit was sent. Review the latest version and try again."));
       }
     }

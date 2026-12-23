@@ -59,6 +59,7 @@ const m6Id = '6'.repeat(32);
 const m7Id = '7'.repeat(32);
 const m8Id = '8'.repeat(32);
 const m9Id = '9'.repeat(32);
+const m10Id = 'a'.repeat(32);
 const rkTieA = '1'.repeat(32) + '/' + '1'.repeat(32);
 const rkTieB = 'f'.repeat(32) + '/' + 'f'.repeat(32);
 const filePayloads = new Map([
@@ -163,6 +164,15 @@ const view = {
         { index: 0, name: 'legacy.png', size: pngBytes.length, openable: true },
       ],
     },
+    {
+      id: m10Id, lid: m10Id, dir: 'out', from: 'self/laptop', kind: 'message',
+      body: 'Just sent', at: '2026-12-16T10:09:00Z', revision: 0,
+      queued_send: { state: 'pending', rev: 1 },
+      can: ['edit', 'delete'], reactions: [],
+      attachments: [
+        { index: 0, name: 'sent.txt', size: 8, openable: false },
+      ],
+    },
   ],
 };
 
@@ -187,6 +197,16 @@ f.pushRemoteEdit = async (mid, { text, attachments, payloads, revision, revision
   }
   if (attachments) m.attachments = attachments;
   if (payloads) payloads.forEach((b, i) => filePayloads.set(mid + ':' + i, Uint8Array.from(b)));
+  view.seq++;
+  await store.refreshOpen();
+};
+// goesOut: the queued message is sent. Its id becomes the stored one; its lid stays.
+f.goesOut = async (lid, id) => {
+  const m = view.messages.find(x => x.lid === lid);
+  delete m.queued_send;
+  m.id = id;
+  m.can = ['edit', 'delete', 'react'];
+  m.attachments = (m.attachments || []).map(a => ({ ...a, openable: true }));
   view.seq++;
   await store.refreshOpen();
 };
@@ -740,6 +760,29 @@ async function runScenario(browser, skinName, bundle, viewport) {
     assert.equal(Object.hasOwn(write13, "base_revision_key"), false, "older host without revision_key omits base_revision_key");
     await page.evaluate(() => window.fixture.finish(13, false));
     await row9.locator("[data-message-change]").waitFor({ state: "detached" });
+
+    // 13. A message goes out while its editor is open: that is no change, so the
+    // draft stays and saves (owner: edit at any stage). A real edit still warns.
+    const m10 = "a".repeat(32), m10Stored = "b".repeat(32);
+    await openEditFor(page, m10, mobile);
+    const row10 = page.locator(`[data-mid="${m10Stored}"]`);
+    await page.locator(`[data-mid="${m10}"]`).getByLabel("New text").fill("Fixed while it went out");
+    await page.evaluate(([a, b]) => window.fixture.goesOut(a, b), [m10, m10Stored]);
+    await row10.getByLabel("New text").waitFor({ state: "visible" });
+    assert.equal(await row10.getByLabel("New text").inputValue(), "Fixed while it went out", "the draft survives the send");
+    assert.equal(await page.locator("[data-edit-stale-base]").count(), 0, "going out is not a change");
+    assert.ok(await row10.getByRole("button", { name: "Save" }).isEnabled(), "Save stays available");
+    await row10.getByRole("button", { name: "Save" }).click();
+    await page.waitForFunction(() => window.fixture.writes.length === 15);
+    const write14 = await page.evaluate(() => window.fixture.writes[14].b);
+    assert.equal(write14.id, m10Stored);
+    assert.equal(write14.text, "Fixed while it went out");
+    await page.evaluate(() => window.fixture.finish(14, false));
+    await row10.locator("[data-message-change]").waitFor({ state: "detached" });
+    await openEditFor(page, m10Stored, mobile);
+    await row10.getByLabel("New text").fill("Second draft");
+    await page.evaluate((id) => window.fixture.pushRemoteEdit(id, { text: "Edited on the phone" }), m10Stored);
+    await row10.locator("[data-edit-stale-base]").waitFor({ state: "visible" });
 
     assert.deepEqual(errors, [], `${skinName} ${viewport.width}: page errors`);
     return { skin: skinName, viewport: `${viewport.width}x${viewport.height}`, pickerMs, feedbackMs, clearFeedbackMs };

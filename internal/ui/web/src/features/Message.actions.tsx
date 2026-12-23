@@ -16,7 +16,7 @@ import {
 } from "@tabler/icons-react";
 import { useApp } from "../context";
 import { discardRetainedText, useRetainedText } from "../retained-text";
-import { logicalID, messageVersion } from "../message-changes";
+import { changedSince, logicalID, messageVersion } from "../message-changes";
 import {
   attachmentsDiffer, captureRetainedEditFiles, discardRetainedEditFiles, getRetainedEditFiles, initialEditAttachments, isBlankEditText, nextEditFileKey, setRetainedEditFiles,
   type EditDraftItem, type EditSubmission,
@@ -327,7 +327,7 @@ export function EditBox({ m, ctx, wide, onDone }: { m: AnyMsg; ctx: Ctx; wide: b
     }
     return base.initial.items;
   });
-  const staleBase = messageVersion(m) !== base.version;
+  const staleBase = changedSince(m, base.version);
   const setItems = (next: EditDraftItem[] | ((cur: EditDraftItem[]) => EditDraftItem[])) => {
     setItemsState((cur) => {
       const resolved = typeof next === "function" ? next(cur) : next;
@@ -425,7 +425,7 @@ export function EditBox({ m, ctx, wide, onDone }: { m: AnyMsg; ctx: Ctx; wide: b
     addFiles(picked);
   };
   const save = async () => {
-    if (staleBase || m.deleted || messageVersion(m) !== base.version || !canSave) return;
+    if (staleBase || m.deleted || !canSave) return;
     // A quote reply keeps its quote; only what the person wrote is edited (MEL-905).
     const body = withQuoteOf(base.text, media.length && draft !== initialText ? joinMedia(typed.trim(), media) : draft.trim());
     if (body === base.text && !filesChanged) { cancel(); return; }

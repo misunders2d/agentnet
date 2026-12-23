@@ -37,6 +37,17 @@ export const messageVersion = (m: Message) => JSON.stringify([
   queuedRev(m),
   messageFiles(m).map((f) => [f.name, f.size]),
 ]);
+// changedSince: whether the message is another one than a person began to edit
+// at that version. Going out (_local -> queued_send -> stored) is not a change:
+// a message can be edited at every stage. Only while it stays queued does its
+// queue revision tell another edit. File names do not count, since storing may
+// clean one ("10:30.png"); a file edit always moves a revision.
+export const changedSince = (m: Message, version: string): boolean => {
+  const now = JSON.parse(messageVersion(m)), then = JSON.parse(version), queued = 9, files = 10;
+  if (now[queued] >= 0 && then[queued] >= 0 && now[queued] !== then[queued]) return true;
+  for (const v of [now, then]) { v[queued] = 0; v[files] = v[files].map((f: [string, number]) => f[1]); }
+  return JSON.stringify(now) !== JSON.stringify(then);
+};
 export const messageMatches = (m: Message, c: T.ControlAction) => m.dir === c.dir && (m.id === c.id || m.dir === "out" && !!(m as T.DMMessage).lid && (m as T.DMMessage).lid === c.id);
 
 function expectedFilesMatch(m: Message, opt?: OptimisticEditFiles): boolean {
@@ -85,7 +96,7 @@ export function canRetireMessageChange(m: Message, p: MessageChange, fetchSeq: n
 export function presentMessage(m: Message, p: MessageChange): Message & { _change?: MessageChange; _files?: (Blob | undefined)[]; _fileSourceIndex?: (number | undefined)[] } {
   if (changeConfirmed(m, p)) return m;
   if (p.status === "failed") return { ...m, _change: p };
-  if (messageVersion(m) !== p.original) return m;
+  if (changedSince(m, p.original)) return m;
   if (p.action === "delete") return { ...m, deleted: true, _change: p };
   const opt = p.optimisticFiles;
   return {
