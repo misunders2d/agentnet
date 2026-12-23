@@ -5,8 +5,10 @@
 Sergey: "all gifs are shown by default". v0.11.35 and v0.11.36 kept KLIPY off
 until each person enabled it, and then asked for a click on every clip. The
 implementing agents added both; the owner was never asked. Now a relay's key
-turns KLIPY on for its members, and a clip in a chat loads as it comes near
-view and plays (reduced motion still shows a still frame). "Turn off KLIPY"
+turns KLIPY on for its members, and a clip in a chat loads as it comes near view
+and plays (reduced motion still shows a still frame). A GIF sent on its own has
+no bubble around it, keeps its own shape and carries the time on the picture,
+as in Telegram. "Turn off KLIPY"
 stays, per device. Those releases stored nothing when a person turned KLIPY
 off, so such a device cannot be told from an untouched one and is on again
 after this update; from now on "off" is stored.
