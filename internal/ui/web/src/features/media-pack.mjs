@@ -141,7 +141,7 @@ export function mediaFromText(text) {
 }
 
 // A saved list or chat can reveal many items in one frame. Resolve up to one
-// page together. Keep no URLs, and nothing beyond this page's memory.
+// page together. Keep neither the URLs nor a catalog of viewed messages.
 const queues = new WeakMap();
 async function resolveBatch(client, kind, batch) {
   const work = batch.filter(job => !job.signal.aborted);
@@ -166,15 +166,8 @@ async function resolveBatch(client, kind, batch) {
 
 export async function onlinePicture(client, item, signal, onCredit) {
   const match = onlineID.exec(item.id);
-  if (!client?.enabled()) shownClips.delete(client);
   if (!match || match[1] !== item.kind || !client?.enabled()) throw new Error("KLIPY is off");
   const [, kind, slug] = match;
-  const shown = shownClips.get(client)?.get(item.id);
-  if (shown) {
-    keepShown(client, item.id, shown);
-    if (shown.credit) onCredit?.(shown.credit);
-    return shown.blob;
-  }
   let hit = item.remote;
   if (!hit) {
     hit = await new Promise((resolve, reject) => {
@@ -196,25 +189,7 @@ export async function onlinePicture(client, item, signal, onCredit) {
   }
   if (hit.kind !== kind || hit.slug !== slug) throw new Error("Wrong KLIPY item");
   if (hit.credit) onCredit?.(hit.credit);
-  const blob = await client.image(hit, signal);
-  keepShown(client, item.id, { blob, credit: hit.credit });
-  return blob;
-}
-
-// Clips on screen a moment ago, in memory only and gone with the page: going
-// back to a chat shows them at once and spends none of the relay's requests.
-const shownClips = new WeakMap(), shownBytes = 24 << 20;
-function keepShown(client, id, clip) {
-  let clips = shownClips.get(client);
-  if (!clips) shownClips.set(client, clips = new Map());
-  clips.delete(id);
-  clips.set(id, clip); // the newest is last
-  let bytes = 0;
-  for (const { blob } of clips.values()) bytes += blob.size;
-  for (const [old, { blob }] of clips) {
-    if (bytes <= shownBytes) break;
-    clips.delete(old); bytes -= blob.size;
-  }
+  return client.image(hit, signal);
 }
 
 let dataPromise = null;

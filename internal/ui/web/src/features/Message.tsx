@@ -12,6 +12,7 @@ import { sendID } from "../optimistic.mjs";
 import { localRunningDetail } from "../runningDetail";
 import { maskSpoilers } from "../linkText";
 import { mediaWords } from "./media-text.mjs";
+import { mediaFromText } from "./media-pack.mjs";
 import { parseQuote, quoteMatches, replyText, sliceQuote, type ReplyQuote as Picked } from "../reply-quote.mjs";
 import { quoteLeaves } from "../quote-source";
 import { QuoteFragment } from "./Markdown";
@@ -192,10 +193,14 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
   // Telegram shows a message's text under its photos and files, as the
   // caption of the last group (send_files_box.cpp), so attachments come first.
   const filesFirst = !m.deleted && !editing && !approved && hasFiles(m);
+  // A GIF sent on its own is the message, as in Telegram: no bubble around it,
+  // and the time on the picture.
+  const bare = !compact && !grouped && !editing && !m.deleted && !m._change && !m._failed && !approved && !quote && !link && !hasFiles(m) &&
+    (isThreadMsg(m) || !(isRequest(m) && m.pid)) && mediaFromText(text)?.kind === "gif";
   const body = (
-    <div ref={bubbleRef} data-message-bubble data-part="bubble" tabIndex={(wide || tabStop !== undefined) && (menu || attention) && !selecting ? tabStop === false ? -1 : 0 : undefined} role={(wide || tabStop !== undefined) && (menu || attention) ? "group" : undefined} aria-label={(wide || tabStop !== undefined) && (menu || attention) ? who.name + ", " + formatTime(m.at) : undefined}
+    <div ref={bubbleRef} data-bare-gif={bare ? "" : undefined} data-message-bubble data-part="bubble" tabIndex={(wide || tabStop !== undefined) && (menu || attention) && !selecting ? tabStop === false ? -1 : 0 : undefined} role={(wide || tabStop !== undefined) && (menu || attention) ? "group" : undefined} aria-label={(wide || tabStop !== undefined) && (menu || attention) ? who.name + ", " + formatTime(m.at) : undefined}
       style={editing && editWidth ? { width: Math.max(editWidth, 260) } : undefined}
-      className={"relative min-w-0 max-w-full stroke px-3.5 py-2 focus-visible:outline-offset-2 " + shape + editClass + (selected ? " ring-[3px] ring-agent-ink ring-offset-2 ring-offset-canvas" : "")}>
+      className={"relative min-w-0 max-w-full focus-visible:outline-offset-2 " + (bare ? "rounded-[18px]" : "stroke px-3.5 py-2 " + shape) + editClass + (selected ? " ring-[3px] ring-agent-ink ring-offset-2 ring-offset-canvas" : "")}>
       {wide && (hot || menuOpen) && (menu || attention) && !selecting && !editing && <Toolbar m={m} ctx={ctx} can={can} acts={acts} mine={who.mine} menuOpen={menuOpen} onMenuOpen={setMenuOpen} />}
       {last && !who.mine && (
         <span className="absolute -left-10 bottom-0">
@@ -223,7 +228,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
             {!verified && <Markdown text={marked.quoted} mention={mention} spoilers="reveal" className={filesFirst ? "mt-1.5" : undefined} />}
             <Markdown text={text} mention={mention} tail={time} spoilers="reveal" media={m._local ? "sending" : "show"} quoteRoot className={filesFirst || !verified ? "mt-1.5" : undefined} />
           </>
-          : !compact && text ? <Markdown text={text} mention={mention} tail={time} spoilers="reveal" media={m._local ? "sending" : "show"} quoteRoot className={filesFirst ? "mt-1.5" : undefined} />
+          : !compact && text ? <Markdown text={text} mention={mention} tail={bare ? undefined : time} spoilers="reveal" media={m._local ? "sending" : "show"} quoteRoot className={filesFirst ? "mt-1.5" : undefined} />
             : null}
       {!filesFirst && !m.deleted && !editing && <MessageFiles m={m} who={who} />}
       {m._change && <p role="status" className="mt-1 text-[14px] text-muted" data-message-change={m._change.status}>
@@ -233,6 +238,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
           : m._change.status === "saved" ? "Saved here · updating view…" : m._change.action === "edit" ? "Saving edit…" : "Deletion pending…"}
       </p>}
 	  {!readOnly&&!isThreadMsg(m)&&m.verified_agent&&m.topic_event?.request&&m.origin==="agent:organization"&&ctx.dm&&(ctx.dm.role||"member")==="member"&&ctx.canReply&&<UndoTopicMove m={m} conv={ctx.dm.id} />}
+      {bare && <span className="pointer-events-none absolute right-1.5 bottom-1.5 flex h-6 items-center rounded-full bg-black/65 px-2 [&_*]:!m-0 [&_*]:!text-white">{time}</span>}
       {(!text || compact) && !m.deleted && !editing && <div className="flow-root">{time}</div>}
     </div>
   );

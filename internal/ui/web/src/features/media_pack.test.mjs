@@ -291,29 +291,6 @@ test("only the chosen provider ID crosses the chat, and only visible IDs resolve
   await assert.rejects(onlinePicture({ ...client, resolve: async () => [] }, received, signal), /Unavailable/);
 });
 
-test("a clip shown before returns from this page's memory, within a bound, until KLIPY is turned off", async () => {
-  const { onlinePicture, savedItem } = await import("./media-pack.mjs");
-  const item = (n) => savedItem("klipy/gif/clip-" + n), signal = new AbortController().signal;
-  let on = true, asked = 0, credit;
-  const client = {
-    enabled: () => on,
-    resolve: async (kind, slugs) => { asked++; return slugs.map((slug) => ({ kind, slug, credit: "Studio" })); },
-    image: async () => new Blob([new Uint8Array(4 << 20)]),
-  };
-  const first = await onlinePicture(client, item(0), signal);
-  assert.equal(await onlinePicture(client, item(0), signal, (text) => { credit = text; }), first);
-  assert.equal(credit, "Studio");
-  assert.equal(asked, 1);
-  for (let n = 1; n <= 6; n++) await onlinePicture(client, item(n), signal); // 24 MiB: the oldest goes
-  assert.notEqual(await onlinePicture(client, item(0), signal), first);
-  assert.equal(asked, 8);
-  on = false;
-  await assert.rejects(onlinePicture(client, item(0), signal), /off/);
-  on = true;
-  await onlinePicture(client, item(0), signal);
-  assert.equal(asked, 9, "turning KLIPY off forgets the clips");
-});
-
 test("a KLIPY clip's name leaves out the provider's suffix", async () => {
   const { savedItem } = await import("./media-pack.mjs");
   const name = (slug) => savedItem("klipy/gif/" + slug).name;

@@ -240,6 +240,7 @@ test('search, trending, stickers, resolve, private URLs, exact fetch constraints
   assert.equal(seen[4].url, 'https://static.klipy.com/ii/stk/sm.gif?token=abc&fmt=1');
 
   // Resolve preserves provider order and issues valid private handles
+  k.consent(false); k.consent(true); // forget what the search found
   const resolved = await k.resolve('gif', ['happy-Cat-B2cX', 'md-only-3']);
   assert.deepEqual(resolved.map((x) => x.slug), ['md-only-3', 'happy-Cat-B2cX']);
   const resUrl = new URL(seen[5].url);
@@ -585,7 +586,8 @@ test('mixed-case search slugs survive canonical items replies without guessing p
   };
   assert.deepEqual((await request([saved,'second'])).map(item => item.slug), ['second',saved]);
   await assert.rejects(() => request(['happy-cat-short','second']), /invalid response/);
-  await assert.rejects(() => request([saved,'happy-cat-AA12345678','second']), /invalid response/);
+  // The same clip found by two people carries two suffixes; both must show in one chat.
+  assert.deepEqual((await request([saved,'happy-cat--A12345678','second'])).map(item => item.slug), ['second',saved,'happy-cat--A12345678']);
 });
 
 test('relay opt-in isolates each device’s choice, survives reconnect and turns off on retirement', async () => {
@@ -644,4 +646,40 @@ test('a choice that cannot be saved still stays off for this visit', async () =>
   k.consent(false);
   assert.equal(k.enabled(),false);
   await assert.rejects(k.search('gif', 'cats'), /turned off/);
+});
+
+test('clips seen on this page cost no more requests, within a bound, until KLIPY is turned off', async () => {
+  const storage = makeStorage();
+  let api = 0, media = 0, broken = false;
+  const big = new Uint8Array(4 << 20); big.set(WEBP_BYTES);
+  const make = scope => createKlipy(MOCK_KEY, { storage, scope, events: makeEvents(), fetcher: async (url) => {
+    if (!url.startsWith('https://api.')) {
+      media++;
+      return broken ? new Response('', { status: 404 }) : new Response(big, { headers: { 'content-type': 'image/webp' } });
+    }
+    api++;
+    return jsonResp({ result: true, data: { data: new URL(url).searchParams.get('slugs').split(',').map(slug => klipyEntry({ slug })) } });
+  } });
+  const k = make('phone-a');
+  const show = async n => k.image((await k.resolve('gif', ['clip-' + n]))[0]);
+  const first = await show(0);
+  assert.equal(await show(0), first);
+  assert.deepEqual([api, media], [1, 1]);
+  for (let n = 1; n <= 6; n++) await show(n); // 24 MiB: the oldest picture goes
+  assert.notEqual(await show(0), first);
+  assert.deepEqual([api, media], [7, 8]);
+  k.consent(false); k.consent(true);
+  await show(0);
+  assert.deepEqual([api, media], [8, 9], 'off forgets them, without a request in between');
+  await make('phone-b').resolve('gif', ['clip-0']);
+  assert.equal(api, 9, 'another device starts with nothing');
+  broken = true;
+  await assert.rejects(show(9)); await assert.rejects(show(9));
+  assert.equal(api, 11, 'a failed picture is looked up again');
+});
+
+test('one unusable clip does not take the others in a chat with it', async () => {
+  const k = createKlipy(MOCK_KEY, { storage: makeStorage(), events: makeEvents(), fetcher: async () => jsonResp({ result: true, data: { data: [
+    klipyEntry({ slug: 'gone', file: {} }), klipyEntry({ slug: 'fine' })] } }) });
+  assert.deepEqual((await k.resolve('gif', ['gone', 'fine'])).map(item => item.slug), ['fine']);
 });

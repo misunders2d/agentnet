@@ -88,11 +88,11 @@ export interface AnimatedImageProps {
   animated?: boolean; kind?: "gif" | "sticker"; reducedMotion?: boolean;
   onOpen?: (opener: HTMLButtonElement) => void; openLabel?: string; openTitle?: string;
   onDimensions?: (width: number, height: number) => void; onError?: () => void;
-  previewSrc?: string; busy?: boolean; tile?: boolean;
+  previewSrc?: string; busy?: boolean; tile?: boolean; controlClassName?: string;
 }
 
 export function AnimatedImage({ src, alt, animated = true, kind, className = "", mediaClassName, onOpen, openLabel,
-  openTitle, onDimensions, onError, previewSrc, busy, reducedMotion, tile }: AnimatedImageProps) {
+  openTitle, onDimensions, onError, previewSrc, busy, reducedMotion, tile, controlClassName = "right-1.5 bottom-1.5" }: AnimatedImageProps) {
   const {playing, wantsPlay, toggle} = usePlayback(src, animated, reducedMotion);
   const frame = useRef<HTMLSpanElement>(null);
   const [near, setNear] = useState<boolean>();
@@ -142,7 +142,7 @@ export function AnimatedImage({ src, alt, animated = true, kind, className = "",
     {animated && ready && <button type="button" onClick={e => { e.stopPropagation(); toggle(); }}
       aria-label={(wantsPlay ? "Pause " : "Play ") + (alt || "animation")} title={wantsPlay ? "Pause" : "Play"}
       data-animated-control={wantsPlay ? "pause" : "play"}
-      className="absolute right-1.5 bottom-1.5 z-10 grid size-11 fine-only:size-8 place-items-center rounded-full bg-black/70 text-white shadow-md hover:bg-black/85 focus-visible:outline-2 focus-visible:outline-agent-ink">
+      className={"absolute z-10 grid size-11 fine-only:size-8 place-items-center rounded-full bg-black/70 text-white shadow-md hover:bg-black/85 focus-visible:outline-2 focus-visible:outline-agent-ink " + controlClassName}>
       {wantsPlay ? <IconPlayerPauseFilled size={16} aria-hidden="true" /> : <IconPlayerPlayFilled size={16} aria-hidden="true" />}
     </button>}
   </span>;

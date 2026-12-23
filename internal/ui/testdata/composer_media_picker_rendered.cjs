@@ -378,7 +378,7 @@ async function online(browser, skin, phone, picture, pack) {
     asked.push(saved ? 'saved' : [kind, what, q, n].join(' ').replace('  ', ' '));
     if (mode === 'hold') await new Promise(done => held.push(done));
     if (mode === 'fail') return route.fulfill({status: 503, headers: cors, body: '{}'}).catch(() => {});
-    const data = q === 'nothing' ? [] : (saved || Array(24).fill()).map((slug, i) => { // the last of a page comes again on the next
+    const data = q === 'nothing' ? [] : ((saved && [...new Set(saved.map(s => s.replace(/-B{9}2$/, '')))]) || Array(24).fill()).map((slug, i) => { // the last of a page comes again on the next
       const at = saved ? +slug.split('-')[1] : (n - 1) * 23 + i, file = {url: 'https://static.klipy.com/' + at + '.webp', width: [320, 200, 480][at % 3], height: 240};
       return {creator: at === 8 ? 'Test studio' : undefined, slug: slug || (q || what) + '-' + at, title: saved ? slug.replace('-', ' ') : (q || 'Trend') + ' ' + at, type: kind.slice(0, -1), file: {sm: {webp: file}}};
     });
@@ -387,7 +387,7 @@ async function online(browser, skin, phone, picture, pack) {
   const shot = name => page.screenshot({path: path.join(shots, 'media-picker-' + tag + '-' + name + '.png')});
   const searches = () => asked.filter(a => a !== 'media' && a !== 'saved');
   try {
-    await context.request.get(start.origin + '/fixture-media/reset', {params: {gif: '🎞️ [GIF · KLIPY · bird-8]'}});
+    await context.request.get(start.origin + '/fixture-media/reset', {params: {gif: '🎞️ [GIF · KLIPY · bird-8]', sticker: '🎞️ [GIF · KLIPY · bird-8-BBBBBBBBB2]'}});
     await openSkin(page, skin);
     await page.getByRole('button', {name: /^Bob/}).first().click();
     const composer = page.locator('form[data-part="composer"]'), panel = page.locator('[data-composer-picker]'), picker = panel.locator('[data-picker-pane]:not(.invisible)');
@@ -413,7 +413,17 @@ async function online(browser, skin, phone, picture, pack) {
     mode = 'ok'; await page.evaluate(() => dispatchEvent(new Event('online')));
     await received.locator('img,canvas').first().waitFor();
     await received.getByText('KLIPY · Test studio').waitFor();
-    assert.equal(asked.filter(x => x === 'saved').length, 3, 'one lookup per attempt');
+    assert.equal(asked.filter(x => x === 'saved').length, 3, 'one lookup per attempt, for every clip in view');
+    // Another person's pick of the same clip has its own suffix. Alone in its
+    // message it is the message: no bubble around it, its own shape, the time on it.
+    const alone = page.locator('[data-mid="m-sticker"] [data-bare-gif]');
+    await alone.locator('img,canvas').first().waitFor();
+    const fit = await alone.evaluate(el => {
+      const art = el.querySelector('img,canvas'), a = art.getBoundingClientRect(), b = el.getBoundingClientRect(), t = el.querySelector('time').getBoundingClientRect();
+      const shape = art.naturalWidth ? art.naturalWidth / art.naturalHeight : art.width / art.height;
+      return {gap: Math.max(...['left', 'top', 'right', 'bottom'].map(k => Math.abs(a[k] - b[k]))), off: Math.abs(a.width / a.height - shape), time: t.top > a.top && t.bottom <= a.bottom && t.right <= a.right};
+    });
+    assert(fit.gap <= 1 && fit.off < .02 && fit.time, tag + ' GIF alone ' + JSON.stringify(fit));
     assert.equal(await page.getByText('Load from KLIPY').count(), 0);
     await shot('received');
     // Back in the chat, the clip is there again without another request.

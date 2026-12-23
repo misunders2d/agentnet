@@ -3,7 +3,7 @@
 //   - Direct client-side calls to https://api.klipy.com and media loads from
 //     https://static.klipy.com, static1.klipy.com, static2.klipy.com only,
 //     preserving returned query parameters verbatim.
-//   - No proxy, no rehosting, no persistent media/URL cache, no ad endpoints,
+//   - No proxy, no rehosting, no media/URL cache beyond this page's memory, no ad endpoints,
 //     no customer_id or user telemetry, no keys embedded here.
 //   - On by default where the relay has a key (owner, 2026-12-23): GIFs show
 //     without a click. A person can turn it off per device, which aborts
@@ -22,6 +22,7 @@ const MAX_ITEMS_PER_RESPONSE = 48;
 const MAX_DIMENSION = 4096;
 const MAX_API_BYTES = 512 * 1024;
 const MAX_MEDIA_BYTES = 4 * 1024 * 1024;
+const MAX_SHOWN_BYTES = 24 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 12_000;
 
 const KEY_RE = /^[A-Za-z0-9._-]{8,256}$/;
@@ -205,6 +206,10 @@ export function createKlipy(clientKey = '', deps = {}) {
 
   // Private state: media URLs never appear on KlipyItem objects.
   const itemMedia = new WeakMap();
+  // Clips found and shown on this page, so going back to a chat neither waits
+  // nor spends the relay's hourly requests. Turning KLIPY off forgets them.
+  const found = new Map(); // kind/slug -> item
+  const shown = new Map(); // item -> blob, the newest last
   const activeControllers = new Set();
   const listeners = new Set();
   let epoch = 1;
@@ -226,6 +231,8 @@ export function createKlipy(clientKey = '', deps = {}) {
       try { ctrl.abort(REASON_REVOKED); } catch { /* ignore */ }
     }
     activeControllers.clear();
+    found.clear();
+    shown.clear();
   }
 
   function notify() {
@@ -464,37 +471,40 @@ export function createKlipy(clientKey = '', deps = {}) {
       // Search includes a ten-character suffix that /items omits. Send
       // the original slug verbatim. Bind the answer back to that exact
       // request, never a partial title match or its position in the page.
-      let slug = raw.slug;
+      // Two searches give one clip two suffixes, and a chat can hold both:
+      // the answer is for every request with that slug.
+      let slugs = [raw.slug];
       if (expectedSlugs) {
-        if (!expectedSlugs.has(slug)) {
-          const originals = [...expectedSlugs].filter(s => s.startsWith(raw.slug + '-') &&
-            /^[a-zA-Z0-9_-]{10}$/.test(s.slice(raw.slug.length + 1)));
-          if (originals.length !== 1) throw new Error('KLIPY returned an invalid response.');
-          slug = originals[0];
-        }
-        if (seenSlugs.has(slug)) throw new Error('KLIPY returned an invalid response.');
-        seenSlugs.add(slug);
+        slugs = [...expectedSlugs].filter(s => s === raw.slug || s.startsWith(raw.slug + '-') &&
+          /^[a-zA-Z0-9_-]{10}$/.test(s.slice(raw.slug.length + 1)));
+        if (!slugs.length) throw new Error('KLIPY returned an invalid response.');
+        slugs = slugs.filter(s => !seenSlugs.has(s));
+        for (const s of slugs) seenSlugs.add(s);
       }
       const rendition = pickRendition(raw.file);
       if (!rendition) {
+        if (expectedSlugs) continue; // this clip is unavailable; the others still show
         throw new Error('KLIPY returned an invalid response.');
       }
       // Optional provider credit is display text, never an address to fetch.
       const credit = [raw.creator, raw.username, raw.source].find(t => typeof t === 'string' && t.trim());
-      const item = Object.freeze({
-        ...(credit ? { credit: credit.trim().slice(0, 120) } : {}),
-        kind,
-        slug,
-        title: raw.title.trim().slice(0, 200),
-        width: rendition.width,
-        height: rendition.height,
-      });
-      itemMedia.set(item, Object.freeze({
-        url: rendition.url,
-        expectedMime: rendition.expectedMime,
-        epoch: reqEpoch,
-      }));
-      out.push(item);
+      for (const slug of slugs) {
+        const item = Object.freeze({
+          ...(credit ? { credit: credit.trim().slice(0, 120) } : {}),
+          kind,
+          slug,
+          title: raw.title.trim().slice(0, 200),
+          width: rendition.width,
+          height: rendition.height,
+        });
+        itemMedia.set(item, Object.freeze({
+          url: rendition.url,
+          expectedMime: rendition.expectedMime,
+          epoch: reqEpoch,
+        }));
+        found.set(kind + '/' + slug, item);
+        out.push(item);
+      }
     }
     return Object.freeze(out);
   }
@@ -550,11 +560,14 @@ export function createKlipy(clientKey = '', deps = {}) {
     requireEnabled();
 
     const reqEpoch = epoch;
-    const params = new URLSearchParams({ slugs: orderedUnique.join(',') });
+    const known = orderedUnique.map(s => found.get(kind + '/' + s)).filter(Boolean);
+    for (const item of known) expected.delete(item.slug);
+    if (!expected.size) return Object.freeze(known);
+    const params = new URLSearchParams({ slugs: [...expected].join(',') });
     const url = `${API_ORIGIN}/api/v1/${encodeURIComponent(key)}/${segment}/items?${params.toString()}`;
     const { bytes } = await runFetch(url, signal, MAX_API_BYTES, false, reqEpoch);
     const data = parseJsonResponse(bytes);
-    return buildItems(data.data, kind, reqEpoch, expected);
+    return Object.freeze([...known, ...buildItems(data.data, kind, reqEpoch, expected)]);
   }
 
   async function image(item, signal) {
@@ -571,13 +584,36 @@ export function createKlipy(clientKey = '', deps = {}) {
     if (!safeUrl) {
       throw new Error('KLIPY returned an invalid response.');
     }
+    const again = shown.get(item);
+    if (again) { keep(item, again); return again; }
     const reqEpoch = epoch;
-    const { bytes, mime } = await runFetch(safeUrl, signal, MAX_MEDIA_BYTES, true, reqEpoch);
+    let answer;
+    try {
+      answer = await runFetch(safeUrl, signal, MAX_MEDIA_BYTES, true, reqEpoch);
+    } catch (err) {
+      if (err?.name !== 'AbortError') found.delete(item.kind + '/' + item.slug); // its address may have changed
+      throw err;
+    }
+    const { bytes, mime } = answer;
     const sniffed = sniffMediaBytes(bytes);
     if (!sniffed || sniffed !== mime) {
       throw new Error('KLIPY returned an unsupported media type.');
     }
-    return new Blob([bytes], { type: sniffed });
+    const blob = new Blob([bytes], { type: sniffed });
+    keep(item, blob);
+    return blob;
+  }
+
+  function keep(item, blob) {
+    shown.delete(item);
+    shown.set(item, blob);
+    let size = 0;
+    for (const b of shown.values()) size += b.size;
+    for (const [old, b] of shown) {
+      if (size <= MAX_SHOWN_BYTES) break;
+      shown.delete(old);
+      size -= b.size;
+    }
   }
 
   return Object.freeze({

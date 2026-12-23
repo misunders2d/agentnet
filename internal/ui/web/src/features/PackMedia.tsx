@@ -67,8 +67,9 @@ export function usePackPicture(item: MediaItem | undefined, klipy?: Klipy, attem
   return id && got?.id === id && got.attempt === attempt && (!online || klipy) ? got : {url: undefined, credit: undefined};
 }
 
-/** PackMedia keeps one size from the first frame, so a chat never jumps when
- *  the picture arrives: a sticker's square, or a GIF's own shape. */
+/** PackMedia takes a sticker's square, or a GIF's own shape. A message names no
+ *  size, so a GIF new to this page holds 4:3 until its picture arrives. */
+const shapes = new Map<string, number>();
 type PackProps = { item: MediaItem; small?: boolean; sending?: boolean };
 
 export function PackMedia(props: PackProps) {
@@ -78,7 +79,7 @@ export function PackMedia(props: PackProps) {
 
 function SharedClip(props: PackProps) {
   const { klipy, on } = useKlipy();
-  if (!on) return <span className="block rounded-lg bg-ink/[.06] p-3 text-sm">
+  if (!on) return <span className="block rounded-[18px] bg-ink/[.06] p-3 pb-9 text-sm">
     {mediaLabel(props.item)}<span className="block text-text-2">{klipy ? "KLIPY is off on this device. Turn it on in the picker to view." : "Online media is off for this workspace."}</span>
   </span>;
   return <Picture {...props} klipy={klipy} />;
@@ -98,24 +99,27 @@ function Picture({ item, small, sending, klipy }: PackProps & { klipy?: Klipy })
   }, [near]);
   const {url, credit} = usePackPicture(near ? item : undefined, klipy, attempt);
   const failed = url === null;
-  useEffect(() => { // back online: try again without a click
+  useEffect(() => { // back online: a failed clip is asked for again once it is in view
     if (!failed || !klipy) return;
-    const again = () => setAttempt((n) => n + 1);
+    const again = () => setNear(false);
     addEventListener("online", again);
     return () => removeEventListener("online", again);
   }, [failed, klipy]);
   const gif = item.kind === "gif", side = small ? 96 : gif ? 256 : 144;
-  const ratio = gif ? (item.width || 4) / (item.height || 3) : 1;
-  const box = { width: Math.round(Math.min(side, side * ratio)), aspectRatio: String(ratio) };
+  const [seen, setSeen] = useState(() => shapes.get(item.id));
+  const ratio = gif ? seen || (item.width || 4) / (item.height || 3) : 1;
+  const box = { width: Math.round(Math.min(side, side * 1.25 * ratio)), aspectRatio: String(ratio) }; // at most 320px high
   return <span ref={frame} className="group/media relative block max-w-full" style={box}>
     {failed && (
       <button type="button" onClick={(e) => { e.stopPropagation(); setAttempt((n) => n + 1); }}
-        className="grid size-full max-w-full place-items-center overflow-hidden rounded-xl bg-ink/[.06] p-2 text-center text-[14px] font-semibold">
+        className="grid size-full max-w-full place-items-center overflow-hidden rounded-[18px] bg-ink/[.06] p-2 text-center text-[14px] font-semibold">
         <span className="min-w-0 max-w-full"><span className="block truncate">{klipy ? "Couldn’t load from KLIPY" : mediaLabel(item)}</span><span className="block font-normal underline">Show again</span></span>
       </button>
     )}
-    {url === undefined && klipy && <span role="status" className="grid size-full place-items-center rounded-xl bg-ink/[.06] text-sm">Loading…</span>}
-    {url && <AnimatedImage src={url} alt={item.name + (gif ? " GIF" : " sticker")} animated={moves(item)} kind="sticker" className="size-full" mediaClassName="block size-full object-contain" />}
+    {url === undefined && klipy && <span role="status" className="grid size-full place-items-center rounded-[18px] bg-ink/[.06] text-sm">Loading…</span>}
+    {url && <AnimatedImage src={url} alt={item.name + (gif ? " GIF" : " sticker")} animated={moves(item)} kind="sticker" className={"size-full" + (gif ? " !flex !rounded-[18px]" : "")} mediaClassName="block size-full object-contain"
+      controlClassName={gif && !small ? "left-0 top-0 !bg-transparent !shadow-none [&>svg]:size-7 [&>svg]:rounded-full [&>svg]:bg-black/65 [&>svg]:p-1.5 fine-only:data-[animated-control=pause]:opacity-0 group-hover/media:!opacity-100 focus-visible:!opacity-100" : undefined}
+      onDimensions={(w, h) => { if (gif && w && h) { shapes.set(item.id, w / h); setSeen(w / h); } }} />}
     {url && klipy && <ProviderCredit credit={credit} />}
     {!small && url && <Favorite item={item} overlay />}
   </span>;
