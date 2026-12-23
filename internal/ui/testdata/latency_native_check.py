@@ -188,8 +188,10 @@ finally:
             try:
                 shutil.rmtree(root, onerror=removed_owned_child)
                 break
-            except PermissionError:
-                if system != 'Windows' or time.monotonic() >= teardown_end:
+            except OSError as error:
+                # Held (access denied), or refilled during the walk (145, not empty).
+                held = isinstance(error, PermissionError) or getattr(error, 'winerror', None) == 145
+                if system != 'Windows' or not held or time.monotonic() >= teardown_end:
                     raise
                 time.sleep(min(.05, max(0, teardown_end-time.monotonic())))
     except Exception as cleanup_error:

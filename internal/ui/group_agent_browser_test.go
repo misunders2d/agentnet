@@ -2,18 +2,14 @@ package ui
 
 import (
 	"bytes"
-	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"filippo.io/age"
 	"github.com/misunders2d/agentnet/internal/client"
@@ -21,59 +17,6 @@ import (
 	"github.com/misunders2d/agentnet/internal/identity"
 	"github.com/misunders2d/agentnet/internal/protocol"
 )
-
-// Explicit synthetic native sender, not worker artifact collection. The real
-// worker report remains separate; this existing SendConv API supplies files
-// solely for the late-linked browser's recovery acceptance fixture.
-func TestGroupLateBrowserSignedFileOutputFixture(t *testing.T) {
-	input := os.Getenv("AGENTNET_GROUP_OUTPUT_FIXTURE")
-	if input == "" {
-		t.Skip("isolated rendered fixture only")
-	}
-	var request struct {
-		Home, Conv, PID, AgentID, RequestID, Kind string
-	}
-	raw, err := os.ReadFile(input)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = json.Unmarshal(raw, &request); err != nil {
-		t.Fatal(err)
-	}
-	world := os.Getenv("AGENTNET_GROUP_WORLD")
-	if world == "" || !strings.HasPrefix(request.Home, world+string(os.PathSeparator)) || !strings.HasPrefix(input, world+string(os.PathSeparator)) {
-		t.Fatal("fixture requires its exact private world")
-	}
-	if request.Kind != envelope.KindAnswer && request.Kind != envelope.KindResult {
-		t.Fatal("fixture only signs named output")
-	}
-	a, err := client.Open(request.Home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer a.Close()
-	var files []client.OutgoingFile
-	for _, name := range []string{"z.txt", "a.txt"} {
-		p := filepath.Join(world, "signed-output-"+request.Kind+"-"+name)
-		if err = os.WriteFile(p, []byte("PID_SYNTHETIC_"+request.Kind+"_"+name+"\n"), 0600); err != nil {
-			t.Fatal(err)
-		}
-		files = append(files, client.OutgoingFile{Path: p, Name: name})
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	result, err := a.SendConv(ctx, request.Conv, client.ConvOutgoing{Kind: request.Kind, Body: "Synthetic signed native " + request.Kind + " with files", PID: request.PID, AgentID: request.AgentID, ReplyTo: request.RequestID, Files: files, Origin: envelope.OriginAgentPrefix + "agentstub", Emotion: "calm"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err = json.Marshal(result)
-	if err == nil {
-		err = os.WriteFile(input+".result.json", raw, 0600)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-}
 
 func groupOutsideBrowserVectors(t *testing.T, old protocol.ConvRoot, alice, bob *identity.Identity, ar, br protocol.PersonRoster, browser identity.Public, browserRoster protocol.PersonRoster) map[string]any {
 	t.Helper()

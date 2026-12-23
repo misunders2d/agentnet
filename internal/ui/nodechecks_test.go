@@ -25,6 +25,13 @@ func TestNodeModuleChecks(t *testing.T) {
 		{"--test", "web/src/features/media_pack.test.mjs"},
 		{"--test", "testdata/klipy_check.mjs"},
 		{"--test", "web/src/reply-quote.test.mjs"},
+		{"--test", "web/src/composer-mentions.test.mjs"},
+		{"--test", "web/src/early-actions.test.mjs"},
+		{"--test", "web/src/edit-attachments.test.mjs"},
+		{"--test", "web/src/legacy-drafts.test.mjs"},
+		{"--test", "web/src/send-recovery.test.mjs"},
+		{"--test", "web/src/structural.test.mjs"},
+		{"--test", "web/src/ui/image-clipboard.test.mjs"},
 	} {
 		out, err := exec.Command(node, check...).CombinedOutput()
 		if err != nil {

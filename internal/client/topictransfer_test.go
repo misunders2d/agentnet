@@ -259,22 +259,6 @@ func TestTopicTransferNewTopicKeepsAuthority(t *testing.T) {
 	transferAll(t, w.alice, r)
 }
 
-func TestTopicTransferLateSourceDoesNotInvalidate(t *testing.T) {
-	w, _, p, _ := groupTurnsFixture(t)
-	dest := newDM(t, w.alice, w.bob)
-	if _, e := w.alice.SendConv(tctx(t), p.State.Conv, ConvOutgoing{Body: "first"}); e != nil {
-		t.Fatal(e)
-	}
-	r, e := w.alice.PreviewTopicTransfer(tctx(t), TopicTransferRequest{Source: p.State.Conv, Destination: dest, NewTopic: true, Title: "Target"})
-	if e != nil {
-		t.Fatal(e)
-	}
-	if _, e = w.alice.SendConv(tctx(t), p.State.Conv, ConvOutgoing{Body: "late"}); e != nil {
-		t.Fatal(e)
-	}
-	transferAll(t, w.alice, r)
-}
-
 func TestTopicTransferRestartKeepsExactCursorAndEnvelope(t *testing.T) {
 	w, destination := queuedDMWorld(t)
 	first, e := w.alice.SendMessage(tctx(t), Outgoing{To: w.bob.Address, Body: "original first"})

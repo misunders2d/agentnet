@@ -4,12 +4,13 @@
 // focusing it scrolled the whole app up (half-blank Settings → Appearance).
 //   node page_fixed_rendered.cjs DAEMON_URL_WITH_TOKEN
 const path = require('path'), assert = require('node:assert/strict');
-const { chromium } = require(process.env.AGENTNET_PLAYWRIGHT || 'playwright-core');
+const playwright = require(process.env.AGENTNET_PLAYWRIGHT || 'playwright-core');
+const engine = process.env.AGENTNET_INTERACTION_ENGINE || 'chromium';
 const [target] = process.argv.slice(2);
 const shots = process.env.AGENTNET_SCREENSHOTS;
 
 (async () => {
-  const browser = await chromium.launch({ headless: true, executablePath: process.env.AGENTNET_CHROMIUM || '/usr/bin/chromium' });
+  const browser = await playwright[engine].launch({ headless: true, executablePath: engine === 'chromium' ? process.env.AGENTNET_CHROMIUM || '/usr/bin/chromium' : undefined });
   const problems = [];
   const run = async (skin, width, height, native, scheme = 'dark') => {
     const tag = [skin, width, native ? 'app' : 'browser', scheme].join('-');
@@ -35,12 +36,18 @@ const shots = process.env.AGENTNET_SCREENSHOTS;
     };
     // Chromium and WebKit scroll a focused control's ancestors into view.
     const focusAll = async (where) => {
-      const hidden = await page.evaluate(() => {
-        const list = [...document.getElementById('skin').shadowRoot.querySelectorAll('input, button, [tabindex]')].filter((e) => !e.disabled && !e.closest('[inert]'));
-        for (const e of list) e.focus();
-        return list.length;
+      const seen = await page.evaluate(() => {
+        const host = document.getElementById('skin'), root = host.shadowRoot.querySelector('.an-root'), boxes = [document.documentElement, document.body, host, root].filter(Boolean);
+        const list = [...host.shadowRoot.querySelectorAll('input, button, [tabindex]')].filter((e) => !e.disabled && !e.closest('[inert]')), moved = [];
+        // After each one: a later focus can scroll the page back.
+        for (const e of list) {
+          e.focus();
+          if (boxes.some((b) => b.scrollTop !== 0)) { moved.push((e.getAttribute('aria-label') || e.innerText || e.type || e.tagName).slice(0, 40)); for (const b of boxes) b.scrollTop = 0; }
+        }
+        return { count: list.length, moved };
       });
-      assert(hidden > 0, tag + ' ' + where + ': nothing to focus');
+      assert(seen.count > 0, tag + ' ' + where + ': nothing to focus');
+      if (seen.moved.length) problems.push(tag + ' ' + where + ': page moved by ' + seen.moved.join(', '));
       await still(where + ' after focus');
     };
     const nav = page.getByRole('navigation', { name: 'Main' });

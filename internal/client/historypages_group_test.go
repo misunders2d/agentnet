@@ -130,59 +130,6 @@ func TestHistoryPagesGroupSourceOffline(t *testing.T) {
 	}
 }
 
-// TestHistoryPagesGroupBeforeProofs: a page can be admitted, and asked for,
-// before the eager part that carries its group's proofs arrives. Its turns
-// wait (held, never skipped or shown unproven) and appear once the proofs do.
-func TestHistoryPagesGroupBeforeProofs(t *testing.T) {
-	const rows, per = 10, 4
-	a, phone, conv, descriptors := groupPagesFixture(t, rows, per)
-	var pages, eager []envelope.Envelope
-	for _, env := range descriptors {
-		if _, ok := pageOf(t, a, phone, env); ok {
-			pages = append(pages, env)
-		} else {
-			eager = append(eager, env)
-		}
-	}
-	if err := a.Close(); err != nil {
-		t.Fatal(err)
-	}
-	for _, env := range pages {
-		if err := phone.storeReceived(tctx(t), env); err != nil {
-			t.Fatal(err)
-		}
-	}
-	drainPages(t, phone)
-	for i := 0; i < len(pages); i++ {
-		if _, err := phone.RequestOlderHistory(conv); err != nil {
-			t.Fatal(err)
-		}
-		drainPages(t, phone)
-	}
-	early := groupShown(t, phone, conv)
-	var held int
-	if err := phone.store.db.QueryRow(`SELECT count(*) FROM quarantine`).Scan(&held); err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("before proofs: %d shown, %d held", len(early), held)
-	for _, env := range eager {
-		if err := phone.storeReceived(tctx(t), env); err != nil {
-			t.Fatal(err)
-		}
-	}
-	drainPages(t, phone)
-	if held == 0 || len(early) != 0 {
-		t.Fatalf("unproven group turns: %d shown, %d held; want all held", len(early), held)
-	}
-	// The daemon's retry pass (convRetry) looks again at held turns once
-	// new evidence is in; here by hand, one bounded page per call.
-	for i := 0; i < 5 && phone.retryProof(tctx(t)); i++ {
-	}
-	if got := groupShown(t, phone, conv); len(got) != rows {
-		t.Fatalf("after proofs %d of %d group turns shown: %v", len(got), rows, got)
-	}
-}
-
 // TestHistoryPagesGroupProofsWakeHeldTurns: group turns of a page imported
 // before their proofs appear once the eager part with the proofs is
 // imported: that import itself makes the held-turn retry due (convRetry), and

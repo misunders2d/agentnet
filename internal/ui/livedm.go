@@ -1116,25 +1116,26 @@ func pageOrder(shown []client.ConvMessage, queued []client.ScheduledSend) []page
 	if len(queued) == 0 {
 		return order
 	}
-	at := make([]time.Time, len(shown), cap(order))
+	// Shown second, then the order things happened here, as sortChatDisplay.
+	at := make([][2]int64, len(shown), cap(order))
 	sent := make(map[string]bool)
 	for i := range shown {
 		m := &shown[i]
 		if m.Dir == "out" {
 			sent[m.LID] = true
 		}
-		at[i] = time.Unix(m.DisplaySecond(), 0)
+		at[i] = [2]int64{m.DisplaySecond(), m.AtMS}
 	}
 	for q, s := range queued {
 		if sent[s.ID] {
 			continue
 		}
 		sent[s.ID] = true
-		i := len(order)
-		for i > 0 && at[i-1].After(s.Created) {
+		i, created := len(order), [2]int64{s.Created.Unix(), s.Created.UnixMilli()}
+		for i > 0 && slices.Compare(at[i-1][:], created[:]) > 0 {
 			i--
 		}
-		order, at = slices.Insert(order, i, pageSlot{-1, q}), slices.Insert(at, i, s.Created)
+		order, at = slices.Insert(order, i, pageSlot{-1, q}), slices.Insert(at, i, created)
 	}
 	return order
 }

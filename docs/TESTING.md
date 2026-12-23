@@ -92,7 +92,7 @@ and fix reproducible failures. Every required test still gates publication.
   native job on any other label (a pinned `macos-15`) keeps internal/client
   in its own run. Native Linux (`ubuntu-latest`, full qualification) runs only
   the internal/client tests listed in `scripts/native-linux-client-tests.txt`,
-  through `scripts/native-linux-client.sh` beside the other packages: the
+  through `scripts/native-linux-client.sh` beside a few other packages: the
   Linux race shards run every client test, so the native copy keeps the tests
   whose Linux run differs without race or that reach a Linux-only gate. The
   list is explicit and grouped by reason (Linux-only test files, `raceOn`
@@ -109,7 +109,10 @@ and fix reproducible failures. Every required test still gates publication.
   cgo, test and external test files), each file's functions from Go's parser
   (`scripts/nativelinuxdecls`), and which of them are tests from the binaries'
   own `go test -list`. It refuses a
-  count below 1; `--check` stops after the checks. Focused dispatch
+  count below 1; `--check` stops after the checks. The other packages there are
+  only `./cmd/agentnet` and `./mobile/core` (every schema step) and the two
+  compatibility tests in `./itest`; the race jobs run the rest on Linux.
+  Focused dispatch
   (`test_packages`, `test_run`) still runs the whole package there. Measured
   job time (start to finish, not queue): native Linux 1016 s → 437 s, race
   cmd-0 519 → 301 s, cmd-1 410 → 196 s with the schema image, pkgs 332 →
@@ -124,6 +127,31 @@ and fix reproducible failures. Every required test still gates publication.
   Platform-specific and opt-in skips must not be reported as executed tests.
   Add a focused regression for every bug. Tests that need a real model or
   infrastructure are opt-in (`AGENTNET_LIVE=claude`, `scripts/hub-container-test.sh`).
+
+### Linux jobs on Colab
+
+`scripts/colab-ci.sh JOB...` runs Linux jobs of one pushed commit on up to two
+8-CPU Colab machines, beside GitHub's 20 runners. It replaces no required
+GitHub job. Use it:
+
+- before each release: `scripts/colab-ci.sh rendered-rest`, the browser
+  tests no GitHub job selects (`scripts/rendered-rest.sh`, also runnable
+  here). It took over from the nightly workflow and includes the 20 real
+  IndexedDB sync tests that no job selected. A skip counts as a failure;
+- for repeats of a doubtful Linux test:
+  `scripts/colab-ci.sh 'hub20=go test -count=20 ./internal/hub'`, or one race
+  shard by name.
+
+The complete race suite stays on GitHub. On December 22, 2026, several of its
+shards ran into their own time limits on Colab's slower CPUs, at two jobs a
+machine; the limits were not changed. `TestBrowserTopicTransferFilesRealIndexedDB`
+runs in GitHub's browser storage step for another reason: on Colab about half
+its runs hang (docs/DECISIONS.md).
+
+It needs the `colab` CLI signed in and spends the account's compute units.
+Machines stop when the script ends or is interrupted; `colab sessions` lists
+any that did not. macOS, Windows, Android and the container journey run only on
+GitHub. A Colab time is not a latency qualification: jobs share a machine.
 
 For a focused native reconnect measurement, set `test_packages` to
 `./internal/client` and `test_run` to

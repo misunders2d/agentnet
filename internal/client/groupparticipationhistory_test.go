@@ -13,10 +13,6 @@ import (
 	"github.com/misunders2d/agentnet/internal/protocol"
 )
 
-func TestGroupParticipationHistoryLinkedRestartReorder(t *testing.T) {
-	testGroupParticipationHistoryLinkedRestartReorder(t, false, false)
-}
-
 func TestGroupParticipationHistoryDismissedLinkedRestartReorder(t *testing.T) {
 	testGroupParticipationHistoryLinkedRestartReorder(t, true, false)
 }

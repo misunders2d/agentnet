@@ -18,7 +18,7 @@ import (
 
 // seedBulkConvRows clones a real stored inbox or outbox row of conv (and its
 // room_context admission for pid) into count distinct authorized rows inside
-// one transaction (same trusted pattern as promptbench_test.go:benchSynthesize),
+// one transaction,
 // avoiding hundreds of full network sends.
 func seedBulkConvRows(t *testing.T, a *Agent, conv, pid, table, seedID, authorFP string, count int, prefix string) {
 	t.Helper()
@@ -1172,3 +1172,6 @@ func TestDirectContextDisplayAndScopeIsolation(t *testing.T) {
 		}
 	})
 }
+
+// lit is s as an SQL text literal.
+func lit(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }

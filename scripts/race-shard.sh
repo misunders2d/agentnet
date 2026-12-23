@@ -43,7 +43,6 @@ run_partition() {
 			part=i++%n
 			if (ui && n==3) {
 				if ($0=="TestMEL736OneBrowserParity") part=0
-				if ($0=="TestMEL736OneRendered") part=0
 				if ($0=="TestBrowserEngineBacklogCatchUp") part=1
 				if ($0=="TestTwoOrdinaryPeopleLinkedStateJourney") part=1
 				if ($0=="TestBrowserAssistantReactionsMatchGo") part=1

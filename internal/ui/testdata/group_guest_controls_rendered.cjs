@@ -552,35 +552,12 @@ const shadow=document.querySelector('#skin').attachShadow({mode:'open'}),css=new
 const skinRoot=document.createElement('div');skinRoot.className='skin-root';shadow.append(skinRoot);const module=await import(base+manifest.entry);await module.mount(skinRoot,host);
 window.openGroup=()=>open(variant.startsWith('guest-events-')?fixture.thread.id:seed.thread.id,'conversation');window.openFixtureMessage=(id,context)=>open(id,'message',context);window.reloadFixture=()=>changed?.({type:'change',seq:++fixture.overview.seq});
 window.disableInvite=()=>{Object.assign(fixture.overview.group_invitations[0],{can_cancel:false,can_refresh:false});changed?.({type:'change',seq:++fixture.overview.seq});};window.ready=true;
-if(new URL(location.href).searchParams.get('native')==='1'){
- const frame=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))),sleep=ms=>new Promise(r=>setTimeout(r,ms));
- setTimeout(async()=>{let result;try{
-  await openGroup();const dom=()=>document.querySelector('#skin').shadowRoot;
-  for(let n=0;n<200&&dom().querySelectorAll('[data-mid]').length!==1200;n++)await sleep(25);
-  await document.fonts.ready;await frame();
-  if(dom().querySelectorAll('[data-mid]').length!==1200)throw Error('Native timeline did not load');
-  const input=dom().querySelector('form[aria-label="Write a message"] textarea');
-  fixture.requests=[];fixture.profile.formats=0;fixture.profile.inputs=[];fixture.profile.measuring=true;
-  const setter=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set;
-  for(const text of ['Draft','Draft grows','Draft stays unsent']){setter.call(input,text);input.dispatchEvent(new Event('input',{bubbles:true,composed:true}));await frame();}
-  const typed={...fixture.profile,inputs:[...fixture.profile.inputs]},start=performance.now();
-  fixture.thread.messages.push({id:'perf-new',lid:'perf-new',from:'brin/desktop',dir:'in',kind:'message',body:'Newest arrival remains responsive',at:'2026-10-05T11:00:00Z',unread:false,actions:[]});reloadFixture();
-  for(let n=0;n<200&&!dom().querySelector('[data-mid="perf-new"]');n++)await sleep(25);await frame();
-  result={kind:'native-comic-render-profile',width:innerWidth,typed,arrivalMs:performance.now()-start,rows:dom().querySelectorAll('[data-mid]').length,draft:input.value,sent:fixture.requests.some(r=>['/api/dm/send','/api/dm/agent/ask','/api/act'].includes(r.path))};
- }catch(e){result={error:String(e),stack:e.stack};}await fetch('/native-result',{method:'POST',body:JSON.stringify(result)});},100);
-}
-
 `;
-let nativeFinish;
-const server=http.createServer((req,res)=>{if(req.url==='/native-result'&&req.method==='POST'){let body="";req.on("data",chunk=>body+=chunk);req.on("end",()=>{fs.writeFileSync(path.join(evidence,"native-result.json"),body);res.end("{}");nativeFinish?.();});return;}const u=new URL(req.url,'http://127.0.0.1');if(u.pathname==='/'){res.setHeader('Content-Type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}#skin{height:100dvh}</style><div id="skin"></div><script type="module" src="/boot.mjs"></script>');return;}if(u.pathname==='/boot.mjs'){res.setHeader('Content-Type','text/javascript');res.end(boot);return;}if(u.pathname.startsWith('/assets/')){let file=path.resolve(root,'.'+u.pathname.slice(7));const office=path.join(root,'skins','office')+path.sep;if(file.startsWith(office)&&!fs.existsSync(file))file=path.join(root,'skins','comic',file.slice(office.length));if(file.startsWith(root+path.sep)&&fs.existsSync(file)&&fs.statSync(file).isFile()){res.setHeader('Content-Type',file.endsWith('.mjs')?'text/javascript':file.endsWith('.css')?'text/css':file.endsWith('.json')?'application/json':file.endsWith('.woff2')?'font/woff2':'application/octet-stream');res.end(fs.readFileSync(file));return;}}res.statusCode=404;res.end('fixture route missing');});
+const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://127.0.0.1');if(u.pathname==='/'){res.setHeader('Content-Type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}#skin{height:100dvh}</style><div id="skin"></div><script type="module" src="/boot.mjs"></script>');return;}if(u.pathname==='/boot.mjs'){res.setHeader('Content-Type','text/javascript');res.end(boot);return;}if(u.pathname.startsWith('/assets/')){let file=path.resolve(root,'.'+u.pathname.slice(7));const office=path.join(root,'skins','office')+path.sep;if(file.startsWith(office)&&!fs.existsSync(file))file=path.join(root,'skins','comic',file.slice(office.length));if(file.startsWith(root+path.sep)&&fs.existsSync(file)&&fs.statSync(file).isFile()){res.setHeader('Content-Type',file.endsWith('.mjs')?'text/javascript':file.endsWith('.css')?'text/css':file.endsWith('.json')?'application/json':file.endsWith('.woff2')?'font/woff2':'application/octet-stream');res.end(fs.readFileSync(file));return;}}res.statusCode=404;res.end('fixture route missing');});
 (async()=>{
  let browser;const errors=[],shots=[];
  try{
   await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port;
-  if(process.env.AGENTNET_NATIVE_FIXTURE==='1'){
-   fs.writeFileSync(path.join(evidence,'native-url'),origin+'/?skin=comic&case=render-perf&native=1');
-   await new Promise(resolve=>{nativeFinish=resolve;});return;
-  }
   browser=await chromium.launch({headless:true,executablePath:process.env.AGENTNET_CHROMIUM||undefined,args:process.env.AGENTNET_CPU_ONLY==='1'?['--disable-gpu']:undefined});
 
   for(const skin of (process.env.AGENTNET_TEST_SKINS||'comic').split(','))for(const width of (process.env.AGENTNET_GUEST_INLINE==='1'?[1024,1279,390]:[1280,390])){
@@ -1889,26 +1866,24 @@ if(process.env.AGENTNET_Q1_CLARIFICATION_REGRESSION==='1'){
   const consoleErrors=[];page.on('console',m=>{if(m.type()==='error')consoleErrors.push(m.text());});
   try{
    const composer=()=>skin==='comic'?page.locator('form[aria-label="Write a message"]'):page.locator('#compose');
-   const field=()=>skin==='comic'?composer().locator('textarea'):page.locator(skin==='zoom'?'#write-body':'#body');
+   const field=()=>skin==='comic'?composer().locator('textarea'):page.locator('#body');
    const reply=async id=>{
     if(skin==='comic'){
      const row=page.locator('[data-mid="'+id+'"]');await row.scrollIntoViewIfNeeded();
      if(width===390){await row.getByRole('button',{name:/^(Message|More) actions$/}).click();await page.getByRole('dialog').getByRole('button',{name:'Reply',exact:true}).click();}
      else{await row.hover();await row.getByRole('button',{name:'Reply',exact:true}).click();}
-    }else if(skin==='zoom'){
-     await page.locator('#m-'+id).locator('.mc-bubble').click();await page.locator('.zoom-message').getByRole('button',{name:'Reply',exact:true}).click();
     }else await page.locator('#m-'+id).getByRole('button',{name:'Reply',exact:true}).click();
     await field().waitFor();await field().focus();
    };
    const tag=async text=>{
     await field().fill('');await field().fill('@');
     if(skin==='comic')await page.getByRole('option').filter({hasText:'Analyst'}).first().click();
-    else await page.locator(skin==='zoom'?'#write-mentions':'#mentions').locator('button[title$="participation followup-agent"]').click();
+    else await page.locator('#mentions').locator('button[title$="participation followup-agent"]').click();
     await field().pressSequentially(text);
    };
    const send=async()=>{
     if(skin==='comic')await composer().locator('[data-part="send"]').click();
-    else await page.locator(skin==='zoom'?'#dialog-ok':'#send').click();
+    else await page.locator('#send').click();
    };
    if(skin==='comic'){
     await field().fill('Draft stays before Reply');
@@ -1941,10 +1916,8 @@ if(process.env.AGENTNET_Q1_CLARIFICATION_REGRESSION==='1'){
     fixture.thread.messages.push({...root,id:first.id,lid:first.id,reply_to:root.lid,body:first.body,from:fixture.overview.me.address,send_group_author:fixture.overview.me.fingerprint,via:undefined,exec:{...root.exec,state:'answered'}},
      {id:'a'.repeat(32),lid:'a'.repeat(32),dir:'in',from:'brin/desktop',kind:'answer',body:'Which folder should hold the result?',reply_to:first.id,pid:root.pid,verified_agent:true,at:'2026-10-05T10:03:00Z'});reloadFixture();
    },first);
-   if(skin==='zoom'&&!await field().isVisible())await page.getByRole('button',{name:/Write in this (group|DM)…/}).click();
    await tag(' Use the approved folder');
    // Select Reply after tagging; neither order loses the selected agent.
-   if(skin==='zoom')await page.locator('#dialog-cancel').click();
    await reply('a'.repeat(32));assert.match(await field().inputValue(),/Use the approved folder/);
    await send();await page.waitForFunction(()=>fixture.requests.filter(r=>r.path==='/api/request/followup').length===2);
    const calls=await page.evaluate(()=>fixture.requests.filter(r=>r.path==='/api/request/followup').map(r=>r.body));

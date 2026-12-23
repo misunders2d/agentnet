@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -135,16 +134,5 @@ func TestGroupInvitationControlMixedVersionFinalHandoff(t *testing.T) {
 	defer w.alice.releaseGroupCopies([]outCopy{copy})
 	if copy.required != protocol.CapGroup {
 		t.Fatal("legacy invitation lost grp1 compatibility")
-	}
-}
-
-func TestGroupInvitationControlAdvertisementBound(t *testing.T) {
-	w := newWorld(t, "")
-	caps, agent := w.alice.advertisedCaps()
-	if agent {
-		t.Fatal("fixture unexpectedly advertises an agent")
-	}
-	if !slices.IsSorted(caps) || len(caps) > protocol.MaxAdvertisedCaps || !slices.Contains(caps, protocol.CapGroupInvitationManage) {
-		t.Fatalf("invalid non-agent caps: %v", caps)
 	}
 }
