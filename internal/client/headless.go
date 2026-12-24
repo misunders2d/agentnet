@@ -432,7 +432,7 @@ func (a *Agent) tellStatus(ctx context.Context, id string) bool {
 		if a.store.db.QueryRow(`SELECT coalesce(detail,'') FROM inbox WHERE id=?`, id).Scan(&queued) == nil {
 			if at := strings.Index(queued, "waiting: "); at >= 0 && len(queued) <= 512 {
 				detail = queued[at:]
-			} else if queued == "Queued; not accepted into the native run" {
+			} else if queued == "Queued; not accepted into the native run" || strings.HasPrefix(queued, errExecutorBusy.Error()) {
 				detail = queued
 			}
 		}
