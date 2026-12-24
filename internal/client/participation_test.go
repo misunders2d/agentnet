@@ -122,6 +122,7 @@ func TestParticipationInviteAcceptDismiss(t *testing.T) {
 	if err != nil || len(c.Messages) != 2 || c.Messages[0].Body != "deploy failed at step 3" || c.Unrelated != 1 || c.Missing != 0 {
 		t.Fatalf("context: %+v %v", c, err)
 	}
+	allowAsker(t, w.bob, w.alice, false)
 	q, err := w.alice.AskAgent(tctx(t), pid, envelope.KindQuestion, "what failed?")
 	if err != nil {
 		t.Fatal(err)

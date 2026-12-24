@@ -104,7 +104,7 @@ func TestLiveAgentsInDMs(t *testing.T) {
 		t.Fatal(err)
 	}
 	if inv.State != "invited" || inv.HostHere || inv.CanDecide || !inv.CanDismiss || inv.CanAsk || len(inv.Shared) != 1 || inv.Shared[0] != shared ||
-		len(inv.TasksFrom) != 1 || inv.TasksFrom[0].Label != "Bob" || !strings.Contains(inv.StateText, "Alice accepts or declines") {
+		len(inv.TasksFrom) != 0 || !strings.Contains(inv.StateText, "Alice accepts or declines") {
 		t.Fatalf("invite on bob's page: %+v", inv)
 	}
 	if _, err := pb.DecideAgent(inv.PID, true); !errors.Is(err, ErrRefused) {
@@ -153,7 +153,11 @@ func TestLiveAgentsInDMs(t *testing.T) {
 		t.Fatalf("alice's page does not link her agent to her: %+v", o.Person)
 	}
 
-	// Bob asks it: the question goes to Alice's device, held for her.
+	// Bob asks it: the question goes to Alice's device, held for her. Only
+	// Alice lets him ask; his own invitation never does.
+	if err := alice.Approve(bob.Address); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := pb.AskAgent(AgentAsk{PID: inv.PID, Body: "  "}); !errors.Is(err, ErrRefused) {
 		t.Fatalf("an empty question: %v", err)
 	}
@@ -171,7 +175,8 @@ func TestLiveAgentsInDMs(t *testing.T) {
 		}
 		return asked.ID != ""
 	})
-	// Alice has no responder chosen: it waits for her agent, and nothing runs.
+	// Alice lets Bob ask but has no responder chosen: it waits for her agent,
+	// and nothing runs.
 	if asked.PID != inv.PID || asked.To != alice.Address || asked.Kind != "question" || asked.State != "part_waiting" || asked.Event != "" ||
 		!strings.Contains(asked.StateText, "has not run yet") {
 		t.Fatalf("the question as alice's page shows it: %+v", asked)

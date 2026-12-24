@@ -498,8 +498,8 @@ for (const state of ["agent-host","removed","frozen"]) {
 // A DM invitation named an own device as a task key, and that device was
 // removed from the inviter's roster afterwards (client
 // TestDMInviteNamingRemovedOwnTaskKey; t5-held). The signed invitation
-// still counts, so the participation's answers are admitted, but the
-// removed key has no task authority. A key the inviter's signed roster
+// still counts, so the participation's answers are admitted; it gives no
+// named key authority over another person's agent. A key the inviter's signed roster
 // step did not list still holds the invitation.
 {
  const f=await fixture(),{e}=f,ts=Math.floor(now/1000);
@@ -520,7 +520,7 @@ for (const state of ["agent-host","removed","frozen"]) {
  const resolved=async pid=>e.resolveAgent(pid,await e.convEvents(f.conv),await e.dmMembers(f.c));
  const output=async pid=>f.receive(await f.fromPeer({v:2,conv:f.conv,lid:id(),root:f.c.root,pid,reply_to:id(),origin:"agent:stub",emotion:"plain"}));
  const pid=await invite(withOld,[e.fp,oldFP]),p=await resolved(pid);
- check(p.state==="active"&&p.held===0&&JSON.stringify(p.taskKeys)===JSON.stringify([e.fp]),"an invitation naming a since-removed own device counts; the removed key asks nothing: "+JSON.stringify({state:p.state,held:p.held,keys:p.taskKeys}));
+ check(p.state==="active"&&p.held===0&&p.taskKeys.length===0,"an invitation naming a since-removed own device counts; it lets nobody use another person's agent: "+JSON.stringify({state:p.state,held:p.held,keys:p.taskKeys}));
  const answer=await output(pid);
  check(!!(await f.store.get("inbox",answer))&&!(await f.store.get("held",answer)),"the participation's answer is admitted, not held for an invitation");
  const unknown=(await wire.fingerprint(await wire.publicEntry(await wire.newKeys(),"self/never")));

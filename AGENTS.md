@@ -54,6 +54,11 @@ Pulp live in `agentnet-skins`, and `internal/arch_test.go` keeps it out.
   process stays alive between turns for at least 15 minutes idle (currently
   60); files never force a cold start; every cold start or eviction is logged
   with its reason.
+- **One agent works in several chats at once** (owner rule, 2026-12-24: "it
+  wasn't even supposed to happen! make sure this is checked going forward").
+  Work in one chat never waits for the same agent's work in another, for every
+  harness and however it is installed (launcher script, version manager,
+  account switcher). `internal/client/agentparallel_test.go` guards it.
 - **Ordinary clarification belongs in tagged chat** (owner rule,
   2026-10-22; MEL-497). Missing business information and ordinary choices are
   normal questions tagging the intended person, requester by default. A fresh

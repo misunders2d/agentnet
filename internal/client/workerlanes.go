@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"sync"
 
 	"github.com/misunders2d/agentnet/internal/envelope"
@@ -13,7 +12,7 @@ import (
 )
 
 // A proven fresh conversation can run beside another conversation of the same
-// immutable executor. Saved/default sessions and unknown launchers serialize.
+// immutable executor. Default sessions and unknown harnesses serialize.
 // Every lane lasts through process/session/file cleanup, including after its
 // inbox row becomes terminal. The existing catalog bound caps independent roots.
 type executionLanes struct {
@@ -212,37 +211,21 @@ func (a *Agent) reserveExecutor(j job, parent string) {
 	a.workerLanes.jobs[j.ID] = executionLane{executor: key, parent: parent, conv: j.Conv, fresh: independentSession(j, j.Executor)}
 }
 
-// A conversation agent's saved session is keyed by its conversation (and
-// participation, topic and asker, session.go), so runs in different
-// conversations never select the same native session; within one, the head
-// and running-session fences in planSession keep runs apart. Unrecognized
-// harness/launcher contracts keep conservative executor serialization. Codex
-// checks its actual returned thread before turn/start, including when the
-// owner's PATH entry is a wrapper.
+// One agent works in different conversations at the same time (owner rule,
+// 2026-12-24). Its saved session is keyed by its conversation (and
+// participation, topic and asker, session.go) and every run names its own
+// session exactly, so runs in different conversations never select the same
+// native session; within one, the head and running-session fences in
+// planSession keep runs apart. Codex checks its actual returned thread before
+// turn/start. How the harness is installed is no reason to queue: a launcher
+// script, version manager or account switcher on PATH passes the same
+// arguments on. Only a harness AgentNet does not know runs one at a time.
 func independentSession(j job, stamp *ExecutorStamp) bool {
 	if stamp == nil || j.Conv == "" || j.Receiver != nil || j.PID == "" && j.AgentID == "" || j.Kind != envelope.KindQuestion && j.Kind != envelope.KindTask {
 		return false
 	}
 	h := Harnesses[stamp.Responder.Harness]
-	if h.sessions == codexSessions {
-		return true
-	}
-	args := h.question
-	if j.Kind == envelope.KindTask {
-		args = h.task
-	}
-	known := h.bin == stamp.Responder.Harness && (stamp.Responder.Harness == "claude" && h.sessions == claudeSessions && slices.Contains(args, sessionOneShot) ||
-		(stamp.Responder.Harness == "pi" || stamp.Responder.Harness == "omp") && h.sessions == dirSessions && slices.Contains(args, "--no-session"))
-	if !known {
-		return false
-	}
-	for _, flag := range []string{"--resume", "--continue", "--session", "--session-id", "--conversation", "-r", "-c"} {
-		if slices.Contains(args, flag) {
-			return false
-		}
-	}
-	launch, err := resolveNativeLaunch(h.bin)
-	return err == nil && (launch.Installation == "direct" || launch.Installation == "npm-compatible")
+	return h.sessions == codexSessions || h.sessions != noSessions && h.bin == stamp.Responder.Harness
 }
 func (a *Agent) releaseExecutor(id string) {
 	a.workerLanes.Lock()

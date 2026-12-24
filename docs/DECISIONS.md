@@ -1,5 +1,20 @@
 # AgentNet Revival — Architectural Decision Records & Linear Roadmap
 
+## 2026-12-24 — one agent works in several chats at once, however it is installed
+
+Claude answered a coworker's DM while Sergey's own request in another DM waited
+with "native session isolation requires earlier selected work to finish". Since
+2026-10-14 (40bbd48c) only a harness installed as a plain program or an npm
+package could run chats side by side; anything else on PATH was treated as an
+unknown launcher. An account switcher put a script named `claude` on PATH, and
+Claude silently went one by one. agy was never on the list.
+
+How the harness is installed says nothing about its session: every run names its
+own session exactly and saved sessions are kept per chat. So every supported
+harness now works in different chats at the same time. A guard covers every
+harness with every kind of installation, and the real worker through a script.
+Within one chat an agent still finishes one request before the next.
+
 ## 2026-12-24 — only an agent's own person says who may use it
 
 Sergey: a coworker he had just invited asked his Claude in their DM, and it

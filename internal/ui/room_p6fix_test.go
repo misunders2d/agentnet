@@ -145,7 +145,8 @@ func TestP6FixLegacyDuplicatesRemoveTogether(t *testing.T) {
 		t.Fatalf("duplicate cards: %+v", thread.Agents)
 	}
 	v := thread.Agents[0]
-	if len(v.PIDs) != 2 || len(v.Inviters) != 2 || len(v.Shared) != 2 || v.Missing != 1 || len(v.TasksFrom) != 2 {
+	// Only the one its own person sent names who may use the agent.
+	if len(v.PIDs) != 2 || len(v.Inviters) != 2 || len(v.Shared) != 2 || v.Missing != 1 || len(v.TasksFrom) != 1 || v.TasksFrom[0].Fingerprint != aInfo.Fingerprint {
 		t.Fatalf("lost duplicate data: %+v", v)
 	}
 	if _, err = live.DismissAgent(ids[0]); err != nil {
