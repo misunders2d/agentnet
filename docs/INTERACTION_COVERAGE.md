@@ -1,5 +1,22 @@
 # Next-release interaction coverage and responsiveness
 
+## Who may use an agent, December 24, 2026
+
+A coworker could use the owner's agents without the owner's say (DECISIONS.md,
+December 24). The owner's controls and the asker's view now are:
+
+| Control or state | Immediate local feedback | Confirmed / failed | Check |
+| --- | --- | --- | --- |
+| Allow once, Decline in Requests | The row leaves on press | Runs once, or not at all; a text edited after it was shown is refused and shown again | `agent_engine_check.mjs`, `agentpermission_test.go` |
+| Who can use it, in the invite sheet | Selection changes | Offered only for your own agent; another person's says its owner decides | `mel938_invite_rendered.cjs`, `comic_group_parity_check.cjs`, `group_agents_p6_rendered.cjs` |
+| Request waiting for the agent's person, or for earlier work | States it in plain words | Changes when allowed, declined or started | `group_pending_rendered.cjs` |
+
+The case itself was replayed with three separate programs and a local relay: a
+newly joined person invites the owner's agent, the owner accepts the invite,
+the question waits and nothing runs; once allowed, questions from two people's
+chats start in the same second. Requests was looked at in Office at 1502x910
+dark and 390x844 light, in Chromium.
+
 ## Sending on the first visit after joining in a browser, December 23, 2026
 
 A person who had just joined in a browser could read but not send: "The

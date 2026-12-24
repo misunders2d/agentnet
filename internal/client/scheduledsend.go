@@ -610,7 +610,7 @@ func (a *Agent) saveScheduled(id string, rev int64, in ScheduledSendInput) (Sche
 		// accepted strictly after it, in this one statement: a clock set back,
 		// or two acceptances in one tick, never orders the reply first, where
 		// it would wait for a parent the drain never reaches (ORDER BY
-		// created_at,id).
+		// created_at,rowid).
 		result, err = a.store.db.Exec(`INSERT INTO scheduled_sends(id,conv,topic,body,reply_to,quote,due_at,timezone,rev,state,audience,files,created_at,updated_at,immediate)
 			SELECT ?,?,?,?,?,?,?,?,1,'pending',?,?,
 				CASE WHEN ? THEN max(?, coalesce((SELECT max(created_at)+1 FROM scheduled_sends WHERE immediate=1 AND conv=? AND `+queuedActive+` AND id IN (?,?) AND id<>''), 0)) ELSE ? END,?,?

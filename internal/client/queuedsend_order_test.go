@@ -63,7 +63,7 @@ func TestScheduledTextRepeatAfterWinnerSent(t *testing.T) {
 // v0.11.28 review P1: a queued reply is accepted strictly after its queued
 // parent even when the clock was set back (the parent's acceptance time is
 // later than now) or both land in one tick, and even when the reply's id
-// sorts first: the drain (ORDER BY created_at,id) reaches the parent first,
+// sorts first: the drain (ORDER BY created_at,rowid) reaches the parent first,
 // and both are sent, the parent before the reply.
 func TestQueuedReplyAfterParentOnClockRollback(t *testing.T) {
 	w, _, p, stops := groupTurnsFixture(t)
@@ -121,5 +121,35 @@ func TestQueuedReplyAfterParentOnClockRollback(t *testing.T) {
 				t.Fatalf("parent row %d, reply row %d", pr, cr)
 			}
 		})
+	}
+}
+
+// Messages accepted within one clock tick (Windows ticks coarsely) leave and
+// show in the order they were accepted, not in the order of their random ids.
+func TestQueuedSendsKeepOrderWithinOneTick(t *testing.T) {
+	w, _, _, _ := groupTurnsFixture(t)
+	conv := newDM(t, w.alice, w.bob)
+	q := &w.alice.queued
+	q.Lock()
+	q.closed = true // accepted while no worker runs
+	q.Unlock()
+	fixed := time.Now().UnixNano()
+	scheduledClock = func() int64 { return fixed }
+	defer func() { scheduledClock = func() int64 { return time.Now().UnixNano() } }()
+	ids := make([]string, 8)
+	for i := range ids {
+		ids[i] = protocol.NewID()
+		if _, err := w.alice.QueueSend(ScheduledSendInput{ID: ids[i], Conv: conv, Body: "tick"}, "", 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	next, err := w.alice.nextQueuedSends(conv)
+	if err != nil || len(next) != len(ids) {
+		t.Fatalf("%d queued %v", len(next), err)
+	}
+	for i := range ids {
+		if next[i].ID != ids[i] {
+			t.Fatalf("order changed at %d", i)
+		}
 	}
 }

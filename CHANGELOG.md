@@ -12,6 +12,8 @@ This record starts with v0.8.1; earlier releases remain on the
   in an invitation no longer count, in earlier invitations too.
 - One agent works in several chats at the same time however its program is
   installed. A request that still waits says so in plain words.
+- Messages queued in the same instant on Windows are sent in the order they
+  were written.
 - An agent's reaction goes on the message it answers, and its private model
   line no longer shows up in the chat.
 - The emoji picker uses the available height. Frequently used emoji and

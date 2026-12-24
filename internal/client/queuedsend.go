@@ -720,7 +720,7 @@ func (a *Agent) QueuedSends(conv string) ([]ScheduledSend, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := a.store.db.Query(`SELECT `+scheduledCols+` FROM scheduled_sends WHERE immediate=1 AND `+queuedActive+` AND conv IN (?`+strings.Repeat(",?", len(ids)-1)+`) ORDER BY created_at,id`, ids...)
+	rows, err := a.store.db.Query(`SELECT `+scheduledCols+` FROM scheduled_sends WHERE immediate=1 AND `+queuedActive+` AND conv IN (?`+strings.Repeat(",?", len(ids)-1)+`) ORDER BY created_at,rowid`, ids...)
 	if err != nil {
 		return nil, err
 	}
@@ -891,7 +891,7 @@ const queuedStaleRestarts = 3
 const queuedBatchMax = 50
 
 func (a *Agent) nextQueuedSends(conv string) ([]ScheduledSend, error) {
-	rows, err := a.store.db.Query(`SELECT `+scheduledCols+` FROM scheduled_sends WHERE immediate=1 AND conv=? AND state IN ('pending','dispatching') ORDER BY created_at,id LIMIT ?`, conv, queuedBatchMax)
+	rows, err := a.store.db.Query(`SELECT `+scheduledCols+` FROM scheduled_sends WHERE immediate=1 AND conv=? AND state IN ('pending','dispatching') ORDER BY created_at,rowid LIMIT ?`, conv, queuedBatchMax)
 	if err != nil {
 		return nil, err
 	}

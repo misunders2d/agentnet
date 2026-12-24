@@ -1815,3 +1815,8 @@ job is one half, then ran on the same commit on a `macos-15` machine
 passed in 1,413 s). That run counted for the dropped job. Every other check
 passed in the pull request's own run, and no failing test was rerun to get a
 pass.
+
+For v0.11.39 the same happened to `macos-client (1)` and `native
+(macos-latest)` on a5e8495c. They were covered on that commit by
+[run 51429277472](https://github.com/misunders2d/agentnet/actions/runs/51429277472)
+and by job 158953154393 of run 51439585254 on a `macos-26` machine.
