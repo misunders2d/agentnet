@@ -142,6 +142,7 @@ func TestAssistantReactionMemberHostedDMAndLabels(t *testing.T) {
 			t.Fatal(err)
 		}
 		eventually(t, "invite at bob", func() bool { return pollState(t, w.bob, p.PID).State == PartInvited })
+		allowAsker(t, w.bob, w.alice, false)
 		if _, err = w.bob.AcceptParticipation(tctx(t), p.PID); err != nil {
 			t.Fatal(err)
 		}
@@ -537,6 +538,7 @@ func TestAssistantReactionExternalHistoryWaitsForOldReader(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventually(t, "invite at host", func() bool { return pollState(t, host, p.PID).State == PartInvited })
+	allowAsker(t, host, w.alice, false)
 	if _, err = host.AcceptParticipation(tctx(t), p.PID); err != nil {
 		t.Fatal(err)
 	}

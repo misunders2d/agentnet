@@ -454,6 +454,9 @@ func resolve(conv, pid string, events []protocol.ParticipationEvent, m dmMembers
 			// The signed invite still counts; a device removed since asks nothing.
 			info.TaskKeys = slices.DeleteFunc(slices.Clone(inv.TaskKeys), func(fp string) bool { return departed[fp] })
 		} // durable room consent never revives a standing task grant after re-admission
+		if inv.Host.Person != inv.Author.Person {
+			info.TaskKeys = nil // only the agent's own person says who may use it (owner, December 24, 2026)
+		}
 		info.Audience, info.Until, info.Topic, info.Parent = inv.Audience, inv.Until, inv.Topic, inv.Parent
 		info.State = PartInvited
 	default:
@@ -854,6 +857,9 @@ func (a *Agent) inviteParticipation(ctx context.Context, conv, hostAddress, agen
 		if !m.memberKey(fp) {
 			return ParticipationInfo{}, fmt.Errorf("%s is not the key of a member of that conversation", fp)
 		}
+	}
+	if host.Person != me.info.Person {
+		taskKeys = nil // only the agent's own person says who may use it; no host counts these
 	}
 	if parent.PID != "" {
 		infos, e := a.Participations(conv)

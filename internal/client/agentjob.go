@@ -157,8 +157,8 @@ func agentVerdict(q dbq, r agentReq, self, selfFP string, output bool, views map
 		if output || r.State == stateAccepted {
 			return verdictRun, "", nil
 		}
-		if runs, err := dmAgentAskRuns(q, r, v.m, info); err != nil || runs { // a tag in a DM (agenttags.go)
-			return verdictRun, "", err
+		if verdict, why, err := dmAgentAskVerdict(q, r, v.m, info, self, selfFP); err != nil || verdict != verdictAsk { // a tag in a DM (agenttags.go)
+			return verdict, why, err
 		}
 		return verdictAsk, "an agent in the room asks your agent: accept it to run it once (agentnet accept ID)", nil
 	}
@@ -202,8 +202,11 @@ func agentVerdict(q dbq, r agentReq, self, selfFP string, output bool, views map
 	}
 	// One rule in DMs, topics and groups (owner, December 24, 2026): being in
 	// the chat permits nothing. The invitation names who may ask and task.
-	if output || r.Local || r.State == stateAccepted || slices.Contains(info.TaskKeys, r.Key) {
+	if output || r.Local || r.State == stateAccepted {
 		return verdictRun, "", nil
+	}
+	if named, err := info.allows(q, r.Sender, r.Key); err != nil || named {
+		return verdictRun, "", err
 	}
 	if r.Kind == envelope.KindQuestion {
 		if approved, err := questionApproved(q, r.Sender, r.Key); err != nil || approved { // the device's or its person's grant (P7)
@@ -470,7 +473,7 @@ func (s *store) claimAgentPageForCause(responder, self, selfFP string, pos int64
 			}
 		case verdictAsk:
 			if r.j.editOf != "" {
-				if err := closeUnrunEdit(tx, r.j.ID, r.state, "Edit follow-up requires a new execution approval"); err != nil {
+				if err := closeUnrunEdit(tx, r.j.ID, r.state, editNotApprovedDetail); err != nil {
 					return j, false, pos, false, nil, err
 				}
 				wrote = true

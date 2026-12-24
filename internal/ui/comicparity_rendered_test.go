@@ -79,8 +79,8 @@ func TestComicParityRendered(t *testing.T) {
 // installation, admin of a group with Bob (testdata/comic_group_parity_check.cjs):
 // the header menu renames the group and offers Leave, which the last admin
 // is refused in words; "In this chat" makes Bob an admin and takes it back;
-// bringing in Bob's agent shares "since a date" and lets the people ticked
-// give it tasks without asking: tasks_from is exactly Bob's member keys.
+// bringing in Bob's agent shares "since a date" and names nobody who may use
+// it: that is Bob's to decide.
 // At 1440x900 light, and the phone room sheet at 390x844 dark. Opt-in as
 // TestComicParityRendered.
 func TestComicGroupParityRendered(t *testing.T) {
@@ -148,13 +148,6 @@ func comicGroupParity(t *testing.T, rendered bool) {
 			t.Fatal(err)
 		}
 	}
-	var keys []string
-	for _, d := range bobPerson.Devices {
-		keys = append(keys, d.Fingerprint)
-	}
-	if len(keys) == 0 {
-		keys = []string{bobPerson.Fingerprint}
-	}
 	live := NewLive(alice)
 	o, err := live.Overview()
 	if err != nil || !slices.Contains(o.AgentDevices, bob.Address) {
@@ -173,8 +166,7 @@ func comicGroupParity(t *testing.T, rendered bool) {
 	s = New(live, ts.Listener.Addr().String(), testToken)
 	ts.Start()
 	cmd := exec.Command(node, "testdata/comic_group_parity_check.cjs")
-	cmd.Env = append(os.Environ(), "PARITY_URL="+ts.URL+"/?t="+testToken, "PARITY_BOB_KEYS="+strings.Join(keys, ","),
-		"PARITY_ADDRESSES="+alice.Address+","+bob.Address)
+	cmd.Env = append(os.Environ(), "PARITY_URL="+ts.URL+"/?t="+testToken, "PARITY_ADDRESSES="+alice.Address+","+bob.Address)
 	out, err := cmd.CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "comic group parity check PASS") {
 		t.Fatalf("%v\n%s", err, out)

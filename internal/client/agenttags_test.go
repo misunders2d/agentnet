@@ -139,6 +139,9 @@ func TestForeignAgentTagWaitsForItsHost(t *testing.T) {
 	w, _, conv, laptopPID, _, stub := ownAgentsWorld(t)
 	setResponder(t, w.bob, "agentstub", stub.dir, time.Minute)
 	bobPID := participate(t, w, conv, nil, nil)
+	if err := w.bob.Unapprove(w.alice.Address); err != nil {
+		t.Fatal(err)
+	}
 	log := installTagScript(t, "none", bobPID, laptopPID, false)
 	if _, err := w.alice.AskAgent(tctx(t), laptopPID, envelope.KindQuestion, "OWNER_ASKS: ask bob's agent"); err != nil {
 		t.Fatal(err)

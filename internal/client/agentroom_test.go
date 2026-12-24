@@ -227,30 +227,27 @@ func TestAgentRoomRootAskFromAnotherPersonNeedsConsent(t *testing.T) {
 	}
 }
 
-// Chain rule (owner, October 29, 2026): a run tasks the person's other
-// agents only when its requester may task this agent; a requester who may
-// only ask makes the run only ask.
-func TestRunMayTaskFollowsRequesterAuthority(t *testing.T) {
+// Chain rule (owner, October 29 and December 24, 2026): a run asks or tasks
+// other agents only for its own person or for a requester allowed that kind
+// for good; a request accepted once gives nothing further.
+func TestRunRequestsFollowRequesterAuthority(t *testing.T) {
 	w := newWorld(t, "")
 	persons(t, w.alice, w.bob)
 	a, bob := w.alice, w.bob.Self()
-	for _, c := range []struct {
-		name, sender, key, kind string
-		want                    bool
-	}{
-		{"own question", a.Address, a.Self().Fingerprint(), envelope.KindQuestion, true},
-		{"admitted task", w.bob.Address, bob.Fingerprint(), envelope.KindTask, true},
-		{"question-only requester", w.bob.Address, bob.Fingerprint(), envelope.KindQuestion, false},
-	} {
-		if got, err := a.runMayTask(c.sender, c.key, c.kind); err != nil || got != c.want {
-			t.Fatalf("%s: %v %v", c.name, got, err)
+	may := func(sender, key, kind string) bool { return a.runMayRequest("", "", sender, key, kind) == nil }
+	for _, kind := range []string{envelope.KindQuestion, envelope.KindTask} {
+		if !may(a.Address, a.Self().Fingerprint(), kind) {
+			t.Fatalf("the person's own run could not send a %s", kind)
+		}
+		if may(w.bob.Address, bob.Fingerprint(), kind) {
+			t.Fatalf("a requester without standing permission reached another agent with a %s", kind)
 		}
 	}
 	if err := a.Approve(w.bob.Address); err != nil { // questions only
 		t.Fatal(err)
 	}
-	if got, err := a.runMayTask(w.bob.Address, bob.Fingerprint(), envelope.KindQuestion); err != nil || got {
-		t.Fatalf("a question approval let the run task: %v %v", got, err)
+	if !may(w.bob.Address, bob.Fingerprint(), envelope.KindQuestion) || may(w.bob.Address, bob.Fingerprint(), envelope.KindTask) {
+		t.Fatal("a question approval must let the run ask, never task")
 	}
 	if _, err := a.store.db.Exec(`INSERT INTO inbox(id,sender,ts,kind,body,received_at,state,verified_by) VALUES(?,?,1,?,?,1,?,?)`,
 		protocol.NewID(), w.bob.Address, envelope.KindQuestion, "question from bob", stateRunning, bob.Fingerprint()); err != nil {

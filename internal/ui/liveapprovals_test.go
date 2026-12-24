@@ -82,8 +82,8 @@ func TestLiveApprovalsListAndRevoke(t *testing.T) {
 		t.Fatalf("no grants yet: %+v", v)
 	}
 
-	// Bob approves Alice's questions, grants her tasks, and accepts his
-	// agent into the DM with Alice's key allowed to give it tasks.
+	// Bob approves Alice's questions, grants her tasks, and brings his agent
+	// into the DM with Alice's key allowed to use it.
 	if err := bob.Approve(alice.Address); err != nil {
 		t.Fatal(err)
 	}
@@ -91,13 +91,14 @@ func TestLiveApprovalsListAndRevoke(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	inv, err := pa.InviteAgent(AgentInvite{Conv: conv, Host: bob.Address, TasksFrom: []string{alice.Self().Fingerprint()}})
+	inv, err := pb.InviteAgent(AgentInvite{Conv: conv, Host: bob.Address, TasksFrom: []string{alice.Self().Fingerprint()}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the invitation at bob", func() bool { p, e := bob.Participation(inv.PID); return e == nil && p.State == client.PartInvited })
-	if _, err := pb.DecideAgent(inv.PID, true); err != nil {
-		t.Fatal(err)
+	if p, e := bob.Participation(inv.PID); e != nil || p.State != client.PartActive {
+		if _, err := pb.DecideAgent(inv.PID, true); err != nil {
+			t.Fatal(err)
+		}
 	}
 	v := list()
 	if len(v.Questions) != 1 || v.Questions[0].Address != alice.Address {

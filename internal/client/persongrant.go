@@ -4,10 +4,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/misunders2d/agentnet/internal/envelope"
 	"github.com/misunders2d/agentnet/internal/protocol"
 )
 
@@ -51,6 +53,34 @@ func questionApproved(q querier, address, key string) (bool, error) {
 	var ok bool
 	err := q.QueryRow(`SELECT `+fmt.Sprintf(deviceQuestionFor, "?")+` OR `+personGrantHolds("questions", "?", "?")+` OR `+ownHumanQuestionHolds("?", "?"), address, address, key, address, key, address, key).Scan(&ok)
 	return ok, err
+}
+
+// allows reports whether the agent's own person named this key when they
+// brought the agent in (TaskKeys), never while the key's change waits.
+func (p ParticipationInfo) allows(q querier, address, key string) (bool, error) {
+	if !slices.Contains(p.TaskKeys, key) {
+		return false, nil
+	}
+	var pending int
+	err := q.QueryRow(`SELECT count(*) FROM peers WHERE address=? AND pending IS NOT NULL`, address).Scan(&pending)
+	return err == nil && pending == 0, err
+}
+
+// mayRequest reports whether this key may send p's agent a request of kind
+// without asking: named in its invitation, or allowed here for good.
+func (p ParticipationInfo) mayRequest(q querier, kind, address, key string) (bool, error) {
+	if ok, err := p.allows(q, address, key); err != nil || ok {
+		return ok, err
+	}
+	return standingRequest(q, kind, address, key)
+}
+
+// standingRequest reports this person's standing permission for that kind.
+func standingRequest(q querier, kind, address, key string) (bool, error) {
+	if kind == envelope.KindQuestion {
+		return questionApproved(q, address, key)
+	}
+	return taskGranted(q, address, key)
 }
 
 // PermissionTarget resolves a person's exact ID or an exact device

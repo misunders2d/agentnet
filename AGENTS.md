@@ -41,6 +41,15 @@ Pulp live in `agentnet-skins`, and `internal/arch_test.go` keeps it out.
   tagging an agent), on desktop, Android and browser, in every skin. Only
   real limits narrow it (file limits, no-write states, security boundaries);
   any other narrowing needs Sergey's explicit OK. Tests cover each scope.
+- **Only an agent's own person says who may use it** (owner rule, 2026-12-24:
+  "people not allowed to talk to agents should not be able to talk to them -
+  regardless of which chat that is. group, dm, topic etc."). Being in a chat
+  with an agent permits nothing. A question waits for its owner exactly like
+  a task, in DMs, groups, topics and replies, unless the asker is the owner's
+  own person, is named in the owner's own invitation of that agent, or holds
+  the owner's standing permission. An invitation of someone else's agent
+  grants nobody anything. An agent's request to another agent needs the
+  permission of everyone who led to it. See docs/DECISIONS.md.
 - **Agents are kept warm** (owner rule, 2026-11-30): a session's native
   process stays alive between turns for at least 15 minutes idle (currently
   60); files never force a cold start; every cold start or eviction is logged

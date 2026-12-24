@@ -100,9 +100,9 @@ function InviteFlow({ invite, open }: { invite: Invite; open: boolean }) {
   const [mode, setMode] = useState<Mode>(invite.selected?.length ? "selected" : "recent");
   const [recent, setRecent] = useState(10);
   const [since, setSince] = useState(() => localInput(new Date(Date.now() - 24 * 3600e3))); // "Since a date": a day ago to start
-  // Who may give an invited agent tasks without asking, per candidate: your
-  // own agent starts with you (own agents inherit your rights); anyone
-  // else is a tap of yours.
+  // Who may use your own agent without asking, per candidate: it starts with
+  // you; anyone else is a tap of yours. Someone else's agent is its owner's
+  // to share (owner, December 24, 2026), so nothing is chosen for it here.
   const [tasksFor, setTasksFor] = useState<{ cand: string; chosen: Set<string> } | null>(null);
   const [selected, setSelected] = useState(() => new Set(invite.selected || []));
   const [selection, setSelection] = useState(invite.selected?.length ? preset.label : ""); // what the selection is, until changed
@@ -156,7 +156,7 @@ function InviteFlow({ invite, open }: { invite: Invite; open: boolean }) {
 
   const people = useMemo(() => (contentReady && t && o && !guest ? taskPeople(t, o) : []), [t, o, guest, contentReady]);
   const chosenTasks = c && tasksFor?.cand === c.key ? tasksFor.chosen : new Set(c?.mine ? people.filter((x) => x.me).map((x) => x.key) : []);
-  const tasksFrom = route === "agent" ? taskKeys(people, chosenTasks) : [];
+  const tasksFrom = route === "agent" && c?.mine ? taskKeys(people, chosenTasks) : [];
   const tooManyKeys = tasksFrom.length > TASK_KEYS_MAX;
   const toggleTasks = (key: string) => {
     if (!c) return;
@@ -308,9 +308,11 @@ function InviteFlow({ invite, open }: { invite: Invite; open: boolean }) {
               <span className="text-[14px] font-semibold">Also share the {plural(files, "file")} on these messages</span>
             </label>
           )}
-          {route === "agent" && people.length > 0 && (
-            <TaskChoice people={people} chosen={chosenTasks} onToggle={toggleTasks} mine={!!c.mine} owner={c.ownerName || "its owner"} keys={tasksFrom.length} />
-          )}
+          {route === "agent" && (c.mine ? people.length > 0 && (
+            <TaskChoice people={people} chosen={chosenTasks} onToggle={toggleTasks} keys={tasksFrom.length} />
+          ) : (
+            <p className="mt-4 text-[14px] text-text-2">{c.ownerName || "Its owner"} decides who can use it. Until then, each question or task waits for their OK.</p>
+          ))}
           {route !== "group" && !c.alreadyHere && (
             <label className="mt-3 flex h-12 items-center gap-2 rounded-2xl stroke bg-surface px-3.5 has-[:focus-visible]:outline-3 has-[:focus-visible]:outline-agent-ink">
               <span className="shrink-0 text-[14px] font-extrabold text-text-2">Why?</span>
@@ -395,16 +397,16 @@ function HintForTeams({ count }: { count: number }) {
   return <p className="text-sm text-muted">{count} people selected. Each receives a separate invitation; none joins until they accept.</p>;
 }
 
-/** TaskChoice: who may give the invited agent tasks without asking, one row per
- *  person (their devices today). Your own agent starts with you ticked. */
-function TaskChoice({ people, chosen, onToggle, mine, owner, keys }: {
-  people: TaskPerson[]; chosen: Set<string>; onToggle: (key: string) => void; mine: boolean; owner: string; keys: number;
+/** TaskChoice: who may ask your agent and give it tasks without waiting for you,
+ *  one row per person (their devices today). It starts with you ticked. */
+function TaskChoice({ people, chosen, onToggle, keys }: {
+  people: TaskPerson[]; chosen: Set<string>; onToggle: (key: string) => void; keys: number;
 }) {
   return (
     <fieldset className="mt-4">
-      <legend className="font-display text-[16px] font-bold leading-tight">Who can give it tasks without asking</legend>
+      <legend className="font-display text-[16px] font-bold leading-tight">Who can use it without asking you</legend>
       <p className="mt-1 text-[14px] text-text-2">
-        Their tasks run without waiting for an OK. Everyone else’s wait for {mine ? "yours" : owner + "’s"}.{mine ? "" : " " + owner + " sees this before saying yes."}
+        Their questions and tasks run right away. Everyone else’s wait for your OK.
       </p>
       <div className="mt-2 flex flex-col gap-1">
         {people.map((p) => {
@@ -418,7 +420,7 @@ function TaskChoice({ people, chosen, onToggle, mine, owner, keys }: {
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-semibold">{p.name}</span>
                 <span className="block truncate text-[14px] text-text-2">
-                  {none ? "Their devices aren’t checked here yet" : p.me ? (mine ? "Your own agent: on by default" : "From your devices") : mine && on ? "They can give your agent tasks without asking you" : "From their devices"}
+                  {none ? "Their devices aren’t checked here yet" : p.me ? "Your own agent: on by default" : on ? "They can ask it and give it tasks without asking you" : "Each question or task waits for your OK"}
                 </span>
               </span>
             </label>

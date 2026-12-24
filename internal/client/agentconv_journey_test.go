@@ -48,6 +48,7 @@ func TestNamedAgentEncryptedConversationAndLinkedHistory(t *testing.T) {
 		info := stateAt(t, w.bob, invited.PID)
 		return info.State == PartInvited && info.AgentID == record.ID
 	})
+	allowAsker(t, w.bob, w.alice, false)
 	if _, err = w.bob.AcceptParticipation(tctx(t), invited.PID); err != nil {
 		t.Fatal(err)
 	}

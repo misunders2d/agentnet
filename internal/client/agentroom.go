@@ -313,10 +313,9 @@ func (a *Agent) postAgentAsk(ctx context.Context, conv, topic, cause string, fro
 
 // RunAgentRoomAsk is SendAgentRoomAsk from inside running request cause on
 // this device: as that run's own agent, one topic per cause. Chain rule
-// (owner, October 29, 2026): a run may task the person's other agents only
-// when its requester may task this agent (its own person, a task admitted
-// here, or a standing task grant); a requester who may only ask makes it
-// only ask. Receiving own devices cannot check this; this host does.
+// (owner, October 29 and December 24, 2026): a run asks or tasks other agents
+// only for its own person, or for a requester this person allowed that kind
+// for good. Receiving own devices cannot check this; this host does.
 func (a *Agent) RunAgentRoomAsk(ctx context.Context, cause string, r AgentRoomAsk) (AgentRoomSent, error) {
 	var sender, key, kind, state, conv, lid, agentID, responder string
 	err := a.store.db.QueryRow(`SELECT sender, coalesce(verified_by,''), kind, state, coalesce(conv,''), coalesce(lid,''),
@@ -328,11 +327,18 @@ func (a *Agent) RunAgentRoomAsk(ctx context.Context, cause string, r AgentRoomAs
 	if err != nil {
 		return AgentRoomSent{}, err
 	}
-	if r.Kind == envelope.KindTask {
-		if ok, err := a.runMayTask(sender, key, kind); err != nil {
+	if r.Kind != envelope.KindMessage {
+		// In the room the asked host sees the whole chain, and holds what is
+		// not allowed for its person to decide (roomChain).
+		sees, err := a.builtInGroup(conv)
+		if err == nil && sees {
+			sees, err = a.OwnAgentHost(r.Host)
+		}
+		if err == nil && !sees {
+			err = a.runMayRequest(conv, cause, sender, key, r.Kind)
+		}
+		if err != nil {
 			return AgentRoomSent{}, err
-		} else if !ok {
-			return AgentRoomSent{}, fmt.Errorf("%s may only ask this agent questions, so this run may only ask other agents questions for them", sender)
 		}
 	}
 	if r.From, err = a.SessionAgent(responder, agentID); err != nil {
@@ -349,9 +355,45 @@ func (a *Agent) RunAgentRoomAsk(ctx context.Context, cause string, r AgentRoomAs
 	return a.SendAgentRoomAsk(ctx, r)
 }
 
-// runMayTask: may a run serving a kind request from sender's key task the
-// person's other agents? A running task was admitted as one here; otherwise
-// only for the person's own device or a standing task grant.
+// runMayRequest refuses a request of kind to another agent for a run whose
+// requester, or anyone who led to that request, is neither this person nor
+// allowed that kind here for good. Being allowed one agent of theirs, or one
+// request of it, allows no other agent.
+func (a *Agent) runMayRequest(conv, cause, sender, key, kind string) error {
+	causes := []roomCause{{from: sender, key: key}}
+	if conv != "" {
+		var err error
+		if causes, err = requestCauses(a.store.db, conv, cause, a.Address, a.Self().Fingerprint()); errors.Is(err, sql.ErrNoRows) {
+			return errors.New("the request that led to this one has not reached this device yet, so nothing was asked; try again")
+		} else if err != nil {
+			return err
+		}
+	}
+	for _, c := range causes {
+		if own, err := a.ownHumanAuthor(a.store.db, c.from, c.key); err != nil {
+			return err
+		} else if own {
+			continue
+		}
+		if ok, err := standingRequest(a.store.db, kind, c.from, c.key); err != nil {
+			return err
+		} else if ok {
+			continue
+		}
+		if ask, err := questionApproved(a.store.db, c.from, c.key); err != nil {
+			return err
+		} else if ask {
+			return fmt.Errorf("%s may only ask this person's agents questions, so this run may only ask other agents questions for them", c.from)
+		}
+		return fmt.Errorf("%s has no standing permission for this person's other agents, so nothing was asked; their person can allow it under Permissions", c.from)
+	}
+	return nil
+}
+
+// runMayTask picks how a run's tag reaches the person's other agents: as a
+// task or a question. A running task was admitted as one here; otherwise only
+// the person's own device or a standing task grant makes it one. The asked
+// host still decides whether it runs (dmAgentAskVerdict, roomChain).
 func (a *Agent) runMayTask(sender, key, kind string) (bool, error) {
 	if kind == envelope.KindTask {
 		return true, nil

@@ -521,10 +521,10 @@ func agentView(info client.ParticipationInfo, p dmPeople, msgs []client.ConvMess
 		}
 		v.CanDecide, v.CanDismiss = (v.HostHere || ownElsewhere) && !info.OwnerInvited, true
 	case client.PartActive:
-		v.StateText = "In this DM. It answers what either of you asks it, on " + info.Host.Address + " with " + host +
-			" own setup, and is shown only what was shared and what is asked of it here."
+		v.StateText = "In this DM, on " + info.Host.Address + " with " + host +
+			" own setup. It is shown only what was shared and what is asked of it here; its owner decides who it answers."
 		if v.HostHere {
-			v.StateText = "In this DM. It answers what either of you asks it, here with your own setup, and is shown only what was shared and what is asked of it here."
+			v.StateText = "In this DM, here with your own setup. It is shown only what was shared and what is asked of it here; you decide who it answers."
 			if !responder {
 				v.StateText = "In this DM, but no responder is chosen on this computer: what is asked of it waits until you choose one (agentnet responder)."
 				if info.AgentID != "" {
@@ -558,13 +558,13 @@ func agentView(info client.ParticipationInfo, p dmPeople, msgs []client.ConvMess
 	}
 	if p.group {
 		if info.Member && info.State == client.PartActive && info.Held == 0 && (!v.HostHere || responder) {
-			v.StateText = "Member of this group. Can be asked by every member; its owner decides what runs. Stays until explicitly removed."
+			v.StateText = "Member of this group. Its owner decides who it answers. Stays until explicitly removed."
 		}
 		if info.Member && info.External {
 			v.StateText += " Runs on " + info.Host.Label + "’s device, outside this group; that device receives every new message and file here until the agent is removed."
 			v.CanDismiss = p.me.Person == info.Host.Person || p.me.Person == info.Inviter.Person || p.admins[p.me.Person]
 		}
-		v.StateText = strings.ReplaceAll(strings.ReplaceAll(v.StateText, "this DM", "this group"), "either of you", "current group members")
+		v.StateText = strings.ReplaceAll(v.StateText, "this DM", "this group")
 		if p.role == "visitor" && !info.Member && info.State == client.PartActive {
 			v.StateText = "Invited agent context for this group. Only selected snapshots and requests addressed to this agent are supplied."
 		}

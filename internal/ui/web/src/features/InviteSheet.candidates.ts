@@ -212,12 +212,12 @@ export const routeFor = (c: Candidate, t: T.DMThread, mode: HumanInviteMode = "g
 /** How many earlier messages each invitation may carry. */
 export const capFor = (r: Route) => (r === "group" ? 64 : 200);
 
-// ---- who may give an invited agent tasks without asking (AgentInvite.tasks_from) ----
+// ---- who may use your invited agent without asking you (AgentInvite.tasks_from) ----
 
 /** The most member keys one invitation may name (protocol.MaxTaskKeys; pinned by TestComicParityRoutes). */
 export const TASK_KEYS_MAX = 16;
 
-/** One person who may be allowed to give the agent tasks without asking: their
+/** One person who may be allowed to use the agent without asking: their
  *  member keys in this conversation, the only keys the invitation may name.
  *  name is the row's label ("You" for yourself); face is the person's own
  *  name, for their avatar as drawn everywhere else. */

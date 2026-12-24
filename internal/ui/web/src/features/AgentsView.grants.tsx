@@ -156,7 +156,7 @@ export function Permissions({ grants }: { grants: Grant[] | null }) {
           <p>These permissions are for {host}. Other computers that run your agents keep their own.</p>
           {own && <p>Your own devices include phones and devices you link later. Removed devices, changed keys and frozen identities stay blocked. Turning off the rows for your other computers leaves your phones and computers you use yourself allowed.</p>}
           {devices.length > 0 && <ul aria-label="Your devices and current permissions" className="divide-y divide-ink/10 rounded-xl bg-sunken px-3 text-text">{devices.map(d => <li key={d.address} className="py-2"><p className="font-semibold">{capital(deviceWords(d.address, o))}{d.this ? " · this device" : ""}</p><p>Questions: {sourceWords(d.questions)}</p><p>Tasks: {sourceWords(d.tasks)}</p></li>)}</ul>}
-          <p>Agents work with this computer’s normal permissions. In a chat, an agent’s accepted invitation may also allow tasks from particular devices; those and one-time OKs are separate.</p>
+          <p>Agents work with this computer’s normal permissions. When you bring your agent into a chat, you can also let particular people use it there; those and one-time OKs are separate.</p>
           <p>Nothing anyone types in a chat can approve anything.</p>
         </div>
       </Details>

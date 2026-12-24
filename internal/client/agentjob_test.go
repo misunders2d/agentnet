@@ -92,10 +92,25 @@ func agentWorld(t *testing.T) (w *world, conv string, lids []string, stopBob fun
 	return w, conv, lids, stopBob
 }
 
-// participate: alice invites bob's agent with grant and task keys, bob
-// accepts, and both see it active.
+// allowAsker: host's person lets asker ask their agents, and give them tasks
+// when tasks is set. Being in a chat with an agent allows neither.
+func allowAsker(t *testing.T, host, asker *Agent, tasks bool) {
+	t.Helper()
+	if err := host.Approve(asker.Address); err != nil {
+		t.Fatal(err)
+	}
+	if tasks {
+		if _, err := host.GrantTasks(asker.Address); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// participate: alice, whom bob allows questions (and tasks, with taskKeys),
+// invites bob's agent with grant; bob accepts, and both see it active.
 func participate(t *testing.T, w *world, conv string, grant, taskKeys []string) string {
 	t.Helper()
+	allowAsker(t, w.bob, w.alice, len(taskKeys) != 0)
 	p, err := w.alice.InviteAgent(tctx(t), conv, w.bob.Address, grant, taskKeys, "please look")
 	if err != nil {
 		t.Fatal(err)
@@ -278,7 +293,7 @@ func TestAgentContextBound(t *testing.T) {
 }
 
 // E3: a task runs only with authority: the host's person accepting it once,
-// the invite's task keys naming the asker's key, or a task grant for that
+// that person's own invite naming the asker's key, or a task grant for that
 // exact key; a request verified by any other key never runs.
 func TestAgentTaskAuthority(t *testing.T) {
 	st := installAgentStub(t)
@@ -303,8 +318,12 @@ func TestAgentTaskAuthority(t *testing.T) {
 		t.Fatalf("result: %+v", res)
 	}
 
-	pid2 := participate(t, w, conv, nil, []string{aliceFP})
-	task2, err := w.alice.AskAgent(tctx(t), pid2, envelope.KindTask, "rotate the logs")
+	named, err := w.bob.InviteAgent(tctx(t), conv, w.bob.Address, nil, []string{aliceFP}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "alice to see bob's own invitation", func() bool { return stateAt(t, w.alice, named.PID).Claimable() })
+	task2, err := w.alice.AskAgent(tctx(t), named.PID, envelope.KindTask, "rotate the logs")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -328,7 +347,7 @@ func TestAgentTaskAuthority(t *testing.T) {
 	// device key here.
 	other := "0000beef-0000beef-0000beef-0000beef"
 	for _, kind := range []string{envelope.KindQuestion, envelope.KindTask} {
-		in := agentRequest(t, w, conv, pid2, kind)
+		in := agentRequest(t, w, conv, named.PID, kind)
 		if _, err := w.bob.store.addConvInbox(in, other, stateAgentWaiting, false, nil); err != nil {
 			t.Fatal(err)
 		}

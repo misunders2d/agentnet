@@ -119,8 +119,9 @@ assistant session sends a request, the reply can return to that session too.
 **You decide what may run.** Your verified personal devices can ask your own
 agent questions without another AgentNet approval. You can approve routine
 questions from someone you trust. Tasks need acceptance or a standing task
-permission you have chosen to grant. Asking a question does not create a new
-permission. Existing tools retain the effects their owner already allows;
+permission you have chosen to grant. Everyone else's questions wait for your OK,
+in direct chats, groups and topics alike, whoever invited your agent there.
+Asking a question does not create a new permission. Existing tools retain the effects their owner already allows;
 AgentNet does not make
 an unrestricted tool harmless merely by calling the request a question.
 

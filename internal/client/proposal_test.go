@@ -373,6 +373,9 @@ func TestProposalRefusesAgentHostAndRemovedPhone(t *testing.T) {
 				approve = w.bob.ApproveAgentLink
 			}
 			phone := linkedVia(t, w.bob, "phone", approve)
+			if role == "agent-host" {
+				allowAsker(t, w.bob, phone, false) // an agent host speaks for no person: asking needs bob's OK too
+			}
 			pid := participate(t, w, conv, nil, nil)
 			eventually(t, "linked device participation", func() bool { return stateAt(t, phone, pid).Claimable() })
 			st.mode("propose")

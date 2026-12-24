@@ -26,6 +26,7 @@ func TestParticipationTopicScopeContextAndExactRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventually(t, "scoped invitation", func() bool { return pollState(t, w.bob, p.PID).State == PartInvited })
+	allowAsker(t, w.bob, w.alice, false)
 	if _, err = w.bob.AcceptParticipation(tctx(t), p.PID); err != nil {
 		t.Fatal(err)
 	}

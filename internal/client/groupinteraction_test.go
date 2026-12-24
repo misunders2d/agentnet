@@ -303,7 +303,7 @@ func TestGroupInteractionEpochRetryFences(t *testing.T) {
 	for i, setup := range []struct {
 		inviter  *Agent
 		taskKeys []string
-	}{{w.alice, nil}, {w.alice, []string{carol.Self().Fingerprint()}}, {carol, nil}} {
+	}{{w.alice, nil}, {w.bob, []string{carol.Self().Fingerprint()}}, {carol, nil}} {
 		name := "epochlane" + string(rune('a'+i))
 		separate, e := w.bob.CreateLocalAgent("Epoch lane "+string(rune('A'+i)), Responder{Harness: name, Dir: stub.dir})
 		if e != nil {
@@ -316,9 +316,11 @@ func TestGroupInteractionEpochRetryFences(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		eventually(t, "fresh member invite", func() bool { return pollState(t, w.bob, inv.PID).State == PartInvited })
-		if _, e = w.bob.AcceptParticipation(tctx(t), inv.PID); e != nil {
-			t.Fatal(e)
+		if setup.inviter != w.bob { // his own agent joins by his own invitation
+			eventually(t, "fresh member invite", func() bool { return pollState(t, w.bob, inv.PID).State == PartInvited })
+			if _, e = w.bob.AcceptParticipation(tctx(t), inv.PID); e != nil {
+				t.Fatal(e)
+			}
 		}
 		eventually(t, "fresh member accepted", func() bool { return stateAt(t, setup.inviter, inv.PID).Claimable() })
 		switch i {

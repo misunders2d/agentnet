@@ -31,7 +31,7 @@ func (l *Live) agentRequestActions(conv, id, kind, state, detail string, agentAu
 // left interrupted (client.Resolve).
 func AgentActions(kind, state string) []string {
 	switch state {
-	case "awaiting": // a task, or a guest's question, waiting for this host's one-time acceptance
+	case "awaiting": // a task or a question waiting for this host's one-time acceptance
 		if kind == KindTask || kind == KindQuestion {
 			return []string{DoAccept, DoDecline}
 		}

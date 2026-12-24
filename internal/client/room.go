@@ -340,24 +340,11 @@ func roomChain(q dbq, r agentReq, m dmMembers, info ParticipationInfo, self, fp 
 			own = own || p.info.Person == info.Host.Person && p.has(c.from, c.key)
 		}
 		if !own {
-			if r.Kind == envelope.KindQuestion {
-				// The device's or its person's grant (P7), never while its key change waits.
-				var pending int
-				if err = q.QueryRow(`SELECT count(*) FROM peers WHERE address=? AND pending IS NOT NULL`, c.from).Scan(&pending); err != nil {
-					return 0, "", err
-				}
-				ok, e := questionApproved(q, c.from, c.key)
-				if e != nil {
-					return 0, "", e
-				}
-				allowed = allowed && (ok || slices.Contains(info.TaskKeys, c.key)) && pending == 0
-			} else {
-				ok, e := taskGranted(q, c.from, c.key)
-				if e != nil {
-					return 0, "", e
-				}
-				allowed = allowed && (ok || slices.Contains(info.TaskKeys, c.key))
+			ok, e := info.mayRequest(q, r.Kind, c.from, c.key)
+			if e != nil {
+				return 0, "", e
 			}
+			allowed = allowed && ok
 		}
 
 	}
@@ -365,6 +352,29 @@ func roomChain(q dbq, r agentReq, m dmMembers, info ParticipationInfo, self, fp 
 		return verdictRun, "", nil
 	}
 	return verdictAsk, "Someone in this request chain needs your OK before your agent can run it", nil
+}
+
+// requestCauses is request ref and every request that led to it: an agent's
+// ask replies to the request it serves, up to a person's own request or an
+// agent asking from its terminal. sql.ErrNoRows: one of them is not here yet.
+func requestCauses(q dbq, conv, ref, self, fp string) ([]roomCause, error) {
+	var causes []roomCause
+	seen := map[string]bool{}
+	for {
+		c, err := roomCauseIn(q, conv, ref, self, fp)
+		if err != nil {
+			return nil, err
+		}
+		if seen[c.id] {
+			return nil, errAmbiguousRoomCause
+		}
+		seen[c.id] = true
+		causes = append(causes, c)
+		if c.human == nil || !c.human.AgentAuthor() || c.reply == "" {
+			return causes, nil
+		}
+		ref = c.reply
+	}
 }
 
 func roomCauseFailure(err error) (int, string, error) {

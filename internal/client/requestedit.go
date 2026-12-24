@@ -3,6 +3,7 @@ package client
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
@@ -157,6 +158,8 @@ func currentRequestEdit(q dbq, request string) (id, text string, err error) {
 			WHERE p.local=1 AND e.sub='revision' AND json_extract(e.envelope,'$.from')=p.sender
 		)
 		SELECT id,json_extract(body,'$.text') FROM revisions WHERE json_valid(body)
+		AND NOT EXISTS (SELECT 1 FROM inbox n WHERE n.sub='`+requestEditJob+`' AND n.reply_to=(SELECT id FROM original)
+			AND n.ref_id=revisions.id AND n.state='`+stateNotRun+`' AND n.detail='`+editNotApprovedDetail+`')
 		AND json_type(body,'$.rev')='integer' AND json_extract(body,'$.rev')>0
 		AND json_type(body,'$.text')='text' AND length(trim(json_extract(body,'$.text')))>0
 		ORDER BY json_extract(body,'$.rev') DESC,id DESC LIMIT 1`, request).Scan(&id, &text)
@@ -174,6 +177,9 @@ func currentRequestEdit(q dbq, request string) (id, text string, err error) {
 func queueRunningRequestEdit(tx *sql.Tx, in envelope.Inner, key string) error {
 	if in.Sub != envelope.SubRevision || in.Ref == nil || key == "" || key != in.Ref.Fingerprint {
 		return nil
+	}
+	if err := reviewEditedAccept(tx, in, key); err != nil {
+		return err
 	}
 	var parent string
 	var attempt int64
@@ -239,7 +245,71 @@ func queueRunningRequestEdit(tx *sql.Tx, in envelope.Inner, key string) error {
 		1,1,?,1,p.topic,p.human,?,?,? FROM inbox p WHERE p.id=?`,
 		child, in.TS, now.Unix(), queued, child, requestEditJob, now.UnixMilli(), editID,
 		now.Unix(), string(raw), parent, attempt, parent)
+	if err != nil {
+		return err
+	}
+	// The person allowed the text they saw, once: an edit of it is not run,
+	// now or when the run continues (currentRequestEdit).
+	if verdict, err := standingVerdict(tx, parent); err != nil || verdict != verdictAsk {
+		return err
+	}
+	return closeUnrunEdit(tx, child, queued, editNotApprovedDetail)
+}
+
+// editNotApprovedDetail closes an edit of a request its person allowed once.
+const editNotApprovedDetail = "Edit follow-up requires a new execution approval"
+
+// reviewEditedAccept returns a request accepted once and not started yet to
+// this person when its author edits it: they allowed other text.
+func reviewEditedAccept(tx *sql.Tx, in envelope.Inner, key string) error {
+	where, args := inScope(ControlRef{Conv: in.Conv, ID: in.Ref.ID, Fingerprint: in.Ref.Fingerprint})
+	var id, kind string
+	err := tx.QueryRow(`SELECT i.id,i.kind FROM inbox i WHERE `+where+` AND i.sender=? AND i.replica=0 AND i.ref_id IS NULL
+		AND i.receiver_route IS NULL AND i.kind IN ('question','task') AND i.state=?`, append(args, in.From, stateAccepted)...).Scan(&id, &kind)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if verdict, err := standingVerdict(tx, id); err != nil || verdict == verdictRun {
+		return err
+	}
+	state := stateAwaiting
+	if in.Conv == "" && kind == envelope.KindQuestion {
+		state = stateHeld
+	}
+	if _, err := tx.Exec(`DELETE FROM reported WHERE item=?`, id); err != nil {
+		return err
+	}
+	_, err = tx.Exec(`UPDATE inbox SET state=?,detail='it was edited after you accepted it: accept it again to run it',notified=0,review_sent=0 WHERE id=? AND state=?`, state, id, stateAccepted)
 	return err
+}
+
+// standingVerdict decides stored request id as if this person had not
+// accepted it: verdictRun when its author needs no accept here.
+func standingVerdict(q dbq, id string) (int, error) {
+	r := agentReq{ID: id, State: stateAgentWaiting}
+	var target string
+	if err := q.QueryRow(`SELECT sender,coalesce(verified_by,''),kind,coalesce(conv,''),coalesce(pid,''),coalesce(target,''),local FROM inbox WHERE id=?`, id).
+		Scan(&r.Sender, &r.Key, &r.Kind, &r.Conv, &r.PID, &target, &r.Local); err != nil {
+		return 0, err
+	}
+	if r.Conv == "" || r.PID == "" || target == "" {
+		ok, err := standingRequest(q, r.Kind, r.Sender, r.Key)
+		if err == nil && !ok {
+			ok, err = ownDeviceHolds(q, r.Sender, r.Key)
+		}
+		if err != nil || ok || r.Local {
+			return verdictRun, err
+		}
+		return verdictAsk, nil
+	}
+	if err := json.Unmarshal([]byte(target), &r.Target); err != nil {
+		return 0, err
+	}
+	verdict, _, err := agentVerdict(q, r, r.Target.Address, r.Target.Fingerprint, false, map[string]*partView{})
+	return verdict, err
 }
 
 // Take text from the authorized edit at claim time. The private queue

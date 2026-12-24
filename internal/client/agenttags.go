@@ -192,31 +192,45 @@ func (a *Agent) agentAskDescendants(conv, id string, tree map[string]bool) error
 	return nil
 }
 
-// dmAgentAskRuns: may an agent's ask r in a DM run without a one-time accept?
-// Its author must be a current agent participation hosted by r's exact
-// sender key. An agent of this host's own person runs (the same person's
-// devices; the sending host kept the chain rule); another person's agent
-// needs this host's standing grant for that device or person.
-func dmAgentAskRuns(q dbq, r agentReq, m dmMembers, info ParticipationInfo) (bool, error) {
+// dmAgentAskVerdict decides an agent's ask r in a DM: may it run without a
+// one-time accept? Its author must be a current agent participation hosted by
+// r's exact sender key, and everyone who led to it must be allowed here
+// themselves, as in groups (roomChain): an agent never lends its person's
+// authority to someone who asked it. This host's own person is; an agent
+// asking from its terminal is its device.
+func dmAgentAskVerdict(q dbq, r agentReq, m dmMembers, info ParticipationInfo, self, fp string) (int, string, error) {
 	h, err := storedHuman(q, "in", r.ID)
 	if err != nil || h == nil || !h.AgentAuthor() {
-		return false, err
+		return verdictAsk, "", err
 	}
 	author, err := participationIn(q, r.Conv, h.AuthorPID, m, "")
 	if errors.Is(err, ErrNoParticipation) {
-		return false, nil
+		return verdictAsk, "", nil
 	}
 	if err != nil {
-		return false, err
+		return 0, "", err
 	}
 	if author.Role != "" || !author.Claimable() || author.Host.Address != r.Sender || author.Host.Fingerprint != r.Key || author.PID == info.PID {
-		return false, nil
+		return verdictAsk, "", nil
 	}
-	if own, ok := m.persons[info.Host.Person]; ok && author.Host.Person == info.Host.Person && own.has(r.Sender, r.Key) {
-		return true, nil
+	causes := []roomCause{{from: r.Sender, key: r.Key}}
+	if !info.External { // a visiting agent's host holds no earlier requests
+		if causes, err = requestCauses(q, r.Conv, r.ID, self, fp); err != nil {
+			return roomCauseFailure(err)
+		}
 	}
-	if r.Kind == envelope.KindQuestion {
-		return questionApproved(q, r.Sender, r.Key)
+	own := m.persons[info.Host.Person]
+	for i, c := range causes {
+		if own.has(c.from, c.key) {
+			continue
+		}
+		allowed := info.mayRequest
+		if i == 0 { // another person's agent: never the invitation's names
+			allowed = standingRequest
+		}
+		if ok, err := allowed(q, r.Kind, c.from, c.key); err != nil || !ok {
+			return verdictAsk, "", err
+		}
 	}
-	return taskGranted(q, r.Sender, r.Key)
+	return verdictRun, "", nil
 }

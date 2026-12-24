@@ -259,7 +259,7 @@ async function runScenario({ page, measure }, skinName, width) {
     await dialog.getByText('Pi', { exact: true }).click();
     await dialog.getByRole('button', { name: 'Bring Pi in now', exact: true }).waitFor();
   });
-  await dialog.getByText('Who can give it tasks without asking', { exact: true }).waitFor();
+  await dialog.getByText('Who can use it without asking you', { exact: true }).waitFor();
   await dialog.getByText(/While active, it sees new messages in “Q4 billing” and runs only when explicitly asked\. Other topics stay outside this invitation\./).waitFor();
   assert(await dialog.getByRole('button', { name: 'Bring Pi in now', exact: true }).isDisabled(), 'agent route also respects file consent gate');
   await dialog.getByText(/Also share the 1 file/).click();

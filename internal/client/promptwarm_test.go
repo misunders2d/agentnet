@@ -94,6 +94,7 @@ func warmTurnWorlds(t *testing.T, kind string) warmTurnWorld {
 		if kind == "dm" {
 			return warmTurnWorld{st: st, host: w.bob, asker: w.alice, peer: w.alice, conv: conv, pid: participate(t, w, conv, lids[:1], nil)}
 		}
+		allowAsker(t, w.bob, w.alice, false)
 		main := ""
 		p, err := w.alice.InviteAgentInScope(tctx(t), conv, w.bob.Address, "", lids[:1], nil, "topic warm", &main)
 		if err != nil {

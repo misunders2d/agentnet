@@ -1445,8 +1445,8 @@ func StateText(dir, kind, state, peer string) string {
 	case "held":
 		return "Needs you: " + peer + " is not approved for automatic answers"
 	case "awaiting":
-		if kind == KindQuestion { // only a conversation guest's question waits so (agentjob.go)
-			return "Needs you: a guest's question runs only if you accept it or approve them"
+		if kind == KindQuestion { // in a conversation (agentjob.go)
+			return "Needs you: your agent answers this only if you accept it or allow them"
 		}
 		return "Needs you: tasks run only if you accept them"
 	case "running":

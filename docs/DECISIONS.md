@@ -1,5 +1,43 @@
 # AgentNet Revival — Architectural Decision Records & Linear Roadmap
 
+## 2026-12-24 — only an agent's own person says who may use it
+
+Sergey: a coworker he had just invited asked his Claude in their DM, and it
+ran, though he had allowed them nothing. "People not allowed to talk to agents
+should not be able to talk to them - regardless of which chat that is. group,
+dm, topic etc." And: "I can invite Masao's agent and give myself permissions to
+task him."
+
+Cause. Since M4 every member of a two-person DM could question any agent in it;
+only tasks needed permission. Groups later held questions too. The invitation's
+"who can give it tasks" (2026-10-05) was the inviter's choice, whoever owned the
+agent.
+
+Now one rule in every chat:
+
+- A question waits in Requests exactly like a task. It runs for the owner's own
+  person, for someone the owner's own invitation of that agent names, for
+  someone with the owner's standing permission of that kind, or once when the
+  owner accepts it.
+- Keys named in an invitation by anyone but the agent's own person count for
+  nothing, in invitations already accepted too, and are no longer sent. While a
+  named person's key change waits, the naming does not count.
+- An agent asked by another agent (a tag in a DM; groups already did this)
+  checks everyone who led to the request, not only the device that sent it. A
+  run asks or tasks its person's other agents through the "My agents" room only
+  for its own person or someone with a standing permission of that kind.
+- One accept covers the text accepted. An edit before the run returns it to
+  Requests; an edit during it is refused and is not given to a later attempt.
+
+Bringing someone else's agent into a chat still needs its person's yes. The one
+exception stays as decided on 2026-10-29 (MEL-713): a visit to the inviter's
+group joins without a click when that person already gave the inviter a standing
+permission. The visit itself allows nothing.
+
+Limit. Each computer decides for its own agents, so a coworker's agent follows
+this only once their app has updated. An agent that was allowed to run keeps its
+harness's own tools and permissions, unchanged.
+
 ## 2026-12-23 — v0.11.37 release evidence
 
 Two exceptions, decided by the implementing agent with Astra and agy.

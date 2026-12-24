@@ -793,8 +793,10 @@ types are the Go structs in `internal/ui/*.go`, generated into
   is from, never draw it as that person. Content is never shown, and these
   are not decisions to count.
 - Agent invitation: `/api/dm/agent/invite` `tasks_from` lists the member key
-  fingerprints (at most 16) that may give the agent tasks without asking:
-  offer it per person (their devices now), never per address.
+  fingerprints (at most 16) that may ask the agent and give it tasks without
+  its owner's OK: offer it per person (their devices now), never per address,
+  and only for the person's own agent. For anyone else's agent it counts for
+  nothing: say that its owner decides who can use it.
 - Typing: GET `/api/typing` carries this device's `preferences` `{send,
   show}`; POST `/api/typing/preferences` `{send, show}` saves them here.
 - Connecting coding sessions (MEL-528): GET `/api/assistant-setup` lists the

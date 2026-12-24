@@ -41,6 +41,8 @@ func externalAgentWorld(t *testing.T) (*world, *Agent, string, []string, *agentS
 	if err := charlie.PublishAgentCatalog(tctx(t)); err != nil {
 		t.Fatal(err)
 	}
+	allowAsker(t, charlie, w.alice, false)
+	allowAsker(t, charlie, w.bob, false)
 	return w, charlie, conv, lids, stub, records, stop
 }
 

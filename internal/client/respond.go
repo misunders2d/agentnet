@@ -154,7 +154,7 @@ var acceptableArgs = []any{envelope.KindTask, stateAwaiting, envelope.KindQuesti
 // earlier run. Only the local user can do this; nothing received can.
 //
 // In a DM, only a request to this device's agent can be accepted (its
-// states arise only there; a guest's question awaits like a task); it
+// states arise only there; a question in a conversation awaits like a task); it
 // still runs only if its participation allows
 // it when the worker claims it (agentjob.go). A question or task for the
 // person (stateConvHeld) is answered in the conversation instead.

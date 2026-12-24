@@ -652,6 +652,7 @@ func TestReviseFilesRevokedRecipientAndTargetedExternalHost(t *testing.T) {
 			t.Fatal(err)
 		}
 		eventually(t, "host sees invite", func() bool { return pollState(t, host, inv.PID).State == PartInvited })
+		allowAsker(t, host, w.alice, false)
 		if _, err := host.AcceptParticipation(tctx(t), inv.PID); err != nil {
 			t.Fatal(err)
 		}

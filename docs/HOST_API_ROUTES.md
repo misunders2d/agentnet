@@ -586,7 +586,7 @@ and `attempt`, and is what `/api/operator/decide` echoes as `expect`.
 | State | Meaning |
 |---|---|
 | `queued` | Queued for the agent there, or waiting there until it may run. |
-| `awaiting` | Waits for the host person's accept (a task or a guest's question) or approval (a held question). |
+| `awaiting` | Waits for the host person's accept (a task or a question in a conversation) or approval (a held question). |
 | `running` | Running. `detail` says "Stopping; waiting for the process to exit" while a cancel is pending. |
 | `steered` | Accepted into the current native session run. Completion is not proven. |
 | `answered` | The agent replied. |
@@ -608,7 +608,7 @@ and `attempt`, and is what `/api/operator/decide` echoes as `expect`.
 |---|---|---|
 | `pending`, `accepted` | Eligible for the responder (an approved sender, or accepted). | — |
 | `held` | A question from a sender not approved for automatic answers. | `reply, accept, approve, decline` |
-| `awaiting` | A task, or a guest's question, waiting for this person's accept. | device thread: `accept, accept_always, reply, decline`; conversation: `accept, decline` |
+| `awaiting` | A task, or a question in a conversation, waiting for this person's accept. | device thread: `accept, accept_always, reply, decline`; conversation: `accept, decline` |
 | `conv_held` | A question or task held for the person in a conversation. Nothing runs it. | none on the message; answered in the chat; `resolve` on its `held` item closes it |
 | `part_waiting` | For your agent, not started yet. It runs only while a responder is chosen and the invitation allows it. | — |
 | `running` | The responder is working on it. | `cancel` |

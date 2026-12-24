@@ -14500,7 +14500,7 @@ export class Engine {
     if (invites.size === 1) {
       [[info.invite, inv]] = [...invites];
       if (!info.scope) for (const s of scopes) if (wire.projectsHash(s.e, inv.e, info.invite) && (!info.scope || s.hash < info.scope)) info.scope = s.hash;
-      Object.assign(info, { parent:inv.e.parent||"", role: inv.e.role || "", ...(inv.e.topic!=null?{topic:inv.e.topic}:{}), host: host(inv.e.host), inviter: eventAuthor(inv.e)||priorAuthor(inv), grant: [...(inv.e.grant || [])], snapshots:[...(inv.e.snapshots||[])], taskKeys: m.group && m.roomEvents?.has(inv.hash) ? (inv.e.task_keys||[]).filter((fp,i)=>m.epochs.get(fp)===inv.e.group.task_admissions?.[i]) : (inv.e.task_keys || []).filter((fp) => !departed(inv, fp)), audience: inv.e.audience || "", until: inv.e.until || 0,
+      Object.assign(info, { parent:inv.e.parent||"", role: inv.e.role || "", ...(inv.e.topic!=null?{topic:inv.e.topic}:{}), host: host(inv.e.host), inviter: eventAuthor(inv.e)||priorAuthor(inv), grant: [...(inv.e.grant || [])], snapshots:[...(inv.e.snapshots||[])], taskKeys: inv.e.host.person !== inv.e.author.person ? [] /* only the agent's own person says who may use it */ : m.group && m.roomEvents?.has(inv.hash) ? (inv.e.task_keys||[]).filter((fp,i)=>m.epochs.get(fp)===inv.e.group.task_admissions?.[i]) : (inv.e.task_keys || []).filter((fp) => !departed(inv, fp)), audience: inv.e.audience || "", until: inv.e.until || 0,
         external: m.group ? inv.e.group.host_role === "visitor" : !m.has(inv.e.host.person),
         ...(m.group ? {group:inv.e.group} : {}),
         ...(inv.e.host.agent_id ? { agent_id: inv.e.host.agent_id } : {}), note: inv.e.note, invited: inv.e.ts, state: "invited",
@@ -14692,8 +14692,8 @@ export class Engine {
       v.can_dismiss = true;
       break;
     case "active":
-      v.state_text = hostHere ? "It names this browser, which runs no agent." : "In this DM. It answers what either of you asks it, on " + info.host.address +
-        " with " + whose + " own setup, and is shown only what was shared and what is asked of it here.";
+      v.state_text = hostHere ? "It names this browser, which runs no agent." : "In this DM, on " + info.host.address +
+        " with " + whose + " own setup. It is shown only what was shared and what is asked of it here; its owner decides who it answers.";
       v.can_dismiss = true;
       v.can_ask = !hostHere && info.held === 0;
       break;
@@ -14703,7 +14703,7 @@ export class Engine {
     }
     if (info.held > 0) v.state_text += " Some of its records do not count here yet.";
     if (groupPeople) {
-      v.state_text=info.member && info.state==="active" && !info.held && !hostHere ? "Member of this group. Can be asked by every member; its owner decides what runs. Stays until explicitly removed." : v.state_text.replaceAll("this DM","this group").replaceAll("either of you","current group members");
+      v.state_text=info.member && info.state==="active" && !info.held && !hostHere ? "Member of this group. Its owner decides who it answers. Stays until explicitly removed." : v.state_text.replaceAll("this DM","this group");
       if(info.member && info.external){v.can_dismiss=[info.host.person,info.inviter.person].includes(this.me.person)||!!groupPeople.find(p=>p.person===this.me.person)?.admin;v.state_text += " Runs on " + label(info.host) + "’s device, outside this group; that device receives every new message and file here until the agent is removed.";}
       if(role!=="member"){v.can_ask=false;v.can_dismiss=false;}
     } else if (info.external && !people.some((p) => p.person === this.me?.person && wire.validID(p.person) && p.person !== info.host.person)) { v.can_ask = false; v.can_dismiss = false; }
@@ -14811,6 +14811,7 @@ export class Engine {
     }
     if(parent && (hpp.person!==this.me.person || !this.me.devices.some(d=>d.address===host)))throw Error("A topic guest may bring only its own current agent host.");
     const hp = { person: hpp.person, address: host, fingerprint: hpp.devices.find((d) => d.address === host).fingerprint };
+    if (hpp.person !== this.me.person) tasks = []; // only the agent's own person says who may use it
     const selected = agent_id ? await this.namedTarget(host, agent_id) : null;
     if (selected && selected.fingerprint !== hp.fingerprint) throw new Error("Selected agent's host key differs from the member's verified device.");
     const msgs = [...(await this.store.all("inbox")), ...(await this.store.all("outbox"))].filter((x) => x.conv === conv);

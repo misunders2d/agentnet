@@ -2,14 +2,12 @@
 // TestComicGroupParityRendered): Alice, the group's admin, renames it from
 // the header menu, makes Bob an admin from "In this chat" and takes it back,
 // is refused leaving as its last admin (in words, the sheet stays), and
-// brings in Bob's agent sharing "since a date" with Bob ticked to give it
-// tasks without asking: tasks_from is exactly Bob's member keys. Then the
-// phone's room sheet offers the same. Needs AGENTNET_PLAYWRIGHT; optional
+// brings in Bob's agent sharing "since a date", naming nobody who may use
+// it: that is Bob's to decide. Then the phone's room sheet offers the same. Needs AGENTNET_PLAYWRIGHT; optional
 // AGENTNET_SCREENSHOTS.
 const { chromium } = require(process.env.AGENTNET_PLAYWRIGHT);
 const assert = require('node:assert/strict');
 const url = process.env.PARITY_URL;
-const bobKeys = (process.env.PARITY_BOB_KEYS || '').split(',').filter(Boolean).sort();
 const addresses = (process.env.PARITY_ADDRESSES || '').split(',').filter(Boolean);
 const shots = process.env.AGENTNET_SCREENSHOTS || '';
 const T = { timeout: 20000 };
@@ -62,7 +60,7 @@ async function desktop(browser) {
   await p.getByRole('dialog', { name: 'Remove Bob’s admin role?' }).getByRole('button', { name: 'Remove admin role' }).click();
   await bobRow.getByText('Admin', { exact: true }).waitFor({ state: 'detached', ...T });
 
-  // Bring in Bob's agent: since a date, and Bob may give it tasks without asking.
+  // Bring in Bob's agent: since a date, naming nobody who may use it.
   await p.getByRole('button', { name: 'Bring in', exact: true }).click();
   const sheet = p.getByRole('dialog', { name: 'Bring someone in' });
   await sheet.getByRole('radio', { name: /Bob’s agent/ }).check({ force: true });
@@ -72,20 +70,15 @@ async function desktop(browser) {
   await sheet.getByLabel('Date', { exact: true }).fill(sinceDay);
   await sheet.getByLabel('Time', { exact: true }).fill(sinceTime);
   await sheet.getByText(/^3 messages$/).waitFor(T);
-  const tasks = sheet.getByRole('group', { name: 'Who can give it tasks without asking' });
-  const you = tasks.getByRole('checkbox', { name: /You/ }), bob = tasks.getByRole('checkbox', { name: /Bob/ });
-  assert.equal(await you.isChecked(), false, name + ': nobody is ticked for someone else’s agent');
-  assert.equal(await bob.isChecked(), false, name + ': nobody is ticked for someone else’s agent');
-  const youFace = await tasks.locator('label').filter({ has: p.getByRole('checkbox', { name: /You/ }) }).locator('[data-size]').textContent();
-  assert.equal(youFace.trim(), 'A', name + ': your row shows your own initial (Alice), not the label “You”');
-  await tasks.locator('label', { hasText: 'Bob' }).click();
-  assert.equal(await bob.isChecked(), true, name + ': Bob is ticked');
+  // Only an agent's own person says who may use it.
+  await sheet.getByText(/^Bob.* decides who can use it\. Until then, each question or task waits for their OK\.$/).waitFor(T);
+  assert.equal(await sheet.getByRole('group', { name: 'Who can use it without asking you' }).count(), 0, name + ': nothing to grant for someone else’s agent');
   await snap('invite');
   await noAddresses(p, name, 'invite');
   const sent = p.waitForRequest((r) => r.url().includes('/api/dm/agent/invite'), T);
   await sheet.getByRole('button', { name: /^Bring .* in/ }).click(); // an agent goes by its concrete name since 9133893b
   const body = JSON.parse((await sent).postData() || '{}');
-  assert.deepEqual([...(body.tasks_from || [])].sort(), bobKeys, name + ': tasks_from is Bob’s member keys');
+  assert.deepEqual(body.tasks_from || [], [], name + ': nobody is named for someone else’s agent');
   assert.equal((body.share || []).length, 3, name + ': the messages since the date are shared');
 
   // The last admin can't leave: said in words, the sheet stays.
