@@ -200,9 +200,16 @@ func TestEditAfterOneAcceptWaitsAgain(t *testing.T) {
 
 	// While it runs, or waits for other agents, an edit is refused and never
 	// becomes the text a later attempt gives.
+	// Its run still holds its lane, so a worker's wake leaves it waiting.
+	w.bob.workerLanes.Lock()
+	w.bob.workerLanes.jobs = map[string]executionLane{ask.ID: {}}
+	w.bob.workerLanes.Unlock()
 	if _, err := w.bob.store.db.Exec(`UPDATE inbox SET state=?,attempts=1 WHERE id=?`, stateHelpersWaiting, ask.ID); err != nil {
 		t.Fatal(err)
 	}
+	w.bob.workerLanes.Lock()
+	w.bob.wakeParkedRequests()
+	w.bob.workerLanes.Unlock()
 	if _, err := w.alice.Revise(tctx(t), ref, "NOT_ALLOWED_EITHER"); err != nil {
 		t.Fatal(err)
 	}
