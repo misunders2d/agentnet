@@ -439,6 +439,9 @@ func (a *Agent) PageReview() (ReviewPage, error) {
 	if err != nil {
 		return p, err
 	}
+	for i := range requests {
+		requests[i].Body = requestTextNow(a.store.db, requests[i].ID, requests[i].Body)
+	}
 	p.Conv = a.stillDecidable(requests)
 	invites, err := a.hostInvites()
 	if err != nil {

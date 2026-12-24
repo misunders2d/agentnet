@@ -43,6 +43,11 @@ Now one rule in every chat:
   for its own person or someone with a standing permission of that kind.
 - One accept covers the text accepted. An edit before the run returns it to
   Requests; an edit during it is refused and is not given to a later attempt.
+  Requests shows the newest text, never the one an edit replaced, and refuses an
+  accept of a text edited since it was shown.
+- A visiting agent's computer holds little of the group's history: it checks
+  everyone behind an ask that it does hold, and otherwise the asking device, as
+  decided on 2026-10-29.
 
 Bringing someone else's agent into a chat still needs its person's yes. The one
 exception stays as decided on 2026-10-29 (MEL-713): a visit to the inviter's

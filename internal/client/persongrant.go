@@ -30,7 +30,8 @@ func personGrantHolds(kind, address, key string) string {
 	return fmt.Sprintf(personGrantFor, kind, address, key)
 }
 
-const deviceQuestionFor = `EXISTS (SELECT 1 FROM approvals qa WHERE qa.address=%s AND NOT EXISTS (SELECT 1 FROM person_devices fd JOIN persons fs ON fs.person=fd.person WHERE fd.address=qa.address AND fs.state='conflict'))`
+const deviceQuestionFor = `EXISTS (SELECT 1 FROM approvals qa WHERE qa.address=%s AND NOT EXISTS (SELECT 1 FROM person_devices fd JOIN persons fs ON fs.person=fd.person WHERE fd.address=qa.address AND fs.state='conflict')
+ AND NOT EXISTS (SELECT 1 FROM peers qp WHERE qp.address=qa.address AND qp.pending IS NOT NULL))`
 
 // Own human questions follow the current verified roster, not a redundant grant.
 // Match the pinned public key to that roster as well as the human fingerprint.
@@ -61,9 +62,16 @@ func (p ParticipationInfo) allows(q querier, address, key string) (bool, error) 
 	if !slices.Contains(p.TaskKeys, key) {
 		return false, nil
 	}
-	var pending int
-	err := q.QueryRow(`SELECT count(*) FROM peers WHERE address=? AND pending IS NOT NULL`, address).Scan(&pending)
-	return err == nil && pending == 0, err
+	return keyCurrent(q, address, key)
+}
+
+// keyCurrent reports that no change of this key waits and it is not known as
+// revoked: a person's roster alone lists it either way.
+func keyCurrent(q querier, address, key string) (bool, error) {
+	var stale bool
+	err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM peers WHERE address=? AND pending IS NOT NULL) OR EXISTS(SELECT 1 FROM config WHERE k=? AND v=?)`,
+		address, revokedDevicePrefix+address+"/"+key, address).Scan(&stale)
+	return err == nil && !stale, err
 }
 
 // mayRequest reports whether this key may send p's agent a request of kind

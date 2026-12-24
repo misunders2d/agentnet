@@ -375,6 +375,18 @@ func (a *Agent) runMayRequest(conv, cause, sender, key, kind string) error {
 		} else if own {
 			continue
 		}
+		// Another agent of this person on the way here, on any of their devices.
+		if c.human != nil && c.human.AgentAuthor() && c.reply != "" {
+			if self, found, err := personBySelfIn(a.store.db, a.Address); err != nil {
+				return err
+			} else if found && self.has(c.from, c.key) {
+				if ok, err := keyCurrent(a.store.db, c.from, c.key); err != nil {
+					return err
+				} else if ok {
+					continue
+				}
+			}
+		}
 		if ok, err := standingRequest(a.store.db, kind, c.from, c.key); err != nil {
 			return err
 		} else if ok {

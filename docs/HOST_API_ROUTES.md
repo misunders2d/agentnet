@@ -287,7 +287,7 @@ permission and never replays failed, interrupted or cancelled work.
 | `do_it` | `id, send_id?` | Confirm a stored proposal as a task to the same agent. | yes |
 | `change_proposal` | `id, body, send_id?` | Confirm a revised proposal. | yes |
 | `continue` | `id, body, attempt, key, send_id` | Continue a `needs_human` request held on this device (the item's `continuation`) with an answer, or return the domain-tagged native response described below to the exact current local callback. When `continuation.host` is set, send `POST /api/operator/decide` `{host: continuation.host, id: continuation.id, key: continuation.key, action:"continue", expect:"needs_human", attempt: continuation.attempt, text, send_id, report:""}` instead. | no (B uses `/api/operator/decide`); Android no |
-| `accept` | `id` | Run a task once, let the responder answer a held question, or run again. | no; Android no |
+| `accept` | `id`; `body` optional: the request's text (or its `excerpt`) as the person read it | Run a task once, let the responder answer a held question, or run again. With `body`, refused if its author has edited the text since. | no; Android no |
 | `accept_always` | `id` | Accept, and let later tasks from that sender run without asking. | no; Android no |
 | `decline` | `id, reason?` | Decline. The requester is told, and nothing runs. | no |
 | `resolve` | `id` | Close a `needs_human` or interrupted item without a reply. It also dismisses `self_consented` and `device_admin` notices and held turns. | yes |

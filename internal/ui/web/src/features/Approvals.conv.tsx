@@ -87,7 +87,7 @@ function RequestRow({ c, o }: Props) {
     : <DecideOn address={c.decide_on} o={o} />) : acts.length ? <>
     {can("cancel") && <Button variant="danger" size="sm" disabled={!!busy} onClick={() => setSheet("stop")}>Stop</Button>}
     {can("accept") && <Button variant={retry ? "outline" : "act"} size="sm" disabled={!!busy}
-      onClick={() => run("accept", (api) => api.act({ do: "accept", id: c.id }), retry ? "Running it again." : "Allowed once.")}>
+      onClick={() => run("accept", (api) => api.act({ do: "accept", id: c.id, body: c.excerpt }), retry ? "Running it again." : "Allowed once.")}>
       {busy === "accept" ? (retry ? "Starting…" : "Allowing…") : retry ? "Run it again" : "Allow once"}
     </Button>}
     {can("decline") && <Button variant="outline" size="sm" disabled={!!busy} onClick={() => setSheet("decline")}>Decline</Button>}

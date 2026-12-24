@@ -307,15 +307,21 @@ func roomChain(q dbq, r agentReq, m dmMembers, info ParticipationInfo, self, fp 
 			// So is it at another person's host visiting the room (owner,
 			// October 29, 2026): that host never holds the room's history
 			// before its join, and the asking side already checked the chain
-			// (RunAgentRoomAsk); here that device needs this person's grant.
+			// (RunAgentRoomAsk); here that device needs this person's grant, and
+			// so does everyone upstream this host does hold.
 			if c.reply == "" || info.External {
 				if !m.device(c.from, c.key) || !m.requestEpoch(c.from, c.key, c.target) {
 					return verdictStop, "asking agent's host group admission changed", nil
 				}
-				break
+				if c.reply == "" {
+					break
+				}
 			}
 			cause, e := roomCauseIn(q, r.Conv, c.reply, self, fp)
 			if errors.Is(e, sql.ErrNoRows) {
+				if info.External {
+					break
+				}
 				return verdictWait, "upstream request evidence is pending", nil
 			}
 			if e != nil {
@@ -339,14 +345,15 @@ func roomChain(q dbq, r agentReq, m dmMembers, info ParticipationInfo, self, fp 
 		for _, p := range m.persons {
 			own = own || p.info.Person == info.Host.Person && p.has(c.from, c.key)
 		}
-		if !own {
-			ok, e := info.mayRequest(q, r.Kind, c.from, c.key)
-			if e != nil {
-				return 0, "", e
-			}
-			allowed = allowed && ok
+		check := info.mayRequest
+		if own {
+			check = func(q querier, _, address, key string) (bool, error) { return keyCurrent(q, address, key) }
 		}
-
+		ok, e := check(q, r.Kind, c.from, c.key)
+		if e != nil {
+			return 0, "", e
+		}
+		allowed = allowed && ok
 	}
 	if output || r.State == stateAccepted || allowed {
 		return verdictRun, "", nil
@@ -356,14 +363,15 @@ func roomChain(q dbq, r agentReq, m dmMembers, info ParticipationInfo, self, fp 
 
 // requestCauses is request ref and every request that led to it: an agent's
 // ask replies to the request it serves, up to a person's own request or an
-// agent asking from its terminal. sql.ErrNoRows: one of them is not here yet.
+// agent asking from its terminal. sql.ErrNoRows, with those held here: one of
+// them is not here yet.
 func requestCauses(q dbq, conv, ref, self, fp string) ([]roomCause, error) {
 	var causes []roomCause
 	seen := map[string]bool{}
 	for {
 		c, err := roomCauseIn(q, conv, ref, self, fp)
 		if err != nil {
-			return nil, err
+			return causes, err
 		}
 		if seen[c.id] {
 			return nil, errAmbiguousRoomCause

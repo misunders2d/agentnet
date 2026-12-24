@@ -1,6 +1,7 @@
 package client
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -385,5 +386,38 @@ func TestAgentRoomAskVisitsAnotherPersonsAgent(t *testing.T) {
 	if csent.Topic != osent.Topic || csent.From != osent.To {
 		t.Fatalf("run did not ask as its own agent in its cause's topic: %+v vs %+v", csent, osent)
 	}
-	waitState(t, b, inboxAt(b, room, csent.LID), stateAnswered)
+	chained := inboxAt(b, room, csent.LID)
+	waitState(t, b, chained, stateAnswered)
+
+	// Where the visitor's host does hold who led to the ask, that key needs
+	// its person's permission too: here the phone, which has none.
+	var pid, target, human string
+	if err = a.store.db.QueryRow(`SELECT pid,target,coalesce(human,'') FROM inbox WHERE id=?`, cause).Scan(&pid, &target, &human); err != nil {
+		t.Fatal(err)
+	}
+	verdict := func() int {
+		r := agentReq{ID: chained, State: stateAgentWaiting}
+		var to string
+		if err := b.store.db.QueryRow(`SELECT sender,verified_by,kind,conv,pid,target FROM inbox WHERE id=?`, chained).Scan(&r.Sender, &r.Key, &r.Kind, &r.Conv, &r.PID, &to); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal([]byte(to), &r.Target); err != nil {
+			t.Fatal(err)
+		}
+		v, why, err := agentVerdict(b.store.db, r, b.Address, b.Self().Fingerprint(), false, map[string]*partView{})
+		if err != nil {
+			t.Fatal(why, err)
+		}
+		return v
+	}
+	if v := verdict(); v != verdictRun {
+		t.Fatalf("an ask whose origin is not held here: verdict %d", v)
+	}
+	if _, err = b.store.db.Exec(`INSERT INTO inbox(id,sender,ts,kind,body,received_at,state,verified_by,conv,lid,replica,target,pid) VALUES(?,?,unixepoch(),'question','which month?',unixepoch(),'',?,?,?,1,?,?)`,
+		protocol.NewID(), phone.Address, phone.Self().Fingerprint(), room, osent.LID, target, pid); err != nil {
+		t.Fatal(err)
+	}
+	if v := verdict(); v != verdictAsk {
+		t.Fatalf("an unapproved device behind the ask: verdict %d, want the person asked", v)
+	}
 }

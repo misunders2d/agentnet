@@ -1354,7 +1354,7 @@ type Action struct {
 	SendID    string                                  `json:"send_id,omitempty"`
 	Do        string                                  `json:"do"`
 	ID        string                                  `json:"id,omitempty"`     // message id, or peer address for peer actions
-	Body      string                                  `json:"body,omitempty"`   // reply text
+	Body      string                                  `json:"body,omitempty"`   // reply text; accept: the request's text (or excerpt) as the person read it
 	Reason    string                                  `json:"reason,omitempty"` // decline reason
 	IDs       []string                                `json:"ids,omitempty"`    // read: messages to mark read
 	Key       string                                  `json:"key,omitempty"`    // trust: the fingerprint the person compared

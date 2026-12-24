@@ -22,6 +22,8 @@ var (
 	// ErrNothingRuns refuses an accept that nothing here would act on: the
 	// item stays as it was, and the error says why and what would.
 	ErrNothingRuns = errors.New("nothing here would run it, so it was not accepted")
+	// errEditedSinceShown refuses an accept of text no longer current.
+	errEditedSinceShown = errors.New("it was edited while you were deciding. Read it again, then allow it")
 )
 
 // replyKind is what answers a received message of kind k.
@@ -158,7 +160,12 @@ var acceptableArgs = []any{envelope.KindTask, stateAwaiting, envelope.KindQuesti
 // still runs only if its participation allows
 // it when the worker claims it (agentjob.go). A question or task for the
 // person (stateConvHeld) is answered in the conversation instead.
-func (a *Agent) Accept(id string) error {
+func (a *Agent) Accept(id string) error { return a.AcceptShown(id, nil) }
+
+// AcceptShown is Accept for the text the person was shown: if shown says the
+// text that would run now is another one, its author edited it meanwhile and
+// nothing is accepted.
+func (a *Agent) AcceptShown(id string, shown func(text string) bool) error {
 	if in, _, e := a.storedReceiverSetup(id); e == nil && in.ReceiverRoute.Op == "delegate" {
 		res, e := a.store.db.Exec(`UPDATE inbox SET state=? WHERE id=? AND state=?`, stateAccepted, id, stateAwaiting)
 		if e != nil {
@@ -185,12 +192,29 @@ func (a *Agent) Accept(id string) error {
 	} else if why != "" {
 		return fmt.Errorf("%w: %s", ErrNothingRuns, why)
 	}
-	res, err := a.store.db.Exec(`UPDATE inbox SET state = ?`+acceptableWhere, append([]any{stateAccepted}, acceptable...)...)
+	tx, err := a.store.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec(`UPDATE inbox SET state = ?`+acceptableWhere, append([]any{stateAccepted}, acceptable...)...)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n != 1 {
 		return ErrNotPending
+	}
+	if shown != nil {
+		var body string
+		if err := tx.QueryRow(`SELECT body FROM inbox WHERE id=?`, id).Scan(&body); err != nil {
+			return err
+		}
+		if !shown(requestTextNow(tx, id, body)) {
+			return errEditedSinceShown
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
 	}
 	a.noteStoredChange() // a worker in this process looks again
 	notifyDaemon(a.home)

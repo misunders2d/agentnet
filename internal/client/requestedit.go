@@ -158,8 +158,7 @@ func currentRequestEdit(q dbq, request string) (id, text string, err error) {
 			WHERE p.local=1 AND e.sub='revision' AND json_extract(e.envelope,'$.from')=p.sender
 		)
 		SELECT id,json_extract(body,'$.text') FROM revisions WHERE json_valid(body)
-		AND NOT EXISTS (SELECT 1 FROM inbox n WHERE n.sub='`+requestEditJob+`' AND n.reply_to=(SELECT id FROM original)
-			AND n.ref_id=revisions.id AND n.state='`+stateNotRun+`' AND n.detail='`+editNotApprovedDetail+`')
+		AND `+editNotRefused+`
 		AND json_type(body,'$.rev')='integer' AND json_extract(body,'$.rev')>0
 		AND json_type(body,'$.text')='text' AND length(trim(json_extract(body,'$.text')))>0
 		ORDER BY json_extract(body,'$.rev') DESC,id DESC LIMIT 1`, request).Scan(&id, &text)
@@ -178,7 +177,7 @@ func queueRunningRequestEdit(tx *sql.Tx, in envelope.Inner, key string) error {
 	if in.Sub != envelope.SubRevision || in.Ref == nil || key == "" || key != in.Ref.Fingerprint {
 		return nil
 	}
-	if err := reviewEditedAccept(tx, in, key); err != nil {
+	if err := reviewEditedAccept(tx, in); err != nil {
 		return err
 	}
 	var parent string
@@ -250,7 +249,7 @@ func queueRunningRequestEdit(tx *sql.Tx, in envelope.Inner, key string) error {
 	}
 	// The person allowed the text they saw, once: an edit of it is not run,
 	// now or when the run continues (currentRequestEdit).
-	if verdict, err := standingVerdict(tx, parent); err != nil || verdict != verdictAsk {
+	if verdict, err := standingVerdict(tx, parent); err != nil || verdict == verdictRun {
 		return err
 	}
 	return closeUnrunEdit(tx, child, queued, editNotApprovedDetail)
@@ -259,9 +258,22 @@ func queueRunningRequestEdit(tx *sql.Tx, in envelope.Inner, key string) error {
 // editNotApprovedDetail closes an edit of a request its person allowed once.
 const editNotApprovedDetail = "Edit follow-up requires a new execution approval"
 
+// editNotRefused leaves out the revisions refused so (CTEs original, revisions).
+const editNotRefused = `NOT EXISTS (SELECT 1 FROM inbox n WHERE n.sub='` + requestEditJob + `' AND n.reply_to=(SELECT id FROM original)
+			AND n.ref_id=revisions.id AND n.state='` + stateNotRun + `' AND n.detail='` + editNotApprovedDetail + `')`
+
+// requestTextNow is the text request id would run with: its newest revision
+// allowed here, else body. A person deciding on it must read this one.
+func requestTextNow(q dbq, id, body string) string {
+	if _, text, err := currentRequestEdit(q, id); err == nil {
+		return text
+	}
+	return body
+}
+
 // reviewEditedAccept returns a request accepted once and not started yet to
 // this person when its author edits it: they allowed other text.
-func reviewEditedAccept(tx *sql.Tx, in envelope.Inner, key string) error {
+func reviewEditedAccept(tx *sql.Tx, in envelope.Inner) error {
 	where, args := inScope(ControlRef{Conv: in.Conv, ID: in.Ref.ID, Fingerprint: in.Ref.Fingerprint})
 	var id, kind string
 	err := tx.QueryRow(`SELECT i.id,i.kind FROM inbox i WHERE `+where+` AND i.sender=? AND i.replica=0 AND i.ref_id IS NULL

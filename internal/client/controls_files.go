@@ -1304,6 +1304,7 @@ func requestEditTextChanged(q dbq, parent, newestID, newestText string) (bool, e
 	var prevText string
 	err = q.QueryRow(revisionsCTE+`
 		SELECT json_extract(body,'$.text') FROM revisions WHERE id <> ? AND json_valid(body)
+		AND `+editNotRefused+`
 		AND json_type(body,'$.rev')='integer' AND json_extract(body,'$.rev')>0
 		AND json_type(body,'$.text')='text' AND length(trim(json_extract(body,'$.text')))>0
 		AND (json_extract(body,'$.rev') < ? OR (json_extract(body,'$.rev') = ? AND id < ?))

@@ -113,6 +113,17 @@ func (a *Agent) claimNativeFollowup(parent job) (nativeFollowupClaim, bool, erro
 			} else {
 				c.j.Body = text
 			}
+			// Permission may have ended since the edit was queued.
+			if v, err := standingVerdict(tx, parent.ID); err != nil {
+				return nativeFollowupClaim{}, false, err
+			} else if v != verdictRun {
+				if err := closeUnrunEdit(tx, c.j.ID, c.state, editNotApprovedDetail); err != nil {
+					return nativeFollowupClaim{}, false, err
+				}
+				err := tx.Commit()
+				a.store.changed()
+				return nativeFollowupClaim{}, false, err
+			}
 		}
 		if c.target != "" {
 			c.j.Target = &envelope.Target{}

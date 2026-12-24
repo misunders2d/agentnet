@@ -1,6 +1,8 @@
 package client
 
 import (
+	"encoding/json"
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -188,6 +190,13 @@ func TestEditAfterOneAcceptWaitsAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitState(t, w.bob, ask.ID, stateAwaiting)
+	// Bob decides on the text that would run, not on the one it replaced.
+	if p, err := w.bob.PageReview(); err != nil || len(p.Conv) != 1 || p.Conv[0].Body != "SOMETHING_ELSE" {
+		t.Fatalf("the request bob decides on: %+v %v", p.Conv, err)
+	}
+	if m, err := w.bob.Review(); err != nil || len(m) != 1 || m[0].Body != "SOMETHING_ELSE" {
+		t.Fatalf("the request listed in the terminal: %+v %v", m, err)
+	}
 
 	// While it runs, or waits for other agents, an edit is refused and never
 	// becomes the text a later attempt gives.
@@ -197,17 +206,129 @@ func TestEditAfterOneAcceptWaitsAgain(t *testing.T) {
 	if _, err := w.alice.Revise(tctx(t), ref, "NOT_ALLOWED_EITHER"); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "the edit refused", func() bool {
-		var n int
-		w.bob.store.db.QueryRow(`SELECT count(*) FROM inbox WHERE reply_to=? AND sub=? AND state=? AND detail=?`, ask.ID, requestEditJob, stateNotRun, editNotApprovedDetail).Scan(&n)
-		return n == 1
-	})
-	if _, text, _ := currentRequestEdit(w.bob.store.db, ask.ID); text == "NOT_ALLOWED_EITHER" {
-		t.Fatal("a refused edit is still the request's text for its next attempt")
+	refused := func(want int) {
+		t.Helper()
+		eventually(t, "the edit refused", func() bool {
+			var n int
+			w.bob.store.db.QueryRow(`SELECT count(*) FROM inbox WHERE reply_to=? AND sub=? AND state=? AND detail=?`, ask.ID, requestEditJob, stateNotRun, editNotApprovedDetail).Scan(&n)
+			return n == want
+		})
+		if _, text, _ := currentRequestEdit(w.bob.store.db, ask.ID); text != "SOMETHING_ELSE" {
+			t.Fatalf("a refused edit is still the request's text for its next attempt: %q", text)
+		}
 	}
+	refused(1)
+	// Sending the refused text once more is refused as well.
+	if _, err := w.alice.Revise(tctx(t), ref, "NOT_ALLOWED_EITHER"); err != nil {
+		t.Fatal(err)
+	}
+	refused(2)
 	stopBob()
 	time.Sleep(200 * time.Millisecond)
 	if stub.runs() != 0 {
 		t.Fatalf("runs = %d", stub.runs())
+	}
+
+	// An accept given for the text bob was shown covers no other.
+	if err := w.bob.SetResponder(&Responder{Harness: "agentstub", Dir: stub.dir}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.bob.store.db.Exec(`UPDATE inbox SET state=? WHERE id=?`, stateAwaiting, ask.ID); err != nil {
+		t.Fatal(err)
+	}
+	is := func(want string) func(string) bool { return func(text string) bool { return text == want } }
+	if err := w.bob.AcceptShown(ask.ID, is("HARMLESS")); !errors.Is(err, errEditedSinceShown) || jobState(t, w.bob, ask.ID) != stateAwaiting {
+		t.Fatalf("accepted a text bob was not shown: %v", err)
+	}
+	if err := w.bob.AcceptShown(ask.ID, is("SOMETHING_ELSE")); err != nil || jobState(t, w.bob, ask.ID) != stateAccepted {
+		t.Fatalf("the text bob was shown: %v", err)
+	}
+}
+
+// A device's permission does not cover it while a change of its key waits for
+// this person.
+func TestQuestionPermissionWaitsForAChangedKey(t *testing.T) {
+	w, _, _, _ := agentWorld(t)
+	if err := w.bob.Approve(w.alice.Address); err != nil {
+		t.Fatal(err)
+	}
+	key := w.alice.Self().Fingerprint()
+	for _, pending := range []bool{false, true} {
+		if pending {
+			if _, err := w.bob.store.db.Exec(`UPDATE peers SET pending=public WHERE address=?`, w.alice.Address); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if ok, err := standingRequest(w.bob.store.db, envelope.KindQuestion, w.alice.Address, key); err != nil || ok == pending {
+			t.Fatalf("change waits %v: allowed %v %v", pending, ok, err)
+		}
+	}
+}
+
+// An edit waiting for the live run is not handed over once its author's
+// permission has ended.
+func TestQueuedEditNeedsPermissionAtHandover(t *testing.T) {
+	w, conv, _, stopBob := agentWorld(t)
+	pid := bringOwn(t, w.bob, w.alice, conv, nil)
+	allowAsker(t, w.bob, w.alice, false)
+	ask, err := w.alice.AskAgent(tctx(t), pid, envelope.KindQuestion, "FIRST")
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the question at bob's", func() bool { return jobState(t, w.bob, ask.ID) != "" })
+	if _, err := w.bob.store.db.Exec(`UPDATE inbox SET state=?,attempts=1 WHERE id=?`, stateRunning, ask.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.alice.Revise(tctx(t), ControlRef{Conv: conv, ID: ask.LID, Fingerprint: w.alice.Self().Fingerprint()}, "SECOND"); err != nil {
+		t.Fatal(err)
+	}
+	edit := func() (id, state, detail string) {
+		w.bob.store.db.QueryRow(`SELECT id,state,coalesce(detail,'') FROM inbox WHERE reply_to=? AND sub=?`, ask.ID, requestEditJob).Scan(&id, &state, &detail)
+		return
+	}
+	eventually(t, "the edit queued", func() bool { _, state, _ := edit(); return state == stateAgentWaiting })
+	stopBob()
+	if err := w.bob.Unapprove(w.alice.Address); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := w.bob.claimNativeFollowup(job{ID: ask.ID, Conv: conv, PID: pid, Kind: envelope.KindQuestion,
+		Target: &envelope.Target{Address: w.bob.Address, Fingerprint: w.bob.Self().Fingerprint()}}); err != nil || ok {
+		t.Fatalf("the edit was handed over after the permission ended: %v %v", ok, err)
+	}
+	if _, state, detail := edit(); state != stateNotRun || detail != editNotApprovedDetail {
+		t.Fatalf("the edit: %s: %s", state, detail)
+	}
+}
+
+// A run serving its own person may ask their other agents when the request
+// came through an agent of theirs on another device, a server included.
+func TestRunForItsOwnPersonThroughTheirServer(t *testing.T) {
+	w, conv, _, stopBob := agentWorld(t)
+	server := linkedVia(t, w.bob, "server", w.bob.ApproveAgentLink)
+	stopBob()
+	target, _ := json.Marshal(envelope.Target{Address: w.bob.Address, Fingerprint: w.bob.Self().Fingerprint()})
+	root, middle := protocol.NewID(), protocol.NewID()
+	author := protocol.NewID()
+	human, _ := json.Marshal(envelope.HumanTurn{AuthorPID: author, Proof: []protocol.ParticipationEvent{{PID: author, Type: protocol.EventScope}}})
+	for _, r := range []struct {
+		id, reply, human string
+		from             *Agent
+	}{{root, "", "", w.bob}, {middle, root, string(human), server}} {
+		if _, err := w.bob.store.db.Exec(`INSERT INTO inbox(id,lid,sender,ts,kind,body,received_at,state,verified_by,conv,target,reply_to,human) VALUES(?,?,?,1,'question','x',1,'running',?,?,?,nullif(?,''),nullif(?,''))`,
+			r.id, r.id, r.from.Address, r.from.Self().Fingerprint(), conv, string(target), r.reply, r.human); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ask := func() error {
+		return w.bob.runMayRequest(conv, middle, server.Address, server.Self().Fingerprint(), envelope.KindTask)
+	}
+	if err := ask(); err != nil {
+		t.Fatalf("the owner's own work was refused: %v", err)
+	}
+	if _, err := w.bob.store.db.Exec(`UPDATE inbox SET sender=?,verified_by=? WHERE id=?`, w.alice.Address, w.alice.Self().Fingerprint(), root); err != nil {
+		t.Fatal(err)
+	}
+	if ask() == nil {
+		t.Fatal("an unapproved person reached the owner's other agents through the owner's server")
 	}
 }

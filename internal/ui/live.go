@@ -738,7 +738,11 @@ func (l *Live) Act(x Action) (string, error) {
 			note = "Answer saved. Continuing the same request with fresh context."
 		}
 	case DoAccept:
-		err = l.a.Accept(x.ID)
+		var shown func(string) bool
+		if x.Body != "" {
+			shown = func(text string) bool { return text == x.Body || excerpt(text) == x.Body }
+		}
+		err = l.a.AcceptShown(x.ID, shown)
 		note = "Accepted. Your responder takes it from here."
 	case DoAcceptAlways:
 		var sender, fp string

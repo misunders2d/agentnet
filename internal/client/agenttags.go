@@ -213,15 +213,18 @@ func dmAgentAskVerdict(q dbq, r agentReq, m dmMembers, info ParticipationInfo, s
 	if author.Role != "" || !author.Claimable() || author.Host.Address != r.Sender || author.Host.Fingerprint != r.Key || author.PID == info.PID {
 		return verdictAsk, "", nil
 	}
-	causes := []roomCause{{from: r.Sender, key: r.Key}}
-	if !info.External { // a visiting agent's host holds no earlier requests
-		if causes, err = requestCauses(q, r.Conv, r.ID, self, fp); err != nil {
-			return roomCauseFailure(err)
-		}
+	causes, err := requestCauses(q, r.Conv, r.ID, self, fp)
+	// A visiting agent's host may hold none of the earlier requests: it checks
+	// those it has.
+	if err != nil && !(info.External && len(causes) > 0 && errors.Is(err, sql.ErrNoRows)) {
+		return roomCauseFailure(err)
 	}
 	own := m.persons[info.Host.Person]
 	for i, c := range causes {
 		if own.has(c.from, c.key) {
+			if current, err := keyCurrent(q, c.from, c.key); err != nil || !current {
+				return verdictAsk, "", err
+			}
 			continue
 		}
 		allowed := info.mayRequest
