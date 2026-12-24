@@ -250,7 +250,7 @@ func (a *Agent) sendReviewNoticeInPass(ctx context.Context) {
 	for i := range items { // what a task carries out, for the operator approving it (MEL-521)
 		if items[i].State == stateRunning {
 			items[i].Native = a.nativeRequestFor(items[i].ID)
-		} else if text := requestTextNow(a.store.db, items[i].ID, ""); text != "" {
+		} else if text, _ := requestTextNow(a.store.db, items[i].ID, ""); text != "" {
 			items[i].Excerpt = firstLine(MaskSpoilers(text))
 		}
 		if items[i].Excerpt == "" {

@@ -326,7 +326,7 @@ func TestModelReportOlderReaderFIFOAndRestart(t *testing.T) {
 	}
 }
 func TestReportedModelTerminalMarker(t *testing.T) {
-	for _, tt := range []struct{ body, answer, model string }{{"Answer\nAGENTNET-MODEL: gpt-6.1-sol", "Answer", "gpt-6.1-sol"}, {"AGENTNET-MODEL: gpt-6.1-sol", "", "gpt-6.1-sol"}, {"AGENTNET-MODEL: gpt-6.1-sol\nAnswer", "AGENTNET-MODEL: gpt-6.1-sol\nAnswer", ""}, {"Answer\nAGENTNET-MODEL: x\tbad", "Answer\nAGENTNET-MODEL: x\tbad", ""}} {
+	for _, tt := range []struct{ body, answer, model string }{{"Answer\nAGENTNET-MODEL: gpt-6.1-sol", "Answer", "gpt-6.1-sol"}, {"AGENTNET-MODEL: gpt-6.1-sol", "", "gpt-6.1-sol"}, {"AGENTNET-MODEL: gpt-6.1-sol\nAnswer", "AGENTNET-MODEL: gpt-6.1-sol\nAnswer", ""}, {"Answer\nAGENTNET-MODEL: x\tbad", "Answer", ""}} {
 		answer, model := reportedModel(tt.body)
 		if answer != tt.answer || model.Model != tt.model {
 			t.Fatalf("%q: %q %q", tt.body, answer, model)
@@ -354,7 +354,7 @@ func TestReportedRuntimeReasoningVectors(t *testing.T) {
 	} {
 		input := "Answer\n" + runtimeReportMarker + tt.line
 		body, got := reportedModel(input)
-		if got.Model != tt.model || got.Reasoning != tt.reasoning || tt.model != "" && body != "Answer" || tt.model == "" && body != input {
+		if got.Model != tt.model || got.Reasoning != tt.reasoning || body != "Answer" {
 			t.Fatalf("%s => %q %+v", tt.line, body, got)
 		}
 	}

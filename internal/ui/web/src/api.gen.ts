@@ -211,6 +211,7 @@ export interface ConvItem {
   at: string;
   unread?: boolean;
   actions?: string[];
+  text_id?: string;
   decide_on?: string;
   stale?: boolean;
   local_detail?: string;
@@ -308,6 +309,7 @@ export interface DMMessage {
   can?: string[];
   exec?: ExecView;
   actions?: string[];
+  text_id?: string;
   job_detail?: string;
   proposal?: ProposalView;
   local_detail?: string;

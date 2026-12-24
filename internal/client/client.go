@@ -1310,7 +1310,7 @@ func (a *Agent) Review() ([]Message, error) {
 	args := append(append([]any{}, reviewStates...), envelope.KindMessage, envelope.StatusReviewNotice)
 	msgs, err := a.store.messages(` WHERE `+inReview+` AND NOT (`+receivedNotice+`)`, args...)
 	for i := range msgs {
-		msgs[i].Body = requestTextNow(a.store.db, msgs[i].ID, msgs[i].Body)
+		msgs[i].Body, _ = requestTextNow(a.store.db, msgs[i].ID, msgs[i].Body)
 	}
 	return msgs, err
 }

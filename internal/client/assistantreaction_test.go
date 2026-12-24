@@ -235,7 +235,7 @@ func TestAssistantReactionChosenByResponder(t *testing.T) {
 // forged agent/PID never stored; after the end nothing more goes.
 func TestAssistantReactionParticipation(t *testing.T) {
 	w, host, conv, _, _, records, _ := externalAgentWorld(t)
-	bin := reactHarness(t, "reactagent", `looked\nreaction: 🎉\nemotion: calm\n`)
+	bin := reactHarness(t, "reactagent", `looked\n\nreaction: 🎉\nAGENTNET-RUNTIME: {"model":"stub-1"}\nemotion: calm\n`) // as Claude wrote them
 	record, err := host.CreateLocalAgent("Reactor", Responder{Harness: "reactagent", Dir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)

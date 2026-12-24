@@ -571,9 +571,9 @@ type DMMessage struct {
 	Event      string           `json:"event,omitempty"` // a participation record, said in words (its body is the record)
 	Controls                    // reactions, edit and deletion applied to it (client.Controls, flattened)
 	Exec       *client.ExecView `json:"exec,omitempty"` // a request: where its executing device last said it stands
-	// A request to this device's agent: what its person can do with it
-	// here (accept, cancel, resolve), and what the run left to say.
+	// A request to this device's agent: what its person can do here, and what the run left to say.
 	Actions   []string             `json:"actions,omitempty"`
+	TextID    string               `json:"text_id,omitempty"` // as ConvItem.TextID
 	JobDetail string               `json:"job_detail,omitempty"`
 	Proposal  *client.ProposalView `json:"proposal,omitempty"`
 	// LocalDetail is the native step a request running on this device is on
@@ -1112,11 +1112,11 @@ type ConvItem struct {
 	At           time.Time                  `json:"at"`
 	Unread       bool                       `json:"unread,omitempty"`
 	Actions      []string                   `json:"actions,omitempty"`
+	TextID       string                     `json:"text_id,omitempty"` // with accept: names the text shown, given back as its key
 	DecideOn     string                     `json:"decide_on,omitempty"`
-	// Stale: the executor on DecideOn has no current word on it (not
-	// connected now, suspended until it updates, or a run older than
-	// client.ExecRunningMaxAge): no result reported, and nothing to decide
-	// from here. Why says what is known of that device. Only a page that
+	// Stale: the executor on DecideOn has no current word on it (not connected now,
+	// suspended until it updates, or a run older than client.ExecRunningMaxAge): nothing
+	// to decide from here. Why says what is known of that device. Only a page that
 	// lists another device's requests (the browser device) sets it.
 	Stale bool `json:"stale,omitempty"`
 	// LocalDetail: as DMMessage.LocalDetail.
@@ -1354,10 +1354,10 @@ type Action struct {
 	SendID    string                                  `json:"send_id,omitempty"`
 	Do        string                                  `json:"do"`
 	ID        string                                  `json:"id,omitempty"`     // message id, or peer address for peer actions
-	Body      string                                  `json:"body,omitempty"`   // reply text; accept: the request's text (or excerpt) as the person read it
+	Body      string                                  `json:"body,omitempty"`   // reply text
 	Reason    string                                  `json:"reason,omitempty"` // decline reason
 	IDs       []string                                `json:"ids,omitempty"`    // read: messages to mark read
-	Key       string                                  `json:"key,omitempty"`    // trust: the fingerprint the person compared
+	Key       string                                  `json:"key,omitempty"`    // trust: the fingerprint the person compared; accept: text_id of the text the person read
 }
 
 // Actions the page can request.

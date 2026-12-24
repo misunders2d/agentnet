@@ -1,5 +1,14 @@
 # AgentNet Revival — Architectural Decision Records & Linear Roadmap
 
+## 2026-12-24 — an agent's closing lines are read in any order
+
+A coworker saw `reaction: 👌` and `AGENTNET-RUNTIME: {"model":…}` in Claude's
+message, and the 👌 was not on theirs. Agents are asked for the emotion and for
+the model report as "the last line" each; Claude wrote the emotion last, and
+each was read only in its own place. The closing lines (topic, reaction,
+emotion, model report) are now read in any order, and a model report, private to
+the owner, is removed even when it cannot be read.
+
 ## 2026-12-24 — one agent works in several chats at once, however it is installed
 
 Claude answered a coworker's DM while Sergey's own request in another DM waited
@@ -45,9 +54,10 @@ Now one rule in every chat:
   Requests; an edit during it is refused and is not given to a later attempt.
   Requests shows the newest text, never the one an edit replaced, and refuses an
   accept of a text edited since it was shown.
-- A visiting agent's computer holds little of the group's history: it checks
-  everyone behind an ask that it does hold, and otherwise the asking device, as
-  decided on 2026-10-29.
+- A visiting agent's computer holds little of a chat's history. In a DM it asks
+  its person when it cannot see everyone behind an agent's request. In a group
+  it checks everyone it does hold, and otherwise the asking device, as decided
+  on 2026-10-29.
 
 Bringing someone else's agent into a chat still needs its person's yes. The one
 exception stays as decided on 2026-10-29 (MEL-713): a visit to the inviter's

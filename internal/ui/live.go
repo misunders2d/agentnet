@@ -422,6 +422,13 @@ func convItem(c client.ConvReview, words func(string) string) ConvItem {
 		v.Why, v.Actions = DMStateText("in", c.Kind, c.State, words(c.From), c.Detail), []string{DoResolve}
 	default:
 		v.Why, v.Actions = ReviewWhy(c.Kind, c.State, words(c.From), c.Detail), AgentActions(c.Kind, c.State)
+		if slices.Contains(v.Actions, DoAccept) {
+			v.TextID = c.TextID
+			// The row quotes one line: say when the request goes on.
+			if rest := strings.TrimSpace(client.MaskSpoilers(c.Body)); v.Excerpt != rest && !strings.HasSuffix(v.Excerpt, "…") {
+				v.Excerpt += " …"
+			}
+		}
 	}
 	return v
 }
@@ -738,11 +745,7 @@ func (l *Live) Act(x Action) (string, error) {
 			note = "Answer saved. Continuing the same request with fresh context."
 		}
 	case DoAccept:
-		var shown func(string) bool
-		if x.Body != "" {
-			shown = func(text string) bool { return text == x.Body || excerpt(text) == x.Body }
-		}
-		err = l.a.AcceptShown(x.ID, shown)
+		err = l.a.AcceptShown(x.ID, x.Key)
 		note = "Accepted. Your responder takes it from here."
 	case DoAcceptAlways:
 		var sender, fp string

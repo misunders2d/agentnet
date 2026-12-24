@@ -214,9 +214,10 @@ func dmAgentAskVerdict(q dbq, r agentReq, m dmMembers, info ParticipationInfo, s
 		return verdictAsk, "", nil
 	}
 	causes, err := requestCauses(q, r.Conv, r.ID, self, fp)
-	// A visiting agent's host may hold none of the earlier requests: it checks
-	// those it has.
-	if err != nil && !(info.External && len(causes) > 0 && errors.Is(err, sql.ErrNoRows)) {
+	if info.External && errors.Is(err, sql.ErrNoRows) {
+		return verdictAsk, "", nil // a visiting agent's host may never hold who led to it: its person decides
+	}
+	if err != nil {
 		return roomCauseFailure(err)
 	}
 	own := m.persons[info.Host.Person]

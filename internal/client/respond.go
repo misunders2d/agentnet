@@ -160,12 +160,12 @@ var acceptableArgs = []any{envelope.KindTask, stateAwaiting, envelope.KindQuesti
 // still runs only if its participation allows
 // it when the worker claims it (agentjob.go). A question or task for the
 // person (stateConvHeld) is answered in the conversation instead.
-func (a *Agent) Accept(id string) error { return a.AcceptShown(id, nil) }
+func (a *Agent) Accept(id string) error { return a.AcceptShown(id, "") }
 
-// AcceptShown is Accept for the text the person was shown: if shown says the
-// text that would run now is another one, its author edited it meanwhile and
-// nothing is accepted.
-func (a *Agent) AcceptShown(id string, shown func(text string) bool) error {
+// AcceptShown is Accept for the text the person was shown (its RequestTextID): if
+// another one would run now, its author edited it meanwhile and nothing is
+// accepted. "" names none.
+func (a *Agent) AcceptShown(id, shown string) error {
 	if in, _, e := a.storedReceiverSetup(id); e == nil && in.ReceiverRoute.Op == "delegate" {
 		res, e := a.store.db.Exec(`UPDATE inbox SET state=? WHERE id=? AND state=?`, stateAccepted, id, stateAwaiting)
 		if e != nil {
@@ -204,12 +204,12 @@ func (a *Agent) AcceptShown(id string, shown func(text string) bool) error {
 	if n, _ := res.RowsAffected(); n != 1 {
 		return ErrNotPending
 	}
-	if shown != nil {
+	if shown != "" {
 		var body string
 		if err := tx.QueryRow(`SELECT body FROM inbox WHERE id=?`, id).Scan(&body); err != nil {
 			return err
 		}
-		if !shown(requestTextNow(tx, id, body)) {
+		if _, now := requestTextNow(tx, id, body); now != shown {
 			return errEditedSinceShown
 		}
 	}

@@ -30,10 +30,12 @@ type modelObservation struct {
 	Reasoning string `json:"reasoning,omitempty"`
 }
 
+// reportedModel takes the model report off the lines a reply ends with. The
+// line is private: an unreadable one is dropped too.
 func reportedModel(body string) (string, modelObservation) {
-	text := strings.TrimSpace(body)
+	text := strings.TrimSpace(orderTrailers(body))
 	i := strings.LastIndexByte(text, '\n')
-	line := text[i+1:]
+	line, rest := text[i+1:], strings.TrimSpace(text[:max(i, 0)])
 	var report modelObservation
 	if strings.HasPrefix(line, runtimeReportMarker) {
 		raw := strings.TrimPrefix(line, runtimeReportMarker)
@@ -41,7 +43,7 @@ func reportedModel(body string) (string, modelObservation) {
 		d.DisallowUnknownFields()
 		var extra any
 		if len(raw) > 1024 || d.Decode(&report) != nil || d.Decode(&extra) != io.EOF {
-			return body, modelObservation{}
+			return rest, modelObservation{}
 		}
 	} else if strings.HasPrefix(line, modelReportMarker) {
 		report.Model = strings.TrimPrefix(line, modelReportMarker)
@@ -50,12 +52,9 @@ func reportedModel(body string) (string, modelObservation) {
 	}
 	// Invalid metadata is never interpreted as a setting or retained as a model.
 	if !protocol.ValidReportedModel(report.Model) || report.Reasoning != "" && !protocol.ValidReportedReasoning(report.Reasoning) {
-		return body, modelObservation{}
+		return rest, modelObservation{}
 	}
-	if i < 0 {
-		return "", report
-	}
-	return strings.TrimSpace(text[:i]), report
+	return rest, report
 }
 func modelExecutor(r Responder) string {
 	raw, _ := json.Marshal(r)

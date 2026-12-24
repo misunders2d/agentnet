@@ -13,9 +13,9 @@ import (
 	"time"
 
 	"github.com/misunders2d/agentnet/internal/client"
-	"github.com/misunders2d/agentnet/internal/ui"
 	"github.com/misunders2d/agentnet/internal/envelope"
 	"github.com/misunders2d/agentnet/internal/protocol"
+	"github.com/misunders2d/agentnet/internal/ui"
 )
 
 // runPerson shows or sets up this installation's person and its devices
@@ -688,12 +688,8 @@ func eventLine(body string) string {
 }
 
 // grantEnd says how the standing task grant of p, an agent hosted on this
-// device, ends. Dismissing it ends it, but only a DM member may dismiss: a
-// host outside the DM cannot dismiss its own agent's participation.
+// device, ends. Its own person gave it, a member, who may dismiss it.
 func grantEnd(p client.ParticipationInfo) string {
-	if p.External {
-		return "only a DM member can end it: they run agentnet dm dismiss-agent " + p.PID + "; this device cannot"
-	}
 	return "agentnet dm dismiss-agent " + p.PID + " ends it"
 }
 

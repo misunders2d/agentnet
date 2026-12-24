@@ -56,6 +56,34 @@ func questionApproved(q querier, address, key string) (bool, error) {
 	return ok, err
 }
 
+// ownersNames is the keys an invitation names as allowed: only the agent's own
+// person says who may use it (owner, December 24, 2026).
+func ownersNames(host, author string, keys []string) []string {
+	if host != author {
+		return nil
+	}
+	return keys
+}
+
+// memberNames checks that an invitation names members only (ownersNames).
+func memberNames(m dmMembers, host, author string, keys []string) ([]string, error) {
+	for _, fp := range keys {
+		if !m.memberKey(fp) {
+			return nil, fmt.Errorf("%s is not the key of a member of that conversation", fp)
+		}
+	}
+	return ownersNames(host, author, keys), nil
+}
+
+// questionVerdict is a question from someone the agent's invitation does not
+// name: it runs with a standing permission here, else waits for its person.
+func questionVerdict(q dbq, r agentReq) (int, string, error) {
+	if approved, err := questionApproved(q, r.Sender, r.Key); err != nil || approved {
+		return verdictRun, "", err
+	}
+	return verdictAsk, "a question for your agent from someone you have not approved: accept it to run it once (agentnet accept ID)", nil
+}
+
 // allows reports whether the agent's own person named this key when they
 // brought the agent in (TaskKeys), never while the key's change waits.
 func (p ParticipationInfo) allows(q querier, address, key string) (bool, error) {

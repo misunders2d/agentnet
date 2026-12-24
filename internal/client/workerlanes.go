@@ -56,8 +56,9 @@ func (a *Agent) noteRoomWait(id string, delta int) {
 	}
 }
 
-var errExecutorBusy = errors.New("selected executor is already running")
-var errIndependentLimit = fmt.Errorf("%w: waiting: independent run limit reached; existing work must finish", errExecutorBusy)
+// People read this under their request (noteExecutionWait).
+var errExecutorBusy = errors.New("Waiting for this agent to finish earlier work")
+var errIndependentLimit = fmt.Errorf("%w: this computer is already running as many as it can", errExecutorBusy)
 
 // executorAvailable is called under the lane mutex and inside the authority claim
 // transaction. Only exact causal descendants may borrow their proven active
@@ -178,11 +179,10 @@ func (a *Agent) availableResolver(r *Responder, parent string) func(dbq, job) (*
 			return nil, err
 		}
 		if !available {
-			why := "waiting: native session isolation requires earlier selected work to finish"
 			if independentSession(j, stamp) {
-				why = "waiting: this selected agent already has work in this conversation; choose the exact active request to follow up"
+				return nil, fmt.Errorf("%w in this chat", errExecutorBusy)
 			}
-			return nil, fmt.Errorf("%w: %s", errExecutorBusy, why)
+			return nil, errExecutorBusy
 		}
 		return stamp, nil
 	}

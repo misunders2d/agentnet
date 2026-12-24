@@ -166,7 +166,7 @@ function OwnerCard({ m, dm, thread, o, names, phase, revealPending }: Props) {
     setBusy("");
     return !!result;
   };
-  const allow = () => act({ do: "accept", id: m.id }, phase === "decide" ? "Allowed once." : "Running it again.");
+  const allow = () => act({ do: "accept", id: m.id, key: isThreadMsg(m) ? undefined : m.text_id }, phase === "decide" ? "Allowed once." : "Running it again.");
   const reply = () => {
     store.setDraft(conv, { ...store.draft(conv), replyTo: m.id, quote: undefined });
     focusComposer(root, conv); // this conversation's field, within the tap; it shows the reply it now carries

@@ -975,6 +975,9 @@ func (l *Live) dmPage(id string, page DMPage, fresh bool) (DMThread, error) {
 					dm.StateText = "Your agent: " + strings.ToLower(text[:1]) + text[1:]
 				}
 			}
+			if slices.Contains(dm.Actions, DoAccept) {
+				dm.TextID = l.a.RequestTextID(m.ID)
+			}
 			if slices.Contains(dm.Actions, DoCancel) {
 				dm.LocalDetail = l.a.LocalRunDetail(m.ID)
 			}

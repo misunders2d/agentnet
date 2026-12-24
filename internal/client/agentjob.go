@@ -209,10 +209,7 @@ func agentVerdict(q dbq, r agentReq, self, selfFP string, output bool, views map
 		return verdictRun, "", err
 	}
 	if r.Kind == envelope.KindQuestion {
-		if approved, err := questionApproved(q, r.Sender, r.Key); err != nil || approved { // the device's or its person's grant (P7)
-			return verdictRun, "", err
-		}
-		return verdictAsk, "a question for your agent from someone you have not approved: accept it to run it once (agentnet accept ID)", nil
+		return questionVerdict(q, r) // the device's or its person's grant (P7)
 	}
 	if own, err := ownConfirmedProposal(q, r.ID); err != nil {
 		return 0, "", err

@@ -403,7 +403,8 @@ type ConvReview struct {
 	From        string           `json:"from"`         // the asking or inviting device
 	Kind        string           `json:"kind,omitempty"`
 	State       string           `json:"state,omitempty"`
-	Body        string           `json:"body"`             // the request or turn, or the invitation's note
+	Body        string           `json:"body"` // the request or turn, or the invitation's note
+	TextID      string           // names the text in Body (AcceptShown)
 	Detail      string           `json:"detail,omitempty"` // why it waits, as recorded here
 	At          time.Time        `json:"at"`
 	Unread      bool             `json:"unread,omitempty"`
@@ -440,7 +441,7 @@ func (a *Agent) PageReview() (ReviewPage, error) {
 		return p, err
 	}
 	for i := range requests {
-		requests[i].Body = requestTextNow(a.store.db, requests[i].ID, requests[i].Body)
+		requests[i].Body, requests[i].TextID = requestTextNow(a.store.db, requests[i].ID, requests[i].Body)
 	}
 	p.Conv = a.stillDecidable(requests)
 	invites, err := a.hostInvites()

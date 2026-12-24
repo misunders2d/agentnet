@@ -6,6 +6,14 @@ This record starts with v0.8.1; earlier releases remain on the
 
 ## Unreleased
 
+- Only an agent's own person says who may use it, in DMs, topics and groups
+  alike. Anyone else's question waits in Requests, as tasks already did,
+  until that person allows it once or for good. Names that someone else put
+  in an invitation no longer count, in earlier invitations too.
+- One agent works in several chats at the same time however its program is
+  installed. A request that still waits says so in plain words.
+- An agent's reaction goes on the message it answers, and its private model
+  line no longer shows up in the chat.
 - The emoji picker uses the available height. Frequently used emoji and
   categories scroll together, with up to five recent rows. A stationary
   mouse no longer changes the selection as you use the arrow keys (MEL-953).

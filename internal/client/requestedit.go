@@ -1,7 +1,9 @@
 package client
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -263,12 +265,25 @@ const editNotRefused = `NOT EXISTS (SELECT 1 FROM inbox n WHERE n.sub='` + reque
 			AND n.ref_id=revisions.id AND n.state='` + stateNotRun + `' AND n.detail='` + editNotApprovedDetail + `')`
 
 // requestTextNow is the text request id would run with: its newest revision
-// allowed here, else body. A person deciding on it must read this one.
-func requestTextNow(q dbq, id, body string) string {
-	if _, text, err := currentRequestEdit(q, id); err == nil {
-		return text
+// allowed here, else body. A person deciding on it must read this one; shown
+// names it, with any files that revision brought.
+func requestTextNow(q dbq, id, body string) (text, shown string) {
+	edit, text, err := currentRequestEdit(q, id)
+	if err != nil {
+		edit, text = "", body
 	}
-	return body
+	sum := sha256.Sum256([]byte(edit + "\n" + text))
+	return text, hex.EncodeToString(sum[:16])
+}
+
+// RequestTextID names the text request id would run with now (AcceptShown).
+func (a *Agent) RequestTextID(id string) string {
+	var body string
+	if a.store.db.QueryRow(`SELECT body FROM inbox WHERE id=?`, id).Scan(&body) != nil {
+		return ""
+	}
+	_, shown := requestTextNow(a.store.db, id, body)
+	return shown
 }
 
 // reviewEditedAccept returns a request accepted once and not started yet to

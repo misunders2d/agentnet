@@ -236,11 +236,11 @@ func TestEditAfterOneAcceptWaitsAgain(t *testing.T) {
 	if _, err := w.bob.store.db.Exec(`UPDATE inbox SET state=? WHERE id=?`, stateAwaiting, ask.ID); err != nil {
 		t.Fatal(err)
 	}
-	is := func(want string) func(string) bool { return func(text string) bool { return text == want } }
-	if err := w.bob.AcceptShown(ask.ID, is("HARMLESS")); !errors.Is(err, errEditedSinceShown) || jobState(t, w.bob, ask.ID) != stateAwaiting {
+	_, first := requestTextNow(w.bob.store.db, "", "HARMLESS")
+	if err := w.bob.AcceptShown(ask.ID, first); !errors.Is(err, errEditedSinceShown) || jobState(t, w.bob, ask.ID) != stateAwaiting {
 		t.Fatalf("accepted a text bob was not shown: %v", err)
 	}
-	if err := w.bob.AcceptShown(ask.ID, is("SOMETHING_ELSE")); err != nil || jobState(t, w.bob, ask.ID) != stateAccepted {
+	if err := w.bob.AcceptShown(ask.ID, w.bob.RequestTextID(ask.ID)); err != nil || jobState(t, w.bob, ask.ID) != stateAccepted {
 		t.Fatalf("the text bob was shown: %v", err)
 	}
 }

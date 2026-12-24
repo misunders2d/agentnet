@@ -53,6 +53,7 @@ func TestCLIDMAgent(t *testing.T) {
 		t.Fatalf("no logical id shown:\n%s", dmShow(c, "alice", conv))
 	}
 
+	c.run("--home", "bob", "approve", "admin/laptop") // bob lets alice question his agents
 	invite := func() string {
 		pid := strings.Fields(c.run("--home", "alice", "dm", "invite", "--grant", shared[1], "--note", "check the deploy", conv, "bob/desk"))[0]
 		waitFor(t, "bob to see the invite", func() bool { return strings.Contains(c.run("--home", "bob", "dm", "agents", conv), pid+"  invited") })

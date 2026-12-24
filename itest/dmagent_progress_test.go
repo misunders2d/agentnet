@@ -58,6 +58,7 @@ func TestCLIDMAgentProgressThenAnswer(t *testing.T) {
 		return err == nil
 	})
 	c.run("--home", "alice", "dm", "send", conv, "deploy failed at step 3")
+	c.run("--home", "bob", "approve", "admin/laptop") // bob lets alice question his agents
 	pid := strings.Fields(c.run("--home", "alice", "dm", "invite", conv, "bob/desk"))[0]
 	waitFor(t, "bob to see the invite", func() bool { return strings.Contains(c.run("--home", "bob", "dm", "agents", conv), pid+"  invited") })
 	c.run("--home", "bob", "dm", "accept-agent", pid)

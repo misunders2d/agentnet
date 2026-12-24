@@ -1371,9 +1371,7 @@ func (a *Agent) runJobOnce(ctx context.Context, j job, r *Responder, wake <-chan
 	if status == envelope.StatusDone && j.Executor != nil && j.Receiver == nil {
 		var model modelObservation
 		body, model = reportedModel(body)
-		if model.Model != "" {
-			output = body
-		}
+		output, _ = reportedModel(output)
 		if body == "" {
 			status, body = envelope.StatusFailed, r.Harness+" produced no answer"
 		}
@@ -1396,6 +1394,7 @@ func (a *Agent) runJobOnce(ctx context.Context, j job, r *Responder, wake <-chan
 // finishRun ends a run that produced its output: the agent's own question
 // or proposal, waiting for other agents, or the reply (worker.go, claudechat.go).
 func (a *Agent) finishRun(ctx context.Context, j job, r *Responder, status, body, output string, cleanTurn bool, endWarm func(bool)) {
+	body, output = orderTrailers(body), orderTrailers(output)
 	outcome, rest := outcomeOf(output) // inspect the real first line before display trimming
 	if outcome == outcomeNeedsHuman && status == envelope.StatusDone {
 		// The agent's own question to its person ended its turn cleanly: its
