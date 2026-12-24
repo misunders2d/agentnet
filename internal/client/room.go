@@ -350,7 +350,7 @@ func roomChain(q dbq, r agentReq, m dmMembers, info ParticipationInfo, self, fp 
 				if e != nil {
 					return 0, "", e
 				}
-				allowed = allowed && ok && pending == 0
+				allowed = allowed && (ok || slices.Contains(info.TaskKeys, c.key)) && pending == 0
 			} else {
 				ok, e := taskGranted(q, c.from, c.key)
 				if e != nil {

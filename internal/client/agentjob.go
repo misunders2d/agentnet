@@ -200,17 +200,16 @@ func agentVerdict(q dbq, r agentReq, self, selfFP string, output bool, views map
 	if own, err := ownDeviceHolds(q, r.Sender, r.Key); err != nil || own {
 		return verdictRun, "", err
 	}
-	if v.m.group != nil && r.Kind == envelope.KindQuestion && !output && !r.Local && r.State != stateAccepted {
-		approved, err := questionApproved(q, r.Sender, r.Key) // the device's or its person's grant (P7)
-		if err != nil {
-			return 0, "", err
-		}
-		if !approved {
-			return verdictAsk, "a group member asks your agent; your approval is needed", nil
-		}
-	}
-	if output || r.Kind == envelope.KindQuestion || r.Local || r.State == stateAccepted || slices.Contains(info.TaskKeys, r.Key) {
+	// One rule in DMs, topics and groups (owner, December 24, 2026): being in
+	// the chat permits nothing. The invitation names who may ask and task.
+	if output || r.Local || r.State == stateAccepted || slices.Contains(info.TaskKeys, r.Key) {
 		return verdictRun, "", nil
+	}
+	if r.Kind == envelope.KindQuestion {
+		if approved, err := questionApproved(q, r.Sender, r.Key); err != nil || approved { // the device's or its person's grant (P7)
+			return verdictRun, "", err
+		}
+		return verdictAsk, "a question for your agent from someone you have not approved: accept it to run it once (agentnet accept ID)", nil
 	}
 	if own, err := ownConfirmedProposal(q, r.ID); err != nil {
 		return 0, "", err
