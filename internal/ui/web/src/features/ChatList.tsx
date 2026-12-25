@@ -361,7 +361,7 @@ function NeedsYouBanner({ overview: o, agentNames }: { overview: T.Overview; age
     <div className="px-4 pt-6 lg:px-3">
       <button type="button" onClick={named.go} data-part="attention-banner"
         className="relative flex w-full items-center gap-3 rounded-[18px] bg-act py-3 pl-3 pr-2.5 text-left text-act-ink stroke shadow-pop press">
-        <span data-part="attention-count" className="absolute -top-3 left-3.5 -rotate-3 rounded-md bg-white px-2 py-[3px] text-[13px] font-bold leading-none text-on-fill stroke tnum">
+        <span data-part="attention-count" className="absolute -top-3 left-3.5 -rotate-3 rounded-md bg-white px-2 py-1 text-[13px] font-bold leading-none text-on-fill stroke tnum">
           {count === 1 ? "1 needs attention" : count + " need attention"}
         </span>
         <span className="pt-1">{named.face}</span>

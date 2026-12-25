@@ -1346,7 +1346,8 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
       <Popover.Root open={pickerOpen} handle={pickerHandle}
         onOpenChange={(open, { trigger }) => { if (open) showTab(trigger === mediaButton.current ? (klipy ? mediaTab : "sticker") : "emoji"); setPickerOpen(open); }}>
         <Popover.Portal container={portal}>
-          <Popover.Positioner anchor={emojiButton} side="top" align="end" sideOffset={12} collisionPadding={12} collisionAvoidance={{ fallbackAxisSide: "none" }} className="z-40">
+          {/* Above the whole field, never over the words in it. */}
+          <Popover.Positioner anchor={() => emojiButton.current?.closest("[data-part=composer-field]") ?? emojiButton.current} side="top" align="start" sideOffset={8} collisionPadding={12} collisionAvoidance={{ fallbackAxisSide: "none" }} className="z-40">
             {/* On a phone the cursor stays out of the field after a GIF or sticker: the keyboard would cover the choice waiting for Send. */}
             <Popover.Popup ref={pickerPopup} aria-label={pickerLabel(!klipy && pickerTab === "gif" ? "sticker" : pickerTab)}
               initialFocus={(how) => (how === "touch" ? pickerPopup.current : pickerPopup.current?.querySelector<HTMLElement>("input")) ?? true}

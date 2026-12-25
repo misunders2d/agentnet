@@ -116,7 +116,7 @@ export function EditAttachmentsEditor({
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" data-edit-add-files aria-label="Add files" disabled={!canAdd}
             onClick={() => addInput.current?.click()}
-            className="inline-flex min-h-11 fine-only:min-h-8 items-center gap-1.5 rounded-xl bg-surface px-2.5 text-[14px] font-semibold text-ink stroke hover:bg-sunken disabled:opacity-40">
+            className="inline-flex min-h-11 fine-only:min-h-8 items-center gap-1.5 rounded-xl bg-surface px-2.5 text-[14px] font-semibold text-ink stroke hover:bg-sunken disabled:opacity-50">
             <IconPaperclip size={16} stroke={1.9} aria-hidden="true" />
             <span>Add files</span>
           </button>

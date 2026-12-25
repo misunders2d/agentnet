@@ -7,6 +7,7 @@ import { Menu } from "@base-ui/react/menu";
 import {
   IconChevronLeft, IconDotsVertical, IconUserPlus, IconUsers, IconBell, IconBellOff, IconTrash, IconHandStop, IconFlag,
   IconAlarm, IconPencil, IconDoorExit, IconMessageCheck, IconMessagePause, IconBoltOff, IconBan, IconPlus,
+  IconLink, IconExternalLink, IconArrowForwardUp, IconFolder,
 } from "@tabler/icons-react";
 import type { Api, T } from "../api";
 import { useApp } from "../context";
@@ -28,6 +29,7 @@ import { ProjectSpaceSheet } from "./Drive";
 import { AgentHistoryRecovery } from "./AgentChat";
 import { copyText } from './Settings.parts';
 import { ConversationLinks } from "./Conversation.links";
+import { phoneChip } from "./Conversation.topics";
 
 // ---- who is helping -------------------------------------------------------------------
 
@@ -266,12 +268,12 @@ export function Header({ ctx, wide, helpers: hs, canInvite, onContinue }: { ctx:
               {/* The topics bar is hidden while there is only the main topic (owner, 2026-12-20). */}
               {t && !(t.topics?.length) && !t.frozen && t.role !== "former_member" && <Menu.Item className={item} onClick={() => store.setDraft(t.id, { ...store.draft(t.id), newTopic: true, replyTo: undefined })}><IconPlus size={20} />New topic</Menu.Item>}
               {store.host.linkTo && <>
-                <Menu.Item className={item} onClick={()=>void copyLink('main')}>Copy chat link</Menu.Item>
-                {t && <Menu.Item className={item} onClick={()=>void copyLink(currentTopic)}>Copy topic link</Menu.Item>}
+                <Menu.Item className={item} onClick={()=>void copyLink('main')}><IconLink size={20} />Copy chat link</Menu.Item>
+                {t && <Menu.Item className={item} onClick={()=>void copyLink(currentTopic)}><IconLink size={20} />Copy topic link</Menu.Item>}
               </>}
-              {store.host.openLink && <Menu.Item className={item} onClick={()=>{const value=window.prompt('Paste an AgentNet link');if(value)void store.host.openLink!(value).catch(()=>{});}}>Open link…</Menu.Item>}
-              {onContinue && <Menu.Item className={item} onClick={onContinue}>Continue topic elsewhere…</Menu.Item>}
-              {t?.peer.person && <Menu.Item className={item} onClick={() => setSpace(true)}><IconUsers size={20} />Project space</Menu.Item>}
+              {store.host.openLink && <Menu.Item className={item} onClick={()=>{const value=window.prompt('Paste an AgentNet link');if(value)void store.host.openLink!(value).catch(()=>{});}}><IconExternalLink size={20} />Open link…</Menu.Item>}
+              {onContinue && <Menu.Item className={item} onClick={onContinue}><IconArrowForwardUp size={20} />Continue topic elsewhere…</Menu.Item>}
+              {t?.peer.person && <Menu.Item className={item} onClick={() => setSpace(true)}><IconFolder size={20} />Project space</Menu.Item>}
               {t && notify?.available && (
                 <Menu.Item className={item} onClick={() => void store.setMuted(t.id, !muted)}>
                   {muted ? <IconBell size={20} /> : <IconBellOff size={20} />}{muted ? "Turn notifications on" : "Mute notifications"}
@@ -342,6 +344,9 @@ function GuestChips({ helpers: hs }: { helpers: Helper[] }) {
 
 // ---- the phone guest bar ----------------------------------------------------------------------
 
+// Drawn 36px tall in its strip, pressed at 44 (phoneChip).
+const barButton = phoneChip + "ml-auto !min-h-9";
+
 export function GuestBar({ thread, helpers: hs, onDismissed }: { thread: T.DMThread; helpers: Helper[]; onDismissed: (h: Helper) => void }) {
   const store = useApp();
   const [pending, setPending] = useState<Helper | null>(null);
@@ -360,7 +365,7 @@ export function GuestBar({ thread, helpers: hs, onDismissed }: { thread: T.DMThr
           {hs.slice(0, 3).map((h) => <span key={h.pid} className="rounded-full ring-2 ring-guest-bg">{h.agent ? <AgentAvatar seed={h.seed} size={28} /> : <PersonAvatar name={h.name} seed={h.seed} size={28} />}</span>)}
         </span>
         <p className="min-w-20 flex-1 truncate text-[14px]"><b className="font-bold">{headcount(hs)}</b><span className="text-text-2"> · {hs.map((h) => h.name).join(", ")}</span></p>
-        <Button size="sm" variant="outline" className="ml-auto" onClick={() => store.setPanel(true)}>Manage</Button>
+        <Button size="sm" variant="outline" className={barButton} onClick={() => store.setPanel(true)}>Manage</Button>
       </div>
     );
   }
@@ -383,9 +388,9 @@ export function GuestBar({ thread, helpers: hs, onDismissed }: { thread: T.DMThr
         <span className="flex items-center gap-1.5"><b className="truncate text-[14px] font-bold">{h.name}</b><HelperTag h={h} /></span>
         <span className={"block truncate text-[14px] " + (!h.active && h.review ? "font-semibold text-approval-ink" : "text-text-2")}>{h.sub}</span>
       </span>
-      {h.review ? <Button size="sm" variant="act" className="ml-auto" onClick={() => store.setPanel(true)}>Review</Button>
+      {h.review ? <Button size="sm" variant="act" className={barButton} onClick={() => store.setPanel(true)}>Review</Button>
         : h.dismiss && (
-          <Button size="sm" variant="outline" className="ml-auto" icon={<IconHandStop size={18} />} disabled={!!pending} onClick={dismiss}
+          <Button size="sm" variant="outline" className={barButton} icon={<IconHandStop size={18} />} disabled={!!pending} onClick={dismiss}
             title="Stops new messages. What was already shared stays with them.">{pending ? "Dismissing…" : h.member ? "Remove agent" : "Dismiss"}</Button>
         )}
     </div>

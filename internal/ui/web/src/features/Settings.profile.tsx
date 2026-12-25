@@ -9,7 +9,7 @@ import { useApp } from "../context";
 import { deviceKind, niceDevice, timeOf } from "../model";
 import { useStore } from "../store";
 import { PersonAvatar } from "../ui/Avatar";
-import { Button } from "../ui/Button";
+import { Button, pictureLook } from "../ui/Button";
 import { Sheet } from "../ui/Sheet";
 import { Tag } from "../ui/Tag";
 import { Card, copyText, Details, Fact, GroupLabel, Hint, input, PageHead, Skeleton, Tile } from "./Settings.parts";
@@ -132,7 +132,7 @@ function Rename({ person }: { person: T.PersonView }) {
         </div>
       </div>
       {person.state === "self" && <div className="flex flex-wrap gap-2 p-4">
-        <Button disabled={!!picture} onClick={async () => { if (await openPictureEditor({ into: portal, current: person.picture_url, save: png => store.api.setPersonPicture(png) })) await store.refetch(); }}>Choose picture</Button>
+        <Button disabled={!!picture} onClick={async () => { if (await openPictureEditor({ into: portal, look: pictureLook, current: person.picture_url, save: png => store.api.setPersonPicture(png) })) await store.refetch(); }}>Choose picture</Button>
         {person.picture && <Button disabled={!!picture} onClick={() => { void store.run(a => a.setPersonPicture(""), "Picture removed."); }}>Remove picture</Button>}
         {picture && <p role="status" className="w-full text-sm text-muted">{picture.saved ? "Picture change saved; checking current state…" : picture.png ? "Saving picture…" : "Removing picture…"}</p>}
         {picture?.saved && <Button variant="ghost" onClick={() => { void store.refetch(); }}>Check picture status</Button>}

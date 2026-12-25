@@ -489,7 +489,7 @@ function Row({ c, on, onChoose }: { c: Candidate; on: boolean; onChoose: (key: s
         <span className={"block truncate text-[14px] font-semibold " + (c.kind === "agent" ? "text-agent-ink" : "text-text-2")}>{c.unavailable || c.subtitle}</span>
         {c.reason && <span className="mt-0.5 flex items-center gap-1 text-[14px] font-semibold text-approval-ink"><IconAt size={14} stroke={2.4} aria-hidden="true" />{c.reason}</span>}
       </span>
-      <span aria-hidden="true" className={"grid size-[26px] shrink-0 place-items-center rounded-full border-[1.5px] border-outline transition-colors duration-200 " + (on ? "bg-act text-act-ink" : "bg-surface")}>
+      <span aria-hidden="true" data-part="check" className={"grid size-[26px] shrink-0 place-items-center rounded-full border-[1.5px] border-outline transition-colors duration-200 " + (on ? "bg-act text-act-ink" : "bg-surface")}>
         {on && <IconCheck size={16} stroke={3} className="pop-in" />}
       </span>
     </label>

@@ -274,7 +274,8 @@ Pulp live in `agentnet-skins`, and `internal/arch_test.go` keeps it out.
   and the Comic kit (internal/ui/web/src/skin/README.md). Before tagging, in an
   agentnet-skins checkout pin `upstream.json` to the release candidate and run
   `AGENTNET_SOURCE=<this repository> npm test`: every skin in the collection,
-  standalone and overlay, must pass against the candidate. A skin that fails is
+  standalone and overlay, must pass against the candidate, and Pulp must pass
+  the theme check too (docs/TESTING.md, "Theme check"). A skin that fails is
   fixed in agentnet-skins (and its gallery release republished) or the contract
   change is reverted; never release past it. A skin's `agentnet` field names the
   release it was checked against.

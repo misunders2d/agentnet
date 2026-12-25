@@ -319,7 +319,7 @@ export function AboutSection({ titleRef }: { titleRef?: React.Ref<HTMLHeadingEle
         <AppControls />
         {o && (
           <Card className="px-4 py-1.5">
-            <Details label="Technical details" onOpen={loadPaths} className="pb-2">
+            <Details label="Technical details" onOpen={loadPaths}>
               <Fact name="Address">{o.me.address}</Fact>
               <Fact name="Key">{o.me.fingerprint}</Fact>
               {o.person?.person && <Fact name="Person ID">{o.person.person}</Fact>}

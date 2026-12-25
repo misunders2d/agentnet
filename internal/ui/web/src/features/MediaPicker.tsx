@@ -218,7 +218,7 @@ function MediaPane({ instant, kind, live, klipy, on, label, search, onSearch, on
           ))}
         </nav>
         <button type="button" onClick={onFile} aria-disabled={!!fileWhy} aria-label="Add your own" title={fileWhy || "Send a GIF or picture of your own as a file"}
-          className="flex h-11 min-w-11 shrink-0 items-center justify-center gap-2 rounded-full px-2.5 text-[14px] font-semibold text-text-2 hover:bg-sunken aria-disabled:opacity-45 fine-only:h-9">
+          className="flex h-11 min-w-11 shrink-0 items-center justify-center gap-2 rounded-full px-2.5 text-[14px] font-semibold text-text-2 hover:bg-sunken aria-disabled:opacity-50 fine-only:h-9">
           <IconPhotoPlus size={20} stroke={2} aria-hidden="true" />{gif && "Add your own"}
         </button>
       </div>

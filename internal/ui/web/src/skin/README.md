@@ -83,6 +83,7 @@ a contract: AgentNet keeps them on the same elements, and
 | `bubble` | Its bubble |
 | `message-face` | From `lg`: the author's picture at the top of a message; it stays in view while a long message scrolls |
 | `message-tools` | From `lg`: the small bar (react, reply, "…") on the top right corner of the message under the mouse or focus |
+| `check` | The round mark of a choice in a list (a chosen person or agent); give an empty one an edge people can see |
 | `youtube-preview` | A YouTube link's preview in a message: title, thumbnail, Play |
 | `typing` | Who is typing |
 | `composer` | The message box |

@@ -110,7 +110,7 @@ function MenuCard({ can, acts, m, ctx, title, onReply, onQuote, onMoreEmoji }: {
   const writing = useRef(false);
   const write = (fn: () => void) => () => { writing.current = true; fn(); };
   return (
-    <Menu.Popup data-message-menu finalFocus={() => !writing.current} className="min-w-56 max-w-[min(320px,calc(100vw-24px))] rounded-xl bg-surface p-1 text-ink outline-none stroke shadow-pop transition-[opacity,scale] duration-150 data-[ending-style]:opacity-0 motion-reduce:transition-opacity">
+    <Menu.Popup data-message-menu finalFocus={() => !writing.current} className="max-h-[var(--available-height)] min-w-56 max-w-[min(320px,calc(100vw-24px))] overflow-y-auto overscroll-contain rounded-xl bg-surface p-1 text-ink outline-none stroke shadow-pop transition-[opacity,scale] duration-150 data-[ending-style]:opacity-0 motion-reduce:transition-opacity">
       {title && <p className="px-2.5 py-1.5 text-[14px] text-muted">{title}</p>}
       {can.react && <MenuReactions m={m} ctx={ctx} onMore={onMoreEmoji} />}
       {can.reply && onQuote && <Menu.Item onClick={write(onQuote)} className={menuItem}><IconQuote size={20} />Quote</Menu.Item>}

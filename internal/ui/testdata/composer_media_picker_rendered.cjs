@@ -418,12 +418,13 @@ async function online(browser, skin, phone, picture, pack) {
     // message it is the message: no bubble around it, its own shape, the time on it.
     const alone = page.locator('[data-mid="m-sticker"] [data-bare-gif]');
     await alone.locator('img,canvas').first().waitFor();
+    // A wide window shows the time beside the name instead, never on the picture.
     const fit = await alone.evaluate(el => {
-      const art = el.querySelector('img,canvas'), a = art.getBoundingClientRect(), b = el.getBoundingClientRect(), t = el.querySelector('time').getBoundingClientRect();
+      const art = el.querySelector('img,canvas'), a = art.getBoundingClientRect(), b = el.getBoundingClientRect(), t = el.querySelector('time')?.getBoundingClientRect();
       const shape = art.naturalWidth ? art.naturalWidth / art.naturalHeight : art.width / art.height;
-      return {gap: Math.max(...['left', 'top', 'right', 'bottom'].map(k => Math.abs(a[k] - b[k]))), off: Math.abs(a.width / a.height - shape), time: t.top > a.top && t.bottom <= a.bottom && t.right <= a.right};
+      return {gap: Math.max(...['left', 'top', 'right', 'bottom'].map(k => Math.abs(a[k] - b[k]))), off: Math.abs(a.width / a.height - shape), time: t ? t.top > a.top && t.bottom <= a.bottom && t.right <= a.right : null};
     });
-    assert(fit.gap <= 1 && fit.off < .02 && fit.time, tag + ' GIF alone ' + JSON.stringify(fit));
+    assert(fit.gap <= 1 && fit.off < .02 && fit.time === (phone || null), tag + ' GIF alone ' + JSON.stringify(fit));
     assert.equal(await page.getByText('Load from KLIPY').count(), 0);
     await shot('received');
     // A reply, a reply to picked words and a forward are the same: only what
@@ -437,13 +438,13 @@ async function online(browser, skin, phone, picture, pack) {
       await reply.scrollIntoViewIfNeeded();
       await reply.locator('[data-media-item] :is(img,canvas)').first().waitFor();
       const seen = await reply.evaluate((el, card) => {
-        const art = el.querySelector('[data-media-item] :is(img,canvas)').getBoundingClientRect(), box = el.getBoundingClientRect(), t = el.querySelectorAll('time'), last = t[t.length - 1].getBoundingClientRect();
+        const art = el.querySelector('[data-media-item] :is(img,canvas)').getBoundingClientRect(), box = el.getBoundingClientRect(), t = el.querySelectorAll('time'), last = t[t.length - 1]?.getBoundingClientRect();
         const cards = [...el.querySelectorAll(card)].map(c => ({r: c.getBoundingClientRect(), ground: getComputedStyle(c).backgroundColor}));
         return {bare: el.hasAttribute('data-bare-gif'), side: Math.max(Math.abs(art.left - box.left), Math.abs(art.right - box.right), Math.abs(art.bottom - box.bottom)), cards: cards.length,
           card: cards.every(c => c.r.height > 10 && c.r.bottom <= art.top && c.r.left >= box.left - 1 && c.r.right <= box.right + 1 && !/^rgba\(.*, 0(\.\d+)?\)$|transparent/.test(c.ground)),
-          ground: getComputedStyle(el).backgroundColor, times: [...t].filter(x => x.closest('.pointer-events-none')).length, time: last.top > art.top && last.bottom <= art.bottom};
+          ground: getComputedStyle(el).backgroundColor, times: [...t].filter(x => x.closest('.pointer-events-none')).length, time: last ? last.top > art.top && last.bottom <= art.bottom : null};
       }, card);
-      assert(seen.bare && seen.side <= 1 && seen.cards && seen.card && /, 0\)$/.test(seen.ground) && seen.times === 1 && seen.time, tag + ' ' + id + ' ' + JSON.stringify(seen));
+      assert(seen.bare && seen.side <= 1 && seen.cards && seen.card && /, 0\)$/.test(seen.ground) && seen.times === (phone ? 1 : 0) && seen.time === (phone || null), tag + ' ' + id + ' ' + JSON.stringify(seen));
     }
     await page.locator('[data-mid="g-reply-in"]').scrollIntoViewIfNeeded(); await shot('replies');
     // Back in the chat, the clip is there again without another request.

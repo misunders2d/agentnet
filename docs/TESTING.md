@@ -241,4 +241,17 @@ The rules are in AGENTS.md. The mixed-version gate in full, unchanged:
   source; inside it each binary's key also carries its build flags'
   fingerprint.
 
+- **Theme check, required before every release** (owner, 2026-12-25):
+  `TestThemeScreensRendered` opens every screen of Office and Comic, light and
+  dark, at desktop and phone size, and fails on text or icons too faint to
+  read, controls that do not stand out, uneven gaps, text cut off or touching
+  an edge, and targets too small to press. The rules are in
+  `internal/ui/web/CONTRACTS.md` ("Theme check"). CI's Linux `native-rendered`
+  runs it, desktop sizes on WebKit. Add packages from elsewhere with their
+  built folders, which the skins gate requires for Pulp:
+  `AGENTNET_THEME_SKINS=pulp=DIR go test ./internal/ui -run TestThemeScreensRendered -v`
+  with `AGENTNET_PLAYWRIGHT` and `AGENTNET_CHROMIUM` set. For pictures of
+  every screen, set `AGENTNET_THEME_SHOTS=DIR`: a person or agent still looks
+  at them, since a rule cannot see everything.
+
 The skins gate's steps are in AGENTS.md ("Skins gate").
