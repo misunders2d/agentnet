@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/misunders2d/agentnet/internal/envelope"
+	"github.com/misunders2d/agentnet/internal/lockfile"
 )
 
 func outboxEnvelope(t *testing.T, a *Agent, id string) envelope.Envelope {
@@ -265,5 +266,89 @@ func TestConcurrentFetchSerialized(t *testing.T) {
 	}
 	if _, err := os.Stat(w.bob.downloadPath(files[0].BlobID) + ".part"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a partial file is left: %v", err)
+	}
+}
+
+// The finished file has its name before the fetch that renamed it lets go of
+// it. Windows refuses to open it until then ("used by another process"), so a
+// file that is already there is still used only once its lock is free.
+func TestFetchWaitsForTheFetchThatIsFinishing(t *testing.T) {
+	w := newWorld(t, "")
+	path, _ := writeFile(t, t.TempDir(), "note.txt", 4<<10)
+	if _, err := w.alice.Send(tctx(t), w.bob.Address, "file", "", path); err != nil {
+		t.Fatal(err)
+	}
+	msg := receive(t, w)
+	files, err := w.bob.store.attachments(msg.ID)
+	if err != nil || len(files) != 1 {
+		t.Fatalf("files %v %v", files, err)
+	}
+	if err = w.bob.fetchCiphertext(tctx(t), files[0]); err != nil {
+		t.Fatal(err)
+	}
+	release, err := lockfile.Acquire(w.bob.downloadPath(files[0].BlobID) + ".lock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	got := make(chan error, 1)
+	go func() { got <- w.bob.fetchCiphertext(tctx(t), files[0]) }()
+	select {
+	case err = <-got:
+		t.Fatalf("the file was used while another fetch still held it: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	release()
+	if err = <-got; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The same on the real thing: the file is opened the moment the background
+// fetch gives it its name, as opening and saving do right after
+// fetchCiphertext. Only Windows can fail this one.
+func TestOpenWhileTheFetchFinishes(t *testing.T) {
+	w := newWorld(t, "")
+	path, _ := writeFile(t, t.TempDir(), "note.txt", 4<<10)
+	if _, err := w.alice.Send(tctx(t), w.bob.Address, "file", "", path); err != nil {
+		t.Fatal(err)
+	}
+	msg := receive(t, w)
+	files, err := w.bob.store.attachments(msg.ID)
+	if err != nil || len(files) != 1 {
+		t.Fatalf("files %v %v", files, err)
+	}
+	done, dir := w.bob.downloadPath(files[0].BlobID), t.TempDir()
+	ctx := tctx(t)
+	for round := range 100 {
+		if e := os.Remove(done); e != nil && !errors.Is(e, os.ErrNotExist) {
+			t.Fatal(e)
+		}
+		errs := make(chan error, 4)
+		for range 3 {
+			go func() {
+				for ctx.Err() == nil {
+					if _, e := os.Stat(done); e == nil {
+						break
+					}
+				}
+				e := w.bob.fetchCiphertext(ctx, files[0])
+				if e == nil {
+					var tmp string
+					if tmp, e = w.bob.decryptTo(dir, files[0]); e == nil {
+						e = os.Remove(tmp)
+					}
+				}
+				errs <- e
+			}()
+		}
+		go func() { errs <- w.bob.fetchCiphertext(ctx, files[0]) }()
+		var failed error
+		for range 4 {
+			failed = errors.Join(failed, <-errs)
+		}
+		if failed != nil {
+			t.Fatalf("round %d: %v", round, failed)
+		}
 	}
 }
