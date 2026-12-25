@@ -282,6 +282,12 @@ try{
   assert(all(f.root).some(n=>n.getAttribute('role')==='status'&&n.textContent===late.detail),'a late cancel is said');
   rs.get('1'.repeat(32)).due=new Date(Date.now()-1000).toISOString();f.push();await tick();assert(words(visibleArticles(f)[0]).includes('Sending…'));
   f.stop();checks++;
+  // The cancel was already too late when the list was first read after it: said all the same.
+  const q=row('pending','5'.repeat(32));q.sync='server';const g=fixture({rows:new Map([[q.id,q]]),...(outbox&&{outbox})}),api=g.host.api;
+  g.host.api=async(path,body)=>{if(path!=='/api/schedule/cancel')return api(path,body);Object.assign(q,{state:'sent',detail:'It went out before the cancel reached the server.'});delete q.sync;return{...q,state:'cancelled',sync:'cancelling',detail:''};};
+  if(outbox){await g.controller.openOutbox();all(visibleArticles(g)[0]).find(n=>n.tagName==='BUTTON').click();await tick();}else await g.controller.openList();
+  await g.click('Cancel schedule');await tick();
+  assert(all(g.root).some(n=>n.getAttribute('role')==='status'&&n.textContent===q.detail),'a cancel too late before the first refresh is said');g.stop();checks++;
  }
  // Saved timezone is progressive only when different; the list names local time once.
  {

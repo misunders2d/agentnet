@@ -158,7 +158,8 @@ export function ScheduleDialogs({pane,onPane:setPane,conv,dm,capture,reason,page
     if(selected?.id===id){setSelected(null);clearReview();}
     let failed=false,unread=false;
     let result:T.ScheduledSend | void = undefined;
-    try {result=await run();} catch {failed=true;}
+    // It may be sent before the next list: that one leaving is to be explained too.
+    try {result=await run();unsaved.current.add(id);} catch {failed=true;}
     try {if(mounted.current&&store.isActive())await refresh();} catch {unread=true;}
     actingRef.current.delete(id);
     if(mounted.current&&store.isActive()){

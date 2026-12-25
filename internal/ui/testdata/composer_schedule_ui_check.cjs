@@ -60,6 +60,11 @@ const drain=async()=>{for(let i=0;i<8;i++)await new Promise(r=>setImmediate(r));
   }
   const late=rows.find(r=>r.id==='at-cancelling');Object.assign(late,{state:'sent',sync:undefined,detail:'It was sent before the last change reached the server.'});rows.find(r=>r.id==='at-server').due=new Date(Date.now()-1000).toISOString();revision++;h.render();await drain();
   assert(nodes(h.get()).some(n=>n.props.role==='status'&&words(n).includes(late.detail)),'a late cancel is said');assert(words(at('server')).includes('Sending…'));
+  // The cancel was already too late when the list was first read after it: said all the same.
+  const quick=rows.find(r=>r.id==='at-server'),cancel=api.cancelSchedule;quick.due=new Date(Date.UTC(2036,0,1)).toISOString();revision++;h.render();await drain();
+  api.cancelSchedule=async()=>{Object.assign(quick,{state:'sent',sync:undefined,detail:'It went out before the cancel reached the server.'});return{...quick,state:'cancelled',sync:'cancelling',detail:''};};
+  nodes(at('server')).find(n=>n.tag==='Button'&&/schedule$|details$/.test(n.props['aria-label']||'')).props.onClick();await drain();nodes(at('server')).find(n=>n.tag==='Button'&&words(n)==='Cancel schedule').props.onClick();await drain();
+  assert(nodes(h.get()).some(n=>n.props.role==='status'&&words(n).includes(quick.detail)),'a cancel too late before the first refresh is said');api.cancelSchedule=cancel;
   rows.splice(before);revision++;h.render();await drain();assert.equal(articles().length,1);
  }
  props.reason='Sending is paused in this chat.';h.render();await drain();assert(find('Button','Schedule message').props.disabled);assert(!find('Button','Scheduled messages').props.disabled);props.reason='';h.render();await drain();

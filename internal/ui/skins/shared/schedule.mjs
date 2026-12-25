@@ -182,6 +182,8 @@ export function mountSchedule({root,host,owner,context,capture,getDraft,setDraft
     const version=epoch;changing={id:row.id,label};busy=true;notice='';paint();
     try{
       const returned=await run();
+      // It may be sent before the next list: that one leaving is to be explained too.
+      unsaved.add(row.id);
       if(viewing(version)){
         // Reconcile the confirmed revision even if the follow-up list is offline.
         if(returned?.id===row.id&&returned.conv===row.conv)
