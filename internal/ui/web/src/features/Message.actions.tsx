@@ -70,12 +70,12 @@ if (typeof document !== "undefined") for (const type of ["keydown", "pointerdown
 // for it (toolRoom), so it never covers words, and it stays in view while a
 // message taller than the window scrolls. Where the chat is narrow only "…"
 // shows: its menu has the reactions and Reply too.
-export const toolRoom = "[--tool:2.75rem] fine-only:[--tool:2rem] [--tools:calc(var(--tool)+14px)] @min-[38rem]/chat:[--tools:calc(3*var(--tool)+14px)]";
+export const toolRoom = "[--tool:2.75rem] fine-only:[--tool:2rem] [--tools:calc(var(--tool)+14px)] @min-[46rem]/chat:[--tools:calc(3*var(--tool)+14px)]";
 export function Toolbar({ m, ctx, can, acts, menuOpen, onMenuOpen, title, onMoreEmoji }: { m: AnyMsg; ctx: Ctx; can: Can; acts: Acts; menuOpen: boolean; onMenuOpen: (open: boolean) => void; title?: string; onMoreEmoji: () => void }) {
   const portal = usePortal();
   const { root } = useOwned();
   const btn = "grid size-11 fine-only:size-8 place-items-center rounded-lg text-text-2 hover:bg-sunken hover:text-ink data-[popup-open]:bg-sunken data-[popup-open]:text-ink";
-  const narrowHidden = " @max-[38rem]/chat:hidden";
+  const narrowHidden = " @max-[46rem]/chat:hidden";
   return (
     <div className="pointer-events-none absolute -inset-y-px left-full z-10 pl-1.5">
       <div data-part="message-tools"
