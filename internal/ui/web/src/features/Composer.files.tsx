@@ -60,7 +60,7 @@ export function FilesTray({ files, lim, onRemove, onMedia, busy }: { files: Stag
         const kind = f.nativeReading || f.nativeError ? undefined : mediaKind(f.original || f.file);
         const remove = (
           <button type="button" disabled={busy} onClick={() => onRemove(f.key)} aria-label={"Remove " + f.name}
-            className="absolute -top-4 -right-4 grid size-11 place-items-center rounded-full disabled:opacity-40">
+            className="absolute -top-4 -right-4 grid size-11 place-items-center rounded-full disabled:opacity-50">
             <span className="grid size-6 place-items-center rounded-full bg-ink text-canvas stroke shadow-pop-sm"><IconX size={14} stroke={3} /></span>
           </button>
         );
@@ -75,8 +75,8 @@ export function FilesTray({ files, lim, onRemove, onMedia, busy }: { files: Stag
             {f.original && f.size !== f.original.size ? bytes(f.original.size) + " → " : ""}{bytes(f.size)}{tooBig ? " · too big" : ""}
           </p>
           <div className="mt-1 flex flex-wrap gap-1">
-            <button type="button" disabled={busy || f.preparing} aria-pressed={f.mediaMode === "smaller"} onClick={() => onMedia(f.key, "smaller")} className="min-h-11 rounded-lg px-2 text-[14px] font-semibold hover:bg-sunken aria-pressed:bg-agent aria-pressed:text-agent-ink disabled:opacity-40">Smaller {kind}</button>
-            <button type="button" disabled={busy} aria-pressed={f.mediaMode !== "smaller"} onClick={() => onMedia(f.key, "original")} className="min-h-11 rounded-lg px-2 text-[14px] font-semibold hover:bg-sunken aria-pressed:bg-agent aria-pressed:text-agent-ink disabled:opacity-40">{f.preparing ? "Cancel preparation" : "Original file"}</button>
+            <button type="button" disabled={busy || f.preparing} aria-pressed={f.mediaMode === "smaller"} onClick={() => onMedia(f.key, "smaller")} className="min-h-11 rounded-lg px-2 text-[14px] font-semibold hover:bg-sunken aria-pressed:bg-agent aria-pressed:text-agent-ink disabled:opacity-50">Smaller {kind}</button>
+            <button type="button" disabled={busy} aria-pressed={f.mediaMode !== "smaller"} onClick={() => onMedia(f.key, "original")} className="min-h-11 rounded-lg px-2 text-[14px] font-semibold hover:bg-sunken aria-pressed:bg-agent aria-pressed:text-agent-ink disabled:opacity-50">{f.preparing ? "Cancel preparation" : "Original file"}</button>
           </div>
           <p className="text-[14px] text-muted [overflow-wrap:anywhere]" role="status">{f.preparing ? "Preparing on this device…" + (f.mediaProgress ? " " + f.mediaProgress + "%" : "") : f.mediaNote || "Original bytes. Choose a smaller version before sending."}</p>
           {remove}

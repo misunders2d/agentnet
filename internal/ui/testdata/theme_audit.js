@@ -1,0 +1,169 @@
+// What a person can see, measured: contrast, sizes, fit and spacing of
+// everything visible on the current screen (CONTRACTS.md, "Theme rules").
+// Runs inside the page in any browser engine; theme_check.cjs drives it.
+// audit({touch}) returns findings: {rule, what, value, need}.
+window.audit = ({ touch = false } = {}) => {
+  const root = document.querySelector('#skin').shadowRoot, out = [], seen = new Set();
+  const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true }), cache = new Map();
+  const rgba = c => { let v = cache.get(c); if (!v) { ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = 'rgba(0,0,0,0)'; ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1); const d = ctx.getImageData(0, 0, 1, 1).data; v = [d[0], d[1], d[2], d[3] / 255]; cache.set(c, v); } return v; };
+  const over = (top, under) => { const a = top[3] + under[3] * (1 - top[3]); return a ? [0, 1, 2].map(i => (top[i] * top[3] + under[i] * under[3] * (1 - top[3])) / a).concat(a) : [0, 0, 0, 0]; };
+  const lum = c => c.slice(0, 3).map(v => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }).reduce((s, v, i) => s + v * [.2126, .7152, .0722][i], 0);
+  const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); };
+  const css = (() => { const m = new Map(); return el => { let s = m.get(el); if (!s) m.set(el, s = getComputedStyle(el)); return s; }; })();
+  const up = el => el.assignedSlot || el.parentElement || (el.getRootNode() instanceof ShadowRoot ? el.getRootNode().host : null);
+  // The colour behind an element, from its own background outwards. null: a picture or gradient is there.
+  const behind = (el, own = true) => { let c = [0, 0, 0, 0]; for (let n = own ? el : up(el); n; n = up(n)) { const s = css(n); if (s.backgroundImage !== 'none' && c[3] < .999) return null; c = over(c, rgba(s.backgroundColor)); if (c[3] > .999) return c; } return over(c, rgba('white')); };
+  const fade = el => { let o = 1; for (let n = el; n; n = up(n)) o *= Number(css(n).opacity); return o; };
+  const words = el => (el.getAttribute?.('aria-label') || el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 48);
+  const where = el => { const p = el.closest('[data-part]')?.dataset.part, c = el.closest('button,a,[role^=menuitem],[role=tab],[role=option],h1,h2,h3,label') || el; return (p ? p + ': ' : '') + '“' + words(c) + '”'; };
+  const add = (rule, el, value, need, more = '') => { const what = where(el) + more, key = rule + what + need; if (seen.has(key)) return; seen.add(key); out.push({ rule, what, value: typeof value === 'number' ? Math.round(value * 100) / 100 : value, need }); };
+  const inView = r => r.width > 1 && r.height > 1 && r.right > 1 && r.bottom > 1 && r.left < innerWidth - 1 && r.top < innerHeight - 1;
+  // On top at this point: not covered by a dialog, a menu or a scrolled edge.
+  const top = (el, x, y) => { const hit = root.elementFromPoint(Math.min(Math.max(x, 1), innerWidth - 1), Math.min(Math.max(y, 1), innerHeight - 1)); return !!hit && (el.contains(hit) || hit.contains(el)); };
+  // Words only a screen reader gets are cut to a dot on purpose.
+  const hidden = el => { for (let n = el, i = 0; n && i < 4; n = up(n), i++) { const s = css(n); if (s.position === 'absolute' && (s.clipPath === 'inset(50%)' || s.clip !== 'auto') && n.offsetWidth <= 1) return true; } return false; };
+  const shown = (el, r) => inView(r) && !hidden(el) && css(el).visibility === 'visible' && fade(el) > .05 && top(el, r.left + r.width / 2, r.top + r.height / 2);
+  const off = el => !!el.closest(':disabled,[aria-disabled=true],[data-disabled]');
+  // Entrances and flashes are judged by how they end.
+  for (const a of root.getAnimations?.() || []) if (a.effect?.getComputedTiming().endTime !== Infinity) try { a.finish(); } catch {}
+  const all = [...root.querySelectorAll('*')].filter(el => !el.closest('style,script,[data-theme-preview],[data-ending-style],[data-starting-style]'));
+
+  // Words: 4.5:1, and 3:1 on a control that is switched off.
+  const texts = [];
+  for (const el of all) {
+    if (el.closest('svg')) continue;
+    for (const node of el.childNodes) {
+      if (node.nodeType !== 3 || !/[\p{L}\p{N}]/u.test(node.data)) continue;
+      const range = document.createRange(); range.selectNodeContents(node);
+      const r = [...range.getClientRects()].find(inView); if (!r || !shown(el, r)) continue;
+      const s = css(el), back = behind(el); texts.push([el, r, node]);
+      const size = parseFloat(s.fontSize); if (size < 13 && !el.closest('[aria-hidden=true]')) /* initials in a face are a drawing */ add('text size', el, size, 13);
+      if (!back) continue;
+      const ink = rgba(s.webkitTextFillColor || s.color), f = fade(el), need = off(el) ? 3 : 4.5, v = ratio(over([...ink.slice(0, 3), ink[3] * f], back), back);
+      if (v < need - .005) add('text contrast', el, v, need);
+    }
+  }
+  for (const el of all) {
+    if (!el.matches('input,textarea') || el.value || !el.placeholder) continue;
+    const r = el.getBoundingClientRect(), back = behind(el); if (!shown(el, r) || !back) continue;
+    const hint = rgba(getComputedStyle(el, '::placeholder').color); if (!hint[3]) continue; // drawn by the field itself
+    const v = ratio(over(hint, back), back); if (v < 4.495) add('text contrast', el, v, 4.5, ' placeholder');
+  }
+  // Line icons: 3:1.
+  for (const el of all) {
+    if (el.tagName.toLowerCase() !== 'svg') continue;
+    const r = el.getBoundingClientRect(), s = css(el), back = behind(el); if (!back || !shown(el, r)) continue;
+    const line = s.stroke !== 'none' ? s.stroke : s.fill; if (line !== s.color) continue; // a drawing with its own colours
+    const c = rgba(line), v = ratio(over([...c.slice(0, 3), c[3] * fade(el)], back), back);
+    if (v < 2.995) add('icon contrast', el, v, 3);
+  }
+  // What must stand out from the surface around it, by fill or edge: 3:1.
+  const edge = (el, need, rule) => {
+    const r = el.getBoundingClientRect(); if (!shown(el, r)) return;
+    const around = behind(el, false), fill = behind(el), s = css(el); if (!around || !fill) return;
+    const lines = [s.borderTopWidth !== '0px' && s.borderTopColor, s.borderBottomWidth !== '0px' && s.borderBottomColor, s.outlineStyle !== 'none' && s.outlineColor, ...(s.boxShadow.match(/(rgba?|color|oklab|oklch|lab|lch)\([^)]*\)(?=[^,]*inset|\s+0px\s+0px\s+0px)/g) || [])].filter(Boolean);
+    const v = Math.max(ratio(fill, around), ...lines.map(c => ratio(over(rgba(c), around), around)), ...lines.map(c => ratio(over(rgba(c), fill), fill)));
+    if (v < need - .005) add(rule, el, v, need);
+  };
+  for (const el of all) {
+    if (el.matches('[data-tag=you],[data-part=unread],[role=switch],[role=checkbox],[role=radio]') && !off(el)) edge(el, 3, 'must stand out');
+    if (el.matches('[data-part=composer-field],input:not([type=hidden],[type=checkbox],[type=radio],[type=file]),textarea,select') && !el.closest('[data-part=composer-field] *')) {
+      let box = el; for (let n = el, i = 0; n && i < 3; n = up(n), i++) if (css(n).borderTopWidth !== '0px' || css(n).boxShadow !== 'none') { box = n; break; }
+      edge(box, 3, 'field edge');
+    }
+  }
+  // Your own messages against everyone else's: a clearly different colour.
+  const bubble = who => all.find(el => el.matches('[data-from=' + who + '] [data-part=bubble]'));
+  const mine = bubble('me'), theirs = bubble('person');
+  if (mine && theirs && css(mine).backgroundColor && behind(mine) && behind(theirs)) {
+    const [a, b] = [behind(mine), behind(theirs)], d = Math.hypot(...[0, 1, 2].map(i => a[i] - b[i]));
+    if (d < 24) add('must stand out', mine, d, 24, ' own message colour');
+  }
+
+  const floats = (el, other) => { for (let n = el; n && !n.contains(other); n = up(n)) if (css(n).position !== 'static' && css(n).position !== 'relative') return true; return false; };
+  // Targets: 44px on touch, 32px with a mouse, by where a press lands.
+  const want = touch ? 44 : 32, press = [];
+  for (const el of all) {
+    if (!el.matches('button,a[href],[role=button],[role=tab],[role^=menuitem],[role=switch],[role=option],[role=checkbox],[role=radio],select,summary') || off(el)) continue;
+    const r = (el.closest('label') || el).getBoundingClientRect(); if (!shown(el, el.getBoundingClientRect())) continue;
+    if (el.closest('p,li,[data-markdown]') && css(el).display.startsWith('inline')) continue; // a link inside a sentence
+    if (el.closest('[data-part=message-rail],[role=grid],[role=separator]')) continue;
+    press.push([el, r]);
+    const x = r.left + r.width / 2, y = r.top + r.height / 2, h = want / 2 - 1.5, hits = (dx, dy) => { const n = root.elementFromPoint(x + dx, y + dy); return !!n && (el.contains(n) || n.closest?.('label')?.contains(el) || floats(n, el)); };
+    if (r.top - h < 0 || r.bottom + h > innerHeight) continue;
+    if (!(r.height >= want - .6 || hits(0, -h) && hits(0, h))) add('target size', el, r.height, want, ' height');
+    if (!(r.width >= want - .6 || hits(-h, 0) && hits(h, 0))) add('target size', el, r.width, want, ' width');
+  }
+  // Nothing to press lies on another, unless a popup or a sticky bar floats over the page.
+  const visible = (el, r) => { let [l, t, R, b] = [r.left, r.top, r.right, r.bottom]; for (let n = up(el); n && n !== root.host; n = up(n)) { const s = css(n); if (s.overflowX === 'visible' && s.overflowY === 'visible') continue; const c = n.getBoundingClientRect(); l = Math.max(l, c.left); t = Math.max(t, c.top); R = Math.min(R, c.right); b = Math.min(b, c.bottom); } return [l, t, R, b]; };
+  const boxes = press.map(([el, r]) => [el, visible(el, r)]);
+  for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+    const [a, p] = boxes[i], [b, q] = boxes[j], w = Math.min(p[2], q[2]) - Math.max(p[0], q[0]), h = Math.min(p[3], q[3]) - Math.max(p[1], q[1]);
+    if (w > 2 && h > 2 && !a.contains(b) && !b.contains(a) && !floats(a, b) && !floats(b, a)) add('overlap', a, Math.round(w) + '×' + Math.round(h), 0, ' on ' + where(b));
+  }
+  // Words: whole, or shortened with “…”, never cut; never against the edge of their own box.
+  for (const [el, r, node] of texts) {
+    if (el.closest('[aria-hidden=true]')) continue; // initials in a face
+    const range = document.createRange(); range.selectNodeContents(node); const box = range.getBoundingClientRect();
+    let ellipsis = false;
+    for (let n = el; n && n !== root.host; n = up(n)) {
+      const s = css(n), b = n.getBoundingClientRect(); ellipsis ||= s.textOverflow === 'ellipsis' || s.webkitLineClamp !== 'none' && s.webkitLineClamp !== undefined && s.webkitLineClamp !== '';
+      if (s.position === 'fixed') break;
+      const x = s.overflowX, y = s.overflowY, scroll = v => v === 'auto' || v === 'scroll';
+      if (scroll(x) || scroll(y)) break;
+      if (x === 'visible' && y === 'visible') continue;
+      if (!ellipsis && x !== 'visible' && (box.right > b.right + 1.5 || box.left < b.left - 1.5)) { add('text cut off', el, Math.round(Math.max(box.right - b.right, b.left - box.left)), 0); break; }
+      if (!ellipsis && y !== 'visible' && (r.bottom > b.bottom + r.height / 4 || r.top < b.top - r.height / 4)) { add('text cut off', el, Math.round(Math.max(r.bottom - b.bottom, b.top - r.top)), 0, ' vertically'); break; }
+    }
+    // Its own drawn box: a filled or outlined chip, button or card.
+    for (let n = el, i = 0; n && i < 4 && n !== root.host; n = up(n), i++) {
+      const s = css(n), b = n.getBoundingClientRect(), drawn = s.borderLeftWidth !== '0px' && rgba(s.borderLeftColor)[3] > .1 || rgba(s.backgroundColor)[3] > .1;
+      if (!drawn || s.display === 'inline') continue;
+      const gap = Math.min(r.left - b.left, b.right - r.right); // a full line of text may end anywhere inside
+      if (gap > -1 && gap < 3 && b.width > 20 && css(el).textAlign !== 'center') add('touches edge', el, gap, 3);
+      break;
+    }
+  }
+  // A tall box keeps 3px above and below its words; a drawn control keeps 4px from words above it.
+  for (const [el, r] of texts) for (let n = el, i = 0; n && i < 5 && n !== root.host; n = up(n), i++) {
+    const s = css(n), b = n.getBoundingClientRect(); if (b.height < 40 || s.display === 'inline' || !(s.borderBottomWidth !== '0px' || s.borderTopWidth !== '0px')) continue;
+    if (/auto|scroll/.test(s.overflowY)) break;
+    const gap = Math.min(r.top - b.top, b.bottom - r.bottom); if (gap > -1 && gap < 3) add('touches edge', el, gap, 3, ' vertically'); break;
+  }
+  for (const [el, b] of press) {
+    const s = css(el); if (s.borderTopWidth === '0px' || b.height < 24) continue;
+    for (const [t, r] of texts) if (!el.contains(t) && !floats(el, t) && !floats(t, el) && Math.min(b.right, r.right) - Math.max(b.left, r.left) > 8 && b.top - r.bottom > -4 && b.top - r.bottom < 3.5 && !t.closest('button,label')) add('too close', el, b.top - r.bottom, 4, ' under ' + where(t));
+  }
+  // A drawn control in a strip (a header, bar or banner) keeps clear of the strip's edges, and drawn neighbours are one height.
+  const outlined = el => { const s = css(el); return s.borderTopWidth !== '0px' && s.borderLeftWidth !== '0px' && rgba(s.borderTopColor)[3] > .1; };
+  for (const [el] of press) if (outlined(el)) {
+    const r = el.getBoundingClientRect();
+    for (let n = up(el), i = 0; n && i < 3 && n !== root.host; n = up(n), i++) {
+      const s = css(n), b = n.getBoundingClientRect(); if (s.borderBottomWidth === '0px' && s.borderTopWidth === '0px') continue;
+      const gap = Math.min(r.top - b.top, b.bottom - r.bottom); if (b.height < 80 && gap > -1 && gap < 3) add('touches edge', el, gap, 3, ' of its bar'); break;
+    }
+    const next = el.nextElementSibling; if (!next || !press.some(([o]) => o === next) || !outlined(next)) continue;
+    const o = next.getBoundingClientRect(), d = Math.abs(o.height - r.height); if (o.left >= r.right - 1 && Math.min(o.bottom, r.bottom) > Math.max(o.top, r.top) && d > 2) add('uneven heights', el, r.height, o.height, ' beside ' + where(next));
+  }
+  // A choice keeps clear of its card's edge; the last line of a card keeps clear of the bottom.
+  for (const el of all) if (el.matches('[role=radio],[role=checkbox],[role=switch]')) {
+    const r = el.getBoundingClientRect(); let n = up(el); while (n && n !== root.host && css(n).borderRightWidth === '0px') n = up(n);
+    if (!n || n === root.host || !shown(el, r)) continue; const b = n.getBoundingClientRect(), gap = Math.min(r.left - b.left, b.right - r.right, r.top - b.top, b.bottom - r.bottom);
+    if (gap < 4) add('touches edge', el, gap, 4, ' choice');
+  }
+  // The name in a settings row stays whole; a menu's rows line up: all with an icon or none.
+  for (const el of all) {
+    if (el.matches('[data-part=settings-row] .font-semibold') && el.scrollWidth > el.clientWidth + 1) add('text cut off', el, el.scrollWidth - el.clientWidth, 0, ' name');
+    if (el.matches('[role=menu]')) { const rows = [...el.querySelectorAll('[role^=menuitem]')], bare = rows.filter(r => !r.querySelector('svg,img')); if (bare.length && bare.length < rows.length) for (const r of bare) add('menu icon missing', r, '', ''); }
+  }
+  if (document.documentElement.scrollWidth > innerWidth + 1) out.push({ rule: 'fit', what: 'the page scrolls sideways', value: document.documentElement.scrollWidth, need: innerWidth });
+  // Gaps and margins come from one short scale.
+  const scale = new Set([0, 1, 2, 4, 6, 8, 10, 12, 14, 16, 20, 24, 28, 32, 36, 40, 44, 48, 56, 64, 80, 96]);
+  for (const el of all) {
+    if (el.closest('svg,[role=switch]') || !el.matches('div,section,header,nav,button,ul,ol,li,form,span,p,label,a')) continue;
+    const s = css(el), r = el.getBoundingClientRect(); if (s.display === 'contents' || s.display === 'none' || !inView(r) || s.position === 'fixed') continue;
+    for (const k of ['rowGap', 'columnGap', 'paddingTop', 'paddingBottom', 'paddingLeft', 'paddingRight']) { const v = parseFloat(s[k]); if (Number.isFinite(v) && !(k === 'paddingLeft' && v > 48) /* lined up under a face */ && !scale.has(Math.round(v * 100) / 100)) add('spacing', el, v, 'scale', ' ' + k); }
+  }
+  return out;
+};

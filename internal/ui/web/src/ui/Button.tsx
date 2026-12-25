@@ -21,6 +21,9 @@ const sizes: Record<BtnSize, string> = {
 export const buttonClass = (variant: Variant = "outline", size: BtnSize = "md") =>
   "inline-flex items-center justify-center font-semibold select-none disabled:pointer-events-none disabled:bg-sunken disabled:text-muted disabled:shadow-none " + variants[variant] + " " + sizes[size];
 
+/** pictureLook dresses the shared picture editor (pictures.mjs) as this skin's sheet and buttons. */
+export const pictureLook = { dialog: "rounded-3xl bg-canvas text-ink stroke shadow-pop backdrop:bg-scrim/40", button: buttonClass("outline"), act: buttonClass("act") };
+
 export const Button = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; size?: BtnSize; icon?: ReactNode }>(
   function Button({ variant = "outline", size = "md", icon, className = "", children, type = "button", ...rest }, ref) {
     return (
@@ -36,7 +39,7 @@ export const IconButton = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTM
   function IconButton({ label, badge, className = "", children, type = "button", ...rest }, ref) {
     return (
       <button ref={ref} type={type} aria-label={label} title={label} {...rest}
-        className={"relative inline-grid place-items-center size-11 rounded-full text-ink hover:bg-sunken disabled:opacity-40 " + className}>
+        className={"relative inline-grid place-items-center size-11 rounded-full text-ink hover:bg-sunken disabled:opacity-50 " + className}>
         {children}
         {!!badge && <span aria-hidden="true" className="absolute -top-0.5 -right-0.5 min-w-5 h-5 px-1 grid place-items-center rounded-full bg-danger text-on-danger text-[13px] font-bold tnum">{badge > 99 ? "99+" : badge}</span>}
       </button>

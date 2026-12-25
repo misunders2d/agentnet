@@ -9,4 +9,4 @@ export function pasteTable(event: { clipboardData?: DataTransfer | null; prevent
 export function tableMarkdown(text: string): string;
 export function pastePictures(event: { clipboardData?: DataTransfer | null; preventDefault(): void }, add: (files: File[]) => void, options?: { clipboardImage?: () => Promise<File | null>; clipboardText?: () => Promise<string | null>; insertText?: (text: string) => void; error?: (text: string) => void; plain?: boolean; files?: boolean }): Promise<void> | undefined;
 export function avatarPicture(overview: unknown, seed: string, name?: string): string;
-export function openPictureEditor(options: { into: HTMLElement; save: (png: string) => Promise<unknown>; src?: string; current?: string }): Promise<boolean>;
+export function openPictureEditor(options: { into: HTMLElement; save: (png: string) => Promise<unknown>; src?: string; current?: string; look?: { dialog: string; button: string; act: string } }): Promise<boolean>;

@@ -61,7 +61,7 @@ export function PlusMenu({ actions, disabled, onOpenChange, onClosed, finalFocus
 /** sideButton: the round buttons beside the field ("+", "@"). Same size and
  *  border as the field and the send button at every width, so their edges
  *  and centres line up. */
-export const sideButton = "grid size-[46px] shrink-0 place-items-center self-end rounded-full bg-surface stroke press hover:bg-sunken disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-agent-ink lg:size-12";
+export const sideButton = "grid size-[46px] shrink-0 place-items-center self-end rounded-full bg-surface stroke press hover:bg-sunken disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-agent-ink lg:size-12";
 
 /** ReplyChip: what this message replies to; or, for a request answered by
  *  hand, what is answered and what that changes (`note`). */
@@ -97,7 +97,7 @@ export function IntentRow({ name, seed, onStop, note }: {
 /** toolButton: the flat buttons in the composer's tools row (Aa, file, @,
  *  emoji, schedule, formatting). 44px square on a phone, 40px from lg; a
  *  refused one stays focusable (aria-disabled) and says why when pressed. */
-export const toolButton = "grid size-11 shrink-0 place-items-center rounded-xl text-ink hover:bg-sunken aria-disabled:opacity-45 aria-expanded:bg-sunken data-[popup-open]:bg-sunken focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-agent-ink lg:size-10";
+export const toolButton = "grid size-11 shrink-0 place-items-center rounded-xl text-ink hover:bg-sunken aria-disabled:opacity-50 aria-expanded:bg-sunken data-[popup-open]:bg-sunken focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-agent-ink lg:size-10";
 
 const formatIcons: Record<Format, ReactNode> = {
   bold: <IconBold size={20} stroke={2.2} />, italic: <IconItalic size={20} stroke={2.2} />, underline: <IconUnderline size={20} stroke={2.2} />,

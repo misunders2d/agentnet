@@ -12,8 +12,8 @@ const extra = Object.fromEntries((process.env.AGENTNET_THEME_SKINS || '').split(
 function boot() {
   const q = new URL(location).searchParams, skin = q.get('skin') || 'office';
   const hex = c => c.repeat(32), conv = c => c.repeat(64);
-  const me = { person: hex('1'), label: 'Aster Lindqvist', address: 'aster/laptop', state: 'self', devices: [{ address: 'aster/laptop', human: true }, { address: 'aster/phone', human: true }] };
-  const person = (c, label, device) => ({ person: hex(c), label, address: label.split(' ')[0].toLowerCase() + '/' + device, state: 'pinned', devices: [{ address: label.split(' ')[0].toLowerCase() + '/' + device }] });
+  const me = { person: hex('1'), label: 'Aster Lindqvist', address: 'aster/laptop', state: 'self', devices: [{ address: 'aster/laptop', name: 'laptop', human: true, this: true }, { address: 'aster/phone', name: 'phone', human: true }] };
+  const person = (c, label, device) => ({ person: hex(c), label, address: label.split(' ')[0].toLowerCase() + '/' + device, state: 'pinned', devices: [{ address: label.split(' ')[0].toLowerCase() + '/' + device, name: device }] });
   const brin = person('2', 'Brin Okafor', 'desktop'), cora = person('3', 'Cora Valdez', 'laptop'), dune = person('4', 'Dune Marsh', 'phone');
   const now = Date.now(), at = min => new Date(now - min * 60e3).toISOString();
   const agent = (pid, id, host, extra) => ({ pid: hex(pid), agent_id: hex(id), state: 'active', state_text: 'Active', host, inviter: me, invited_by: me, invited: at(300), shared: [], member: true, can_ask: true, can_dismiss: true, tasks_from: [], missing: 0, ...extra });
@@ -59,6 +59,8 @@ function boot() {
       if (url.pathname.startsWith('/api/agents')) { const there = (url.searchParams.get('host') || me.address) !== me.address, a = there ? codex : claude; return { host: a.host.address, agents: [{ record: { id: a.agent_id, label: there ? 'Codex' : 'Claude', harness: there ? 'codex' : 'claude', host: a.host.address, host_key: 'key-' + a.host.address, enabled: true } }], sessions: [], local: !there }; }
       if (url.pathname.includes('/invitations') || url.pathname === '/api/schedules') return [];
       if (url.pathname === '/api/act' && body.do === 'read') { for (const v of Object.values(views)) { for (const m of v.messages) if (body.ids.includes(m.id)) delete m.unread; } for (const d of overview.dms) d.unread = views[d.id].messages.filter(m => m.unread).length; overview.unread_total = overview.dms.reduce((sum, d) => sum + d.unread, 0); setTimeout(() => world.change(), 0); return { note: 'Read.' }; }
+      if (url.pathname === '/api/storage') return { local: { scope: 'daemon', location: '/home/aster/agentnet', known: { files: 214, bytes: 48e6 }, complete: true, exclusions: '', areas: [{ directory: 'files', label: 'Received files', kind: 'plaintext', status: 'available', usage: { files: 200, bytes: 40e6 }, lifetime: 'Until you delete the chat' }, { directory: 'store', label: 'Messages', kind: 'encrypted', status: 'available', usage: { files: 14, bytes: 8e6 }, lifetime: 'Until you delete the chat' }] }, remote: { status: 'unavailable', reason: 'offline' } };
+      if (url.pathname === '/api/storage/cache') return { files: [{ id: 'one', size: 40e6, sha256: 'a'.repeat(64) }], usage: { files: 1, bytes: 40e6 } };
       if (body) return { note: 'Fictional.' };
       return {};
     } };
@@ -88,7 +90,8 @@ function asset(name) {
 async function start() {
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
-    if (url.pathname === '/') { res.setHeader('Content-Type', 'text/html; charset=utf-8'); res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}#skin{height:100dvh}</style><div id="skin"></div><script type="module" src="/boot.mjs"></script>'); return; }
+    if (url.pathname === '/') { res.setHeader('Content-Type', 'text/html; charset=utf-8'); res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}#skin{height:100dvh}</style><div id="skin"></div><script src="/audit.js"></script><script type="module" src="/boot.mjs"></script>'); return; }
+    if (url.pathname === '/audit.js') { res.setHeader('Content-Type', 'text/javascript'); res.end(fs.readFileSync(path.join(__dirname, 'theme_audit.js'))); return; }
     if (url.pathname === '/boot.mjs') { res.setHeader('Content-Type', 'text/javascript'); res.end('const boot=' + boot + ';\nconst mount=' + mount + ';\nawait mount(boot());'); return; }
     const file = url.pathname.startsWith('/assets/') && asset(path.posix.normalize(url.pathname.slice(7)));
     if (file) { res.setHeader('Content-Type', types[path.extname(file)] || 'application/octet-stream'); res.end(fs.readFileSync(file)); return; }

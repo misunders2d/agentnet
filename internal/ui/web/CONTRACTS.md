@@ -138,6 +138,22 @@ that person.
   timestamps and count badges, with tabular figures and the full time in a
   title. Visible focus; labels on icon buttons; `role="log"` for the timeline; works at 390px and 1440px, light
   and dark; reduced motion turns loops and slides into short fades.
+- **Theme check:** `testdata/theme_check.cjs` (`TestThemeScreensRendered`)
+  opens every screen of every theme, light and dark, desktop and phone, and
+  measures what is visible (`testdata/theme_audit.js`; owner, 2026-12-25).
+  Words 4.5:1; line icons, field edges, choices, unread marks and your own tag
+  3:1, as are words and icons of a control that is switched off; your own
+  messages in a clearly different colour. Nothing cut off without "…", outside
+  the window, on top of another control or closer than 3px to the edge of its
+  box; 4px between words and a control under them. A drawn button in a
+  bar keeps 3px from the bar's edges and is as tall as the drawn one beside it. Text 13px or more, targets
+  as above. Gaps and paddings come from one scale: 0, 1, 2, 4, 6, 8, 10, 12,
+  14, 16, 20, 24, 28, 32, 36, 40, 44, 48, 56, 64, 80, 96. Rows of a menu all
+  have an icon or none do. It opens each place and everything one press away
+  from it, in the fictional workspace of `testdata/theme_world.cjs`: a new
+  screen needs its content there. A failure is fixed in the theme or the
+  interface, never by loosening a number. It cannot see whether a screen looks
+  good: look at its pictures too (`AGENTNET_THEME_SHOTS=DIR`).
 - **Phone keyboard:** the frame is sized from the root (`h-full`, never
   `h-dvh`), bottom sheets and other fixed bottom popups (the phone emoji
   picker) sit on `--an-keyboard` and are no taller than what it leaves

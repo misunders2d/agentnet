@@ -12,7 +12,7 @@ export function Details({ label = "Details", children, className = "", onOpen }:
         {label}
         <IconChevronDown size={16} className="transition-transform duration-200 group-data-[panel-open]:rotate-180 motion-reduce:transition-none" />
       </Collapsible.Trigger>
-      <Collapsible.Panel className="mt-1 space-y-1.5 text-[14px] text-text-2">{children}</Collapsible.Panel>
+      <Collapsible.Panel className="mt-1 space-y-1.5 pb-2 text-[14px] text-text-2">{children}</Collapsible.Panel>
     </Collapsible.Root>
   );
 }

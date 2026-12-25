@@ -205,10 +205,11 @@ function Row({ id, o, selected, desktop, first, onPick, rowRef }: { id: RowId; o
     : (first ? "" : "border-t border-hairline ") + "active:bg-sunken";
   return (
     <button ref={rowRef} type="button" data-part="settings-row" onClick={onPick} aria-current={selected ? "page" : undefined}
-      className={"flex w-full items-center gap-3 px-3 text-left " + (desktop ? "min-h-12 py-1.5 " : "min-h-14 py-2 ") + look}>
+      className={"flex w-full items-center px-3 text-left " + (desktop ? "min-h-12 gap-2 py-1.5 " : "min-h-14 gap-3 py-2 ") + look}>
       <Tile color={s.color}>{s.icon}</Tile>
-      <span className="min-w-0 flex-1 truncate font-semibold">{s.label}</span>
-      {value != null && <span className="max-w-[45%] shrink-0 truncate text-[14px] text-muted tnum">{value}</span>}
+      {/* The name is never the part that gives way: its value shortens. */}
+      <span className="shrink-0 font-semibold">{s.label}</span>
+      <span className="min-w-0 flex-1 truncate text-right text-[14px] text-muted tnum">{value}</span>
       <IconChevronRight size={18} className="shrink-0 text-muted" aria-hidden="true" />
     </button>
   );

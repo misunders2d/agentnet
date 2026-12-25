@@ -20,7 +20,7 @@ export function SearchBox({ children }: { children: ReactNode }) {
 export const rowTitle = "block truncate text-[15px] font-bold leading-snug";
 export const rowText = "line-clamp-2 text-[14.5px] leading-snug wrap-anywhere";
 export const rowMeta = "mt-0.5 flex min-w-0 flex-wrap gap-x-2 text-[14px] text-text-2";
-export const rowIcon = "grid size-11 shrink-0 place-items-center rounded-full text-text-2 hover:bg-sunken hover:text-ink disabled:opacity-40";
+export const rowIcon = "grid size-11 shrink-0 place-items-center rounded-full text-text-2 hover:bg-sunken hover:text-ink disabled:opacity-50";
 // The history of a section is folded behind one line under its list.
 export const foldLine = "inline-flex min-h-11 cursor-pointer select-none items-center gap-1 rounded-full px-3 text-[14px] font-semibold text-text-2 hover:bg-sunken hover:text-ink";
 

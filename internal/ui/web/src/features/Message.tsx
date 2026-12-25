@@ -300,7 +300,13 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
           {live && !selecting && <ReminderChangeStatus message={m.id} />}
         </div>
         {!outcomeOnly && !wide && (menu || attention) && !selecting && (
-          <button type="button" aria-label={hoverPointer ? "More actions" : "Message actions"} onClick={openSheet} className={hoverPointer
+          <button type="button" aria-label={hoverPointer ? "More actions" : "Message actions"} onClick={e => {
+            if (!hoverPointer || !matchMedia("(min-width: 640px)").matches) { openSheet(); return; }
+            // A mouse gets the small menu under the button in a half-width window too; the sheet is for touch and phone widths.
+            const at = e.currentTarget.getBoundingClientRect();
+            setPicked(selectedQuote(bubbleRef.current, m, text));
+            setMenuAt({ x: at.left, y: at.bottom });
+          }} className={hoverPointer
             ? "ml-1 inline-flex min-h-11 shrink-0 self-end items-center rounded-lg px-2 text-text-2 hover:bg-sunken hover:text-ink fine-only:min-h-8 fine-only:sm:opacity-0 group-hover/msg:opacity-100 focus-visible:opacity-100 max-sm:sr-only max-sm:min-h-0 max-sm:focus:not-sr-only max-sm:focus:absolute max-sm:focus:right-2 max-sm:focus:top-0 max-sm:focus:min-h-11 max-sm:focus:px-3 max-sm:focus:stroke"
             : "sr-only focus:not-sr-only focus:absolute focus:right-2 focus:top-0 focus:inline-flex focus:min-h-11 focus:items-center focus:rounded-full focus:bg-surface focus:px-3 focus:stroke"}>
             {hoverPointer ? <><span aria-hidden="true" className="max-sm:hidden">•••</span><span className="sm:hidden">More actions</span></> : "Message actions"}
@@ -612,7 +618,7 @@ function Under({ m, ctx, all, who, status, answer, left, onDetails, onJump, read
   const pausedText = !paused.length ? "" : " · " + (paused.length > 1 ? paused.length + " devices are" : (paused[0].person || "Someone") + "’s " + deviceName(paused[0].to) + " is") + " suspended until " + (paused.length > 1 ? "they update" : "it updates") + " AgentNet";
   return (
     <button type="button" onClick={onDetails}
-      className={"relative mt-1 px-1 text-[14px] font-semibold before:absolute before:inset-x-0 before:top-1/2 before:h-11 before:-translate-y-1/2 before:content-[''] " + (bad ? "text-danger" : "text-muted")}>
+      className={"relative mt-1 px-1 text-[14px] font-semibold before:absolute before:left-1/2 before:top-1/2 before:h-11 before:w-full before:min-w-11 before:-translate-x-1/2 before:-translate-y-1/2 before:content-[''] " + (bad ? "text-danger" : "text-muted")}>
       {word}{bad && m.state_text ? " · " + m.state_text : ""}{pausedText}
     </button>
   );
@@ -670,7 +676,7 @@ function SendFailure({m,ctx,failure,onDetails}: {m:AnyMsg;ctx:Ctx;failure:NonNul
     <p className="font-semibold">{failure.reason}</p><p className="text-text-2">{failure.action}</p>
     <div className="flex flex-wrap gap-3">
       {failure.storage && <button type="button" className="min-h-11 underline" onClick={() => store.showTab("settings", "storage")}>Open Storage</button>}
-      {retryable && <button type="button" disabled={busy} className="min-h-11 underline disabled:opacity-40" onClick={() => void retry()}>{busy ? "Queuing retry…" : "Retry this message"}</button>}
+      {retryable && <button type="button" disabled={busy} className="min-h-11 underline disabled:opacity-50" onClick={() => void retry()}>{busy ? "Queuing retry…" : "Retry this message"}</button>}
       <button type="button" className="min-h-11 underline" onClick={onDetails}>Delivery details</button>
     </div>
   </div>;

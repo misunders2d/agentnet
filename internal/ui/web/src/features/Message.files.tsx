@@ -16,7 +16,7 @@ import { niceDevice, size as bytes } from "../model";
 import { Sheet } from "../ui/Sheet";
 import { ImageViewer, type ImageNavigation } from "../ui/ImageViewer";
 import { VideoViewer, type VideoPlace } from "../ui/VideoViewer";
-import { Button } from "../ui/Button";
+import { Button, pictureLook } from "../ui/Button";
 import { useLeaving } from "../ui/Motion";
 import { openPictureEditor, sniffAudio, sniffVideo } from "../pictures.mjs";
 import { isThreadMsg, shownText, type AnyMsg } from "./Message.model";
@@ -614,7 +614,7 @@ function MediaGallery({ m, f, inAlbum, opener, onClose, navigation }: {
     openInApp={src && store.api.host.platform === "daemon" && !svgName.test(f.name) ? () => store.api.openImage(m.id, m._fileSourceIndex?.[f.index] ?? f.index, m.dir) : undefined}
     actions={src && <><Button icon={<IconDownload size={20} />} onClick={() => save(result?.download || src, f.name, portal)}>Download</Button>
       {hasPerson && <Button onClick={async () => {
-        if (await openPictureEditor({ into: portal, src, save: png => store.api.setPersonPicture(png) })) await store.refetch();
+        if (await openPictureEditor({ into: portal, look: pictureLook, src, save: png => store.api.setPersonPicture(png) })) await store.refetch();
       }}>Use as my picture</Button>}
       {drive}</>} />;
 }
@@ -1085,7 +1085,7 @@ function FileChip({ m, f, wrapName = false, bare = false, music = false }: { m: 
       </Sheet>}
       {viewing && viewer && <FilePreview key={fileKey} cacheKey={fileKey} kind={viewer} name={f.name} size={f.size} load={() => load(m, f)}
         onDownload={url => { if (url) save(url, f.name, portal); else void open(); }} onClose={() => setViewing(false)} />}
-      {hasPerson && pictureURL && <Button onClick={async () => { if (await openPictureEditor({ into: portal, src: pictureURL, save: png => store.api.setPersonPicture(png) })) await store.refetch(); }}>Use as my picture</Button>}
+      {hasPerson && pictureURL && <Button onClick={async () => { if (await openPictureEditor({ into: portal, look: pictureLook, src: pictureURL, save: png => store.api.setPersonPicture(png) })) await store.refetch(); }}>Use as my picture</Button>}
       {st === "request" && (
         <button type="button" onClick={ask} disabled={busy} className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-3 text-[14px] font-semibold hover:bg-sunken disabled:opacity-50">
           <IconCloudDownload size={18} />{busy ? "Asking…" : "Get it"}

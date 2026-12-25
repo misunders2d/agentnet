@@ -172,22 +172,25 @@ export function avatarPicture(overview, seed, name="") {
 
 // A shared editor, mounted only within the skin's own portal/root. Pointer,
 // touch and keyboard controls all change the same bounded source-pixel crop.
-export function openPictureEditor({into, save, src="", current=""}) {
+// look carries the skin's own classes for the window and its buttons; without
+// it the editor draws itself from the skin's colours.
+export function openPictureEditor({into, save, src="", current="", look=null}) {
   return new Promise(resolve=>{
     const make=(tag,text)=>{const e=document.createElement(tag);if(text)e.textContent=text;return e;};
     const dialog=make("dialog"); dialog.setAttribute("aria-label","Your profile picture");
-    Object.assign(dialog.style,{boxSizing:"border-box",margin:"auto",maxWidth:"calc(100vw - 24px)",width:"420px",maxHeight:"calc(100dvh - 24px)",overflowY:"auto",borderRadius:"16px",padding:"24px",background:"var(--an-surface, Canvas)",color:"var(--an-ink, CanvasText)",border:"2px solid currentColor",boxShadow:"5px 5px 0 var(--an-outline, currentColor)",font:"inherit"});
+    Object.assign(dialog.style,{boxSizing:"border-box",margin:"auto",maxWidth:"calc(100vw - 24px)",width:"420px",maxHeight:"calc(100dvh - 24px)",overflowY:"auto",padding:"24px",font:"inherit"});
+    if(look)dialog.className=look.dialog;else Object.assign(dialog.style,{borderRadius:"16px",background:"var(--an-surface, Canvas)",color:"var(--an-ink, CanvasText)",border:"2px solid currentColor",boxShadow:"5px 5px 0 var(--an-outline, currentColor)"});
     const heading=make("h2","Your profile picture"), note=make("p","Your picture is public on your workspace’s server. It does not prove who you are."), error=make("p");error.setAttribute("role","alert");
-    Object.assign(heading.style,{fontSize:"20px",fontWeight:"700",lineHeight:"1.3",margin:"0 0 12px"});
+    Object.assign(heading.style,{fontSize:"20px",fontWeight:"700",lineHeight:"1.3",margin:"0 0 8px"});note.style.margin="0 0 16px";
     const input=make("input");input.type="file";input.hidden=true;input.accept="image/png,image/jpeg,image/webp,image/gif";input.setAttribute("aria-label","Choose picture");
     const choose=make("button","Choose photo");choose.type="button";choose.onclick=()=>input.click();
-    const canvas=make("canvas");canvas.width=canvas.height=256;canvas.tabIndex=0;Object.assign(canvas.style,{width:"min(256px, 100%)",height:"auto",display:"block",margin:"20px auto 12px",borderRadius:"50%",border:"2px solid currentColor",boxSizing:"border-box",touchAction:"none",cursor:"grab",background:"var(--an-sunken, #eee)"});canvas.setAttribute("aria-label","Picture crop preview");canvas.setAttribute("aria-description","Drag or use arrow keys to move. Scroll, pinch, or use plus and minus to zoom. Home resets.");
+    const canvas=make("canvas");canvas.width=canvas.height=256;canvas.tabIndex=0;Object.assign(canvas.style,{width:"min(256px, 100%)",height:"auto",display:"block",margin:"20px auto 12px",borderRadius:"50%",border:look?"1px solid var(--an-muted)":"2px solid currentColor",boxSizing:"border-box",touchAction:"none",cursor:"grab",background:"var(--an-sunken, #eee)"});canvas.setAttribute("aria-label","Picture crop preview");canvas.setAttribute("aria-description","Drag or use arrow keys to move. Scroll, pinch, or use plus and minus to zoom. Home resets.");
     const hint=make("p","Drag to move · scroll or pinch to zoom");Object.assign(hint.style,{textAlign:"center",fontSize:"14px",margin:"8px 0"});
     const controls=make("div"), buttons=make("div");Object.assign(controls.style,{display:"flex",justifyContent:"center",alignItems:"center",gap:"10px"});Object.assign(buttons.style,{display:"flex",gap:"8px",flexWrap:"wrap",marginTop:"20px"});
     const less=make("button","−"),more=make("button","+"),reset=make("button","Reset"),level=make("output","100%");less.setAttribute("aria-label","Zoom out");more.setAttribute("aria-label","Zoom in");level.setAttribute("aria-label","Zoom level");level.style.minWidth="4ch";
     const accept=make("button","Save picture"), cancel=make("button","Cancel");accept.type=cancel.type="button";accept.disabled=true;
-    for(const b of [accept,cancel,choose,less,more,reset]){b.type="button";b.className="btn";Object.assign(b.style,{padding:"10px 14px",minHeight:"44px",border:"2px solid currentColor",borderRadius:"8px",font:"inherit",cursor:"pointer"});}
-    Object.assign(choose.style,{width:"100%",background:"var(--an-sunken, Canvas)",color:"inherit"});Object.assign(accept.style,{background:"var(--an-act, #ffd43b)",color:"var(--an-act-ink, #1b1530)",fontWeight:"700"});
+    for(const b of [accept,cancel,choose,less,more,reset]){b.type="button";if(look){b.className=b===accept?look.act:look.button;if(b===choose)b.style.width="100%";continue;}b.className="btn";Object.assign(b.style,{padding:"10px 14px",minHeight:"44px",border:"2px solid currentColor",borderRadius:"8px",font:"inherit",cursor:"pointer"});}
+    if(!look){Object.assign(choose.style,{width:"100%",background:"var(--an-sunken, Canvas)",color:"inherit"});Object.assign(accept.style,{background:"var(--an-act, #ffd43b)",color:"var(--an-act-ink, #1b1530)",fontWeight:"700"});}
     let image=null, crop=null, owned="", busy=false, closed=false, loadID=0;
     const pointers=new Map();
     function enabled(){less.disabled=more.disabled=reset.disabled=!image||busy;less.disabled ||= crop?.zoom===1;more.disabled ||= crop?.zoom===4;}

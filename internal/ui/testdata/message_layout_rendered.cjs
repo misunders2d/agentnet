@@ -22,6 +22,13 @@ const { start } = require('./theme_world.cjs');
     else assert(a.left > b.left + 40 && a.right > b.right, name + ': your own messages stay on the right ' + JSON.stringify([a, b]));
     const colour = text => bubble(text).evaluate(el => getComputedStyle(el).backgroundColor);
     assert.notEqual(await colour(mine), await colour(theirs), name + ': your own messages have their own colour');
+    if (open === 'group') {
+      // The same agent invited twice: an agent's own message still carries no line of device, code and delivery under it.
+      await page.evaluate(() => { const twin = world.group.agents[0]; world.group.agents.push({ ...twin, pid: '7'.repeat(32) }); world.change(); });
+      const said = page.locator('[data-part=message]').filter({ has: bubble('Checked all three suppliers') }).first();
+      await page.waitForTimeout(300);
+      assert.doesNotMatch(await said.innerText(), /aaaaaaaa|Delivered/, name + ': no device line under an agent\u2019s message');
+    }
     const row = page.locator('[data-part=message]').filter({ has: bubble(mine) }).first();
     if (wide) {
       // Name and time on top, the face beside them; the time is not repeated in the bubble.

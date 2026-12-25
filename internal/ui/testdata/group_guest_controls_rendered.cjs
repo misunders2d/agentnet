@@ -1261,7 +1261,7 @@ if(process.env.AGENTNET_EMOJI_LAYOUT==='1'){
     await check('touch-composer',await openComposer(),...composer,9,44);await close();
    }
   }else{
-   for(const [w,h,f,c,composer] of [[1502,910,5,10,[5,10]],[1878,1138,5,10,[5,10]],[1366,650,4,7,[3,7]],[939,569,3,6,[3,5]]]){
+   for(const [w,h,f,c,composer] of [[1502,910,5,10,[5,10]],[1878,1138,5,10,[5,10]],[1366,650,4,7,[3,6]],[939,569,3,6,[2,5]]]){
     await page.setViewportSize({width:w,height:h});await settle(page);
     await check('reaction-low',await openReaction('context'),f,c,10,36);await close();
     if(w>=1024){await check('reaction-middle',await openReaction('earlier-16'),f,c,10,36);await close();}
@@ -1310,12 +1310,17 @@ if(process.env.AGENTNET_EMOJI_LAYOUT==='1'){
    await close();
    // A double click on More reactions: its second click lands on the grid that
    // opened under the pointer, and must not react. The next click must.
-   await page.setViewportSize({width:1366,height:650});await settle(page);await row('earlier-16').evaluate(e=>e.scrollIntoView({block:'end'}));await settle(page);
-   await row('earlier-16').hover();await row('earlier-16').getByLabel(/^(Add a reaction|React)$/).first().click();
+   // Which message's button that is depends on the layout, so try a few places.
    const reacts=()=>page.evaluate(()=>fixture.requests.filter(r=>r.path==='/api/message/react').length),before=await reacts();
-   const more=await page.getByRole('button',{name:'More reactions',exact:true}).boundingBox(),x=more.x+more.width/2,y=more.y+more.height/2;
-   await page.mouse.click(x,y);await cells.first().waitFor();await settle(page);
-   const under=await page.evaluate(([x,y])=>!!document.querySelector('#skin').shadowRoot.elementFromPoint(x,y).closest('[frimousse-emoji]'),[x,y]);
+   await page.setViewportSize({width:1366,height:650});await settle(page);let under=false;
+   for(const block of ['end','center','start']){
+    await row('earlier-16').evaluate((e,block)=>e.scrollIntoView({block}),block);await settle(page);
+    await row('earlier-16').hover();await row('earlier-16').getByLabel(/^(Add a reaction|React)$/).first().click();
+    const more=await page.getByRole('button',{name:'More reactions',exact:true}).boundingBox(),x=more.x+more.width/2,y=more.y+more.height/2;
+    await page.mouse.click(x,y);await cells.first().waitFor();await settle(page);
+    under=await page.evaluate(([x,y])=>!!document.querySelector('#skin').shadowRoot.elementFromPoint(x,y).closest('[frimousse-emoji]'),[x,y]);
+    if(under)break;await close();
+   }
    assert(under,'The grid opened under the pointer, so this checks the second click');
    await page.mouse.down({clickCount:2});await page.mouse.up({clickCount:2});await settle(page);
    assert(await root.isVisible()&&await reacts()===before,'The second click of a double click chooses nothing');

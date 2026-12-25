@@ -9041,14 +9041,16 @@ scroll with recents first, the clock tab, height from the available room, about
 take about a third of the visible rows, from one to five, so categories always
 show. The 64-entry reaction history and its ordering are unchanged.
 
-Whole visible rows, frequent + category × columns, with 54 saved emoji.
+Whole visible rows, frequent + category × columns, with 54 saved emoji. The
+composer column is lower in short windows since December 25: the picker opens
+above the whole message field instead of over it.
 Counts are the same in Comic and Office:
 
 | Window | Before | Reaction | Composer |
 |---|---|---|---|
 | 1502×910, 1878×1138 | 2+2×8 | 5+10×10 | 5+10×10 |
-| 1366×650 | 2+2×8 | 4+7×10 | 3+7×10 |
-| 939×569 | 2+2×8 | 3+6×10 | 3+5×10 |
+| 1366×650 | 2+2×8 | 4+7×10 | 3+6×10 |
+| 939×569 | 2+2×8 | 3+6×10 | 2+5×10 |
 | 1502×910, touch laptop (44px) | not measured | 5+10×9 | 4+9×9 |
 | 390×844, touch | 2+2×7 | 3+5×7 | 3+5×7 |
 | 390×400, touch | 1+1×7 | 1+1×7 | 1+1×7 |
@@ -9121,7 +9123,19 @@ flips it), in every chat kind and skin:
 | Latest | Arrow button at the bottom right, with the count of new messages |
 
 A narrower window and phones keep own messages on the right and the sheet on
-long-press. A narrow window with a mouse gets the same right-click menu; its
-"•••" shows on the message under the mouse. Device names and short codes under
+long-press. A narrow window with a mouse gets the same small menu from a
+right-click and, from 640px, from the "•••" on the message under the mouse. A
+menu taller than the window scrolls. Device names and short codes under
 a message moved to Details.
 
+The theme check (`TestThemeScreensRendered`, web/CONTRACTS.md) then opened
+every screen of Office, Comic and Pulp, light and dark, desktop and phone. It
+led to these changes a person can see:
+
+| Interaction | Local result |
+|---|---|
+| Emoji, stickers and GIFs from the message field | The window opens above the whole message field and never covers it |
+| Crop a picture | The editor uses the skin's own dialog and buttons |
+| Header and topic menus | Every choice has an icon |
+| Settings list | The name is whole; its value shortens |
+| Any disabled control | Dimmed to 50%, so its label stays readable |

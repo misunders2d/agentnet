@@ -102,7 +102,7 @@ export function AppearanceSection({ titleRef }: { titleRef?: React.Ref<HTMLHeadi
                     ? <span className="absolute inset-0 grid grid-cols-2"><span className="overflow-hidden"><span className="block h-full w-[200%]"><Preview t="light" /></span></span><span className="overflow-hidden"><span className="-ml-[100%] block h-full w-[200%]"><Preview t="dark" /></span></span></span>
                     : <Preview t={t} />}
                 </span>
-                <span className="flex min-h-11 items-center justify-between gap-1 px-2.5 py-1.5">
+                <span className="flex min-h-11 items-center justify-between gap-1 px-2.5 py-1.5 max-sm:flex-col max-sm:justify-center max-sm:py-2">
                   <span className="text-[15px] font-semibold">{themeWords[t]}</span>
                   <Radio.Root value={t} className={"grid size-6 shrink-0 place-items-center rounded-full stroke " + (theme === t ? "bg-on-agent-fill text-agent-fill" : "bg-surface")}>
                     <Radio.Indicator><IconCheck size={14} stroke={3} aria-hidden="true" /></Radio.Indicator>
