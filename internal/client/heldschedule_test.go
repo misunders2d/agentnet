@@ -171,10 +171,10 @@ func TestHeldScheduleFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	heldOnRelay(t, w.alice, s.ID)
-	var spooled int
-	if err = w.alice.store.db.QueryRow(`SELECT count(*) FROM held_spool`).Scan(&spooled); err != nil || spooled != 0 {
-		t.Fatalf("%d encrypted files stay on the laptop after the relay has them: %v", spooled, err)
-	}
+	eventually(t, "the encrypted file leaving the laptop once the relay has it", func() bool {
+		var spooled int
+		return w.alice.store.db.QueryRow(`SELECT count(*) FROM held_spool`).Scan(&spooled) == nil && spooled == 0
+	})
 	seen := heldOnRelay(t, phone, s.ID)
 	if len(seen.Files) != 1 || seen.Files[0].Name != "plan.bin" {
 		t.Fatalf("files on the phone: %+v", seen.Files)

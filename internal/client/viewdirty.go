@@ -180,7 +180,9 @@ var viewCoverSkip = []string{"sqlite_sequence", "unread_dirty", "view_dirty", "r
 	"agent_model_copies", "attention_mark_copies", "direct_topic_copies", "group_invitation_copies", "own_invitation_copies",
 	"person_block_copies", "read_mark_copies", "reminder_mark_copies", "topic_location_copies", "topic_mark_copies", "topic_title_copies",
 	"conv_deleted_at",     // a deleted chat's cutoff: read only when admitting a late turn
-	"followup_admissions"} // what a page submitted for a follow-up: read only by its retry
+	"followup_admissions", // what a page submitted for a follow-up: read only by its retry
+	// what a schedule's relay copy is made of: a view reads its place from scheduled_sends' own columns
+	"held_seals", "held_sends", "held_spool", "held_receipts"}
 
 // viewMessageKey names the chat of the message whose id is col.
 func viewMessageKey(col string) func(string) string {
