@@ -5,12 +5,15 @@
   const nativeLinks = new WeakSet();
   // Native shell chrome is outside the skin. Give it its own system palette
   // so page resets and dark native button defaults cannot hide its controls.
+  // Only Canvas/CanvasText: WebKitGTK keeps ButtonFace light grey in a dark
+  // scheme while ButtonText turns white, which left the labels unreadable.
+  // #808080 lines keep 3:1 against both the light and the dark Canvas.
   const style = new CSSStyleSheet();
   style.replaceSync(`
-    #agentnet-native-downloads { color-scheme:light dark;color:CanvasText;background:Canvas;border:1px solid CanvasText; }
+    #agentnet-native-downloads { color-scheme:light dark;color:CanvasText;background:Canvas;border:1px solid #808080; }
     :root[data-theme="light"] #agentnet-native-downloads { color-scheme:light; }
     :root[data-theme="dark"] #agentnet-native-downloads { color-scheme:dark; }
-    #agentnet-native-downloads button { appearance:none;min-height:36px;margin:4px 6px 0 0;padding:8px 12px;border:1px solid ButtonText;border-radius:6px;font:inherit;font-weight:600;line-height:1.25;color:ButtonText;background:ButtonFace;cursor:pointer; }
+    #agentnet-native-downloads button { appearance:none;min-height:36px;margin:4px 6px 0 0;padding:8px 12px;border:1px solid #808080;border-radius:6px;font:inherit;font-weight:600;line-height:1.25;color:CanvasText;background:Canvas;cursor:pointer; }
     #agentnet-native-downloads button:not(:disabled):hover { color:Canvas;background:CanvasText;border-color:CanvasText; }
     #agentnet-native-downloads button:focus-visible { outline:3px solid CanvasText;outline-offset:2px; }
     #agentnet-native-downloads button:disabled { color:CanvasText;background:Canvas;border-style:dashed;opacity:1;cursor:default; }
