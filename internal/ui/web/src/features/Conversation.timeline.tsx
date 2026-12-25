@@ -780,9 +780,12 @@ function build(messages: AnyMsg[], ctx: Ctx, firstUnread?: string): Item[] {
     if (next && days[i] === days[i + 1] && next.id !== firstUnread && foldable(m, ctx) && foldable(next, ctx)) { run.push(m); return; }
     const events = run.length ? [...run, m] : undefined; run = [];
     const end = i + targets.length - 1;
-    const lid = targets.length === 1 && !("author" in m) && m.dir === "out" ? (m as { lid?: string }).lid : "";
+    // A folded run is known by its first record: the next one to join or leave
+    // lengthens the same line, which stays open if someone is reading it.
+    const id = events?.[0] || m;
+    const lid = targets.length === 1 && !("author" in id) && id.dir === "out" ? (id as { lid?: string }).lid : "";
     const logical = lid ? "l:" + lid : "";
-    const key = logical && !used.has(logical) ? logical : m.id;
+    const key = logical && !used.has(logical) ? logical : id.id;
     used.add(key);
     out.push({ type: "msg", key, m, first: !(i > 0 && together(i - 1, i)), last: !(end + 1 < messages.length && together(end, end + 1)), status: i === lastMine, compact: false, ...(targets.length > 1 ? {targets} : {}), ...(events ? {events} : {}) });
   });
