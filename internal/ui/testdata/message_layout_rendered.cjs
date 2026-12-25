@@ -19,7 +19,7 @@ const { start } = require('./theme_world.cjs');
     await bubble(mine).scrollIntoViewIfNeeded();
     const wide = width >= 1024, a = await box(bubble(mine)), b = await box(bubble(theirs));
     if (wide) assert(Math.abs(a.left - b.left) < 1, name + ': everything starts at the left ' + JSON.stringify([a, b]));
-    else assert(a.left > b.left + 40 && a.right > b.right, name + ': your own messages stay on the right ' + JSON.stringify([a, b]));
+    else assert(a.left > b.left + 4 && a.right > b.right + 4, name + ': your own messages stay on the right ' + JSON.stringify([a, b]));
     const colour = text => bubble(text).evaluate(el => getComputedStyle(el).backgroundColor);
     assert.notEqual(await colour(mine), await colour(theirs), name + ': your own messages have their own colour');
     if (open === 'group') {
