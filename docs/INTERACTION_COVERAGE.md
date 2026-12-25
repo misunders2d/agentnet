@@ -9125,7 +9125,7 @@ flips it), in every chat kind and skin:
 | Interaction | Local result |
 |---|---|
 | Read | All messages on the left with picture, name and time on top; the picture stays in view along a long message. Own messages differ by colour. Text stops at `--an-bubble-max` (40rem); a message with a table or code uses the whole column |
-| Point at a message | Small bar on its top right corner, beside a narrow bubble; a following message shows its time in the left gutter |
+| Point at a message | Small bar beside the message, level with its top; only “…” where the chat is narrow. Every message leaves room for it, so it covers no words. A following message shows its time in the left gutter |
 | "…" and right-click | The same small menu: quick reactions, More reactions, Quote (with selected text), Reply, then the other actions. Right-click opens it at the pointer |
 | Latest | Arrow button at the bottom right, with the count of new messages |
 
@@ -9146,3 +9146,20 @@ led to these changes a person can see:
 | Header and topic menus | Every choice has an icon |
 | Settings list | The name is whole; its value shortens |
 | Any disabled control | Dimmed to 50%, so its label stays readable |
+
+## Calm chats (owner, December 25, 2026)
+
+Owner, on v0.11.41: "lots of technical useless stuff". Contrast numbers had
+passed, but no test chat held agents coming and going. `theme_world.cjs` now has
+one, so every theme check opens it.
+
+| Interaction | Local result |
+|---|---|
+| Agents and people joining, invited and leaving one after another | One line for the run, as Slack folds joins: "Your Claude left · Cora's Codex joined · 8:45 PM". It never spans a day or the start of what is unread |
+| Press that line | Each record in full below it: who invited or dismissed, device, time, and "saw N messages", which opens as before. A second press folds it |
+| Your own reaction | Filled with the accent, as in Telegram. The theme check fails an emoji on a yellow it disappears into |
+| Appearance → Skin gallery | The skin in use says "In use" and has no Use button |
+
+Rendered: `TestServiceRowsRendered`, `TestMessageLayoutRendered`,
+`TestSkinGalleryRendered`; order and boundaries: `TestTimelineProjection`;
+latency: `inlinechoices.joined-details`.

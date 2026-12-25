@@ -1,6 +1,6 @@
-// Participation records ("joined to help", "left · dismissed by …", "invited …")
-// are one quiet centered line each, like Telegram service messages, never a card
-// that fills the screen (owner, 2026-11-27). Synthetic data only.
+// A run of participation records is one quiet centered line that says what came
+// of it ("Your agent left"), never a card or a pile of lines (owner, 2026-11-27
+// and 2026-12-25). Pressing it shows each record in full. Synthetic data only.
 const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),http=require('node:http');
 const {execFileSync}=require('node:child_process'),{chromium}=require(process.env.AGENTNET_PLAYWRIGHT);
 const web=path.resolve(__dirname,'../web'),work=fs.mkdtempSync(path.join(os.tmpdir(),'agentnet-service-rows-'));
@@ -15,7 +15,12 @@ const at=i=>new Date(Date.parse('2026-11-25T13:00:00Z')+i*60000).toISOString();
 const messages=[{id:'m0',lid:'m0',from:other.address,dir:'in',kind:'message',body:'Here is the price list for the overstock items.',at:at(0)}];
 const kinds=[['invite','Fixture owner invited the agent into this group.'],['accept','The agent joined this group.'],['dismiss','Fixture owner dismissed the agent.']];
 for(let i=0;i<9;i++){const [type,event]=kinds[i%3];messages.push({id:'e'+i,lid:'e'+i,from:self.address,dir:'out',kind:'event',event,event_type:type,event_by:'You',pid:'agent-one',at:at(i+1)});}
-const group={seq:1,id:'group-one',kind:'group',title:'Fixture group',role:'member',members:[self,other],peer:other,created:'2026-01-01T00:00:00Z',messages,agents:[agent],guests:[]};
+messages.push({id:'m1',lid:'m1',from:other.address,dir:'in',kind:'message',body:'Thanks, that is clear.',at:at(12)});
+// Two agents of one person with one name, a person's own agent back again, and an invitation still open.
+const visitor=(pid,host,id,more)=>({...agent,pid,host,agent_id:id.repeat(32),host_here:false,...more}),spare={...self,address:'self/desktop'};
+const second=[visitor('two',self,'1'),visitor('three',spare,'2'),visitor('four',other,'3',{inviter:other}),visitor('five',other,'3',{inviter:other}),visitor('six',other,'4',{state:'invited'})];
+for(const [i,[pid,type,by]] of [['two','accept','You'],['three','accept','You'],['four','dismiss','Fixture peer'],['five','accept','Fixture peer'],['five','invite','Fixture peer'],['six','invite','You']].entries())messages.push({id:'f'+i,lid:'f'+i,from:self.address,dir:'out',kind:'event',event:kinds.find(k=>k[0]===type)[1],event_type:type,event_by:by,pid,at:at(13+i)});
+const group={seq:1,id:'group-one',kind:'group',title:'Fixture group',role:'member',members:[self,other],peer:other,created:'2026-01-01T00:00:00Z',messages,agents:[agent,...second],guests:[]};
 const overview={seq:1,version:'fixture',role:'person',groups:true,agents:true,me:{address:self.address,fingerprint:self.fingerprint},person:{...self,devices:[]},people:[other],dms:[group],threads:[],needs_you:[],agent_devices:[self.address]};
 const host={platform:'daemon',workspace:{id:'service-rows',state:'enrolled'},listen(){return()=>{}},async api(p){
  if(p.startsWith('/api/overview'))return structuredClone(overview);
@@ -45,31 +50,39 @@ const server=http.createServer((req,res)=>{const [skin,file]=req.url.slice(1).sp
  for(const skin of ['comic','office'])for(const width of [1440,390]){
   const page=await browser.newPage({viewport:{width,height:900},deviceScaleFactor:2}),errors=[];page.on('pageerror',e=>errors.push(String(e)));page.setDefaultTimeout(5000);
   await page.goto('http://127.0.0.1:'+server.address().port+'/'+skin+'/');
-  const rows=page.locator('[data-mid^="e"]');await rows.first().waitFor();
-  assert.equal(await rows.count(),9);
+  const rows=page.locator('[data-event=participation]');await rows.first().waitFor();
+  assert.equal(await rows.count(),2,'one line for each run');
   if(process.env.AGENTNET_SERVICE_ROWS_EVIDENCE)await page.screenshot({path:process.env.AGENTNET_SERVICE_ROWS_EVIDENCE+'-'+skin+'-'+width+'.png'});
-  const boxes=[];for(let i=0;i<9;i++)boxes.push(await rows.nth(i).boundingBox());
-  const tallest=Math.max(...boxes.map(b=>b.height)),total=boxes.reduce((s,b)=>s+b.height,0);
-  // One line at desktop width; at most two at phone width. No card, no avatar.
-  assert(tallest<=(width===390?44:24),skin+' '+width+': tallest service row '+tallest);
-  for(let i=0;i<9;i++){const s=await rows.nth(i).evaluate(n=>{const c=getComputedStyle(n);return {tag:n.tagName,border:c.borderTopWidth,bg:c.backgroundColor,img:n.querySelectorAll('img,svg:not([aria-hidden])').length,size:c.fontSize}});
-   assert.equal(s.tag,'P');assert.equal(s.border,'0px');assert.equal(s.bg,'rgba(0, 0, 0, 0)');assert.equal(s.size,'14px');assert.equal(s.img,0,'icons are hidden from assistive tech');}
+  const said=async i=>(await rows.nth(i).innerText()).replace(/\s+/g,' ').trim(),time=/ · \d{1,2}:\d{2}( [AP]M)?$/;
+  assert.match(await said(0),time);assert.equal((await said(0)).replace(time,''),'Your agent on Laptop joined and left');
+  // Whoever left and came back in one run joined; a device only where two would read alike; an open invitation is its own words.
+  assert.equal((await said(1)).replace(time,''),'Your agent on Laptop, your agent on Desktop and Fixture peer’s agent on Desktop joined · You invited Fixture peer’s agent on Desktop');
+  assert.equal(await page.locator('[data-message-ids]').first().getAttribute('data-message-ids'),'e0 e1 e2 e3 e4 e5 e6 e7 e8','every record stays readable and reachable');
+  const box=await rows.nth(0).boundingBox();assert(box.height<=(width===390?46:34),skin+' '+width+': folded row '+box.height);
+  const look=await rows.nth(0).evaluate(n=>{const c=getComputedStyle(n);return {border:c.borderTopWidth,bg:c.backgroundColor,img:n.querySelectorAll('img,svg:not([aria-hidden])').length,size:getComputedStyle(n.querySelector('button')).fontSize}});
+  assert.deepEqual(look,{border:'0px',bg:'rgba(0, 0, 0, 0)',img:0,size:'14px'});
+  // Keyboard: the arrow keys reach the line from a neighbouring message, Enter opens it.
+  const line=rows.nth(0).getByRole('button').first();
+  await line.focus();await page.keyboard.press('ArrowDown');
+  assert.equal(await line.evaluate(b=>document.activeElement!==b),true,'ArrowDown leaves the line');
+  await page.keyboard.press('ArrowUp');assert.equal(await line.evaluate(b=>document.activeElement===b),true,'ArrowUp returns to the line');
+  await page.keyboard.press('Enter');assert.equal(await line.getAttribute('aria-expanded'),'true');
+  const records=rows.nth(0).locator('[data-event-record]');assert.equal(await records.count(),6,'an invitation that was taken up is told by its joining');
+  for(let i=0;i<6;i++){const h=(await records.nth(i).boundingBox()).height;assert(h<=(width===390?62:40),'one plain line each '+h);}
   // Each saw-N button's hit area is its own: a neighbouring row never takes its click.
-  assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('[data-event-action]')].map(b=>{const r=b.getBoundingClientRect();return [r.top+1,r.top+r.height/2,r.bottom-1].every(y=>document.elementFromPoint(r.left+r.width/2,y)?.closest('[data-event-action]')===b)}).filter(ok=>!ok)),[],'service buttons keep their own hit area');
-  const joined=rows.nth(1),said=await joined.innerText();for(const part of ['joined to help','invited by you','saw 17 messages'])assert(said.includes(part),part+' in '+JSON.stringify(said));
-  const sawButton=joined.getByRole('button',{name:/ saw 17 messages, show them$/});
-  // Keyboard: the arrow keys reach the button from a neighbouring message, Enter opens, Escape returns focus.
-  await sawButton.focus();await page.keyboard.press('ArrowDown');
-  assert.equal(await sawButton.evaluate(b=>document.activeElement!==b),true,'ArrowDown leaves the service button');
-  await page.keyboard.press('ArrowUp');assert.equal(await sawButton.evaluate(b=>document.activeElement===b),true,'ArrowUp returns to the service button');
-  await page.keyboard.press('Enter');await page.getByRole('dialog').waitFor();await page.keyboard.press('Escape');await page.getByRole('dialog').waitFor({state:'hidden'});
+  assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('[data-event-details] [data-event-action]')].map(b=>{const r=b.getBoundingClientRect();return [r.top+1,r.top+r.height/2,r.bottom-1].every(y=>document.elementFromPoint(r.left+r.width/2,y)?.closest('[data-event-action]')===b)}).filter(ok=>!ok)),[],'service buttons keep their own hit area');
+  const joined=await records.nth(0).innerText();for(const part of ['joined to help','invited by you','saw 17 messages'])assert(joined.includes(part),part+' in '+JSON.stringify(joined));
+  assert.match(await records.nth(1).innerText(),/left · dismissed by you/);
+  const sawButton=records.nth(0).getByRole('button',{name:/ saw 17 messages, show them$/});
+  await sawButton.focus();await page.keyboard.press('Enter');await page.getByRole('dialog').waitFor();await page.keyboard.press('Escape');await page.getByRole('dialog').waitFor({state:'hidden'});
   // The dialog hands focus back after it closes, a frame later.
   await sawButton.evaluate(b=>new Promise((ok,fail)=>{const end=Date.now()+2000;(function wait(){if(document.activeElement===b)ok();else if(Date.now()>end)fail(Error('focus returns to the service button'));else requestAnimationFrame(wait)})()}));
   await sawButton.click();await page.getByRole('dialog').waitFor();
   if(process.env.AGENTNET_SERVICE_ROWS_EVIDENCE)await page.screenshot({path:process.env.AGENTNET_SERVICE_ROWS_EVIDENCE+'-'+skin+'-sheet-'+width+'.png'});
   await page.keyboard.press('Escape');await page.getByRole('dialog').waitFor({state:'hidden'});
-  assert.deepEqual(errors,[]);reports.push({skin,width,tallest,total:Math.round(total)});await page.close();
+  await line.click();assert.equal(await records.count(),0,'a second press folds it again');
+  assert.deepEqual(errors,[]);reports.push({skin,width,row:box.height});await page.close();
  }
- console.log(JSON.stringify({ok:true,reports,scope:'participation records render as one quiet line each; saw N messages opens by mouse and keyboard'}));
+ console.log(JSON.stringify({ok:true,reports,scope:'a run of participation records is one quiet line; each record in full and what it saw open by mouse and keyboard'}));
  }finally{await browser?.close();await new Promise(r=>server.close(r));fs.rmSync(work,{recursive:true,force:true})}
 })().catch(e=>{console.error(e.stack);process.exitCode=1});

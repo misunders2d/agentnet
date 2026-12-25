@@ -66,24 +66,25 @@ export interface Acts {
 let personInput = -Infinity;
 if (typeof document !== "undefined") for (const type of ["keydown", "pointerdown"]) document.addEventListener(type, () => { personInput = performance.now(); }, true);
 
-// The small bar on a message's top right corner. It leaves the words clear: over
-// the corner of a wide bubble, beside a narrow one (the clamp switches at
-// 26rem of the bubble's own width), and it stays in view while a message
-// taller than the window scrolls.
+// The small bar beside a message, level with its top. Every message leaves room
+// for it (toolRoom), so it never covers words, and it stays in view while a
+// message taller than the window scrolls. Where the chat is narrow only "…"
+// shows: its menu has the reactions and Reply too.
+export const toolRoom = "[--tool:2.75rem] fine-only:[--tool:2rem] [--tools:calc(var(--tool)+14px)] @min-[38rem]/chat:[--tools:calc(3*var(--tool)+14px)]";
 export function Toolbar({ m, ctx, can, acts, menuOpen, onMenuOpen, title, onMoreEmoji }: { m: AnyMsg; ctx: Ctx; can: Can; acts: Acts; menuOpen: boolean; onMenuOpen: (open: boolean) => void; title?: string; onMoreEmoji: () => void }) {
   const portal = usePortal();
   const { root } = useOwned();
   const btn = "grid size-11 fine-only:size-8 place-items-center rounded-lg text-text-2 hover:bg-sunken hover:text-ink data-[popup-open]:bg-sunken data-[popup-open]:text-ink";
-  const buttons = 1 + Number(can.react) + Number(can.reply);
+  const narrowHidden = " @max-[38rem]/chat:hidden";
   return (
-    <div className="pointer-events-none absolute -inset-px z-10 [--tool:2.75rem] fine-only:[--tool:2rem]">
-      <div data-part="message-tools" style={{ width: "calc(" + buttons + " * var(--tool) + 6px)", marginLeft: "clamp(100% - " + buttons + " * var(--tool) - 14px, (26rem - 100%) * 9999, 100% + 6px)", marginTop: "clamp(4px - var(--tool), (100% - 26rem) * -9999, 0px)" }}
-        className="pointer-events-auto sticky top-2 flex items-center rounded-xl bg-surface p-0.5 stroke opacity-0 shadow-pop-sm transition-opacity duration-150 group-hover/msg:opacity-100 group-has-[:focus-visible]/msg:opacity-100 has-[[data-popup-open]]:opacity-100">
+    <div className="pointer-events-none absolute -inset-y-px left-full z-10 pl-1.5">
+      <div data-part="message-tools"
+        className="pointer-events-auto sticky top-2 flex w-max items-center rounded-xl bg-surface p-0.5 stroke opacity-0 shadow-pop-sm transition-opacity duration-150 group-hover/msg:opacity-100 group-has-[:focus-visible]/msg:opacity-100 has-[[data-popup-open]]:opacity-100">
         {can.react && (
           <ReactPopover m={m} ctx={ctx} wide
-            trigger={<button type="button" aria-label="React" title="React" className={btn}><IconMoodSmile size={18} /></button>} />
+            trigger={<button type="button" aria-label="React" title="React" className={btn + narrowHidden}><IconMoodSmile size={18} /></button>} />
         )}
-        {can.reply && <button type="button" aria-label="Reply" title="Reply" onClick={acts.reply} className={btn}><IconArrowBackUp size={18} /></button>}
+        {can.reply && <button type="button" aria-label="Reply" title="Reply" onClick={acts.reply} className={btn + narrowHidden}><IconArrowBackUp size={18} /></button>}
         <Menu.Root modal={false} open={menuOpen} onOpenChange={(open, details) => {
           // Cancelled, not only ignored: an ignored close still runs the menu's own close.
           if (!open && details.reason === "focus-out" && performance.now() - personInput > 1000) { details.cancel(); return; }

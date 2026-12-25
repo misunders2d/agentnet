@@ -2,7 +2,7 @@
 // content: people, agents, tags, tables, topics, requests. No relay, no real
 // data. Used by the theme check (theme_check.cjs) in any browser engine.
 //   node theme_world.cjs            prints its address and serves until stopped
-//   ?skin=office&theme=dark&open=group|dm|agent|empty
+//   ?skin=office&theme=dark&open=group|dm|agent|empty|visits
 // AGENTNET_THEME_ASSETS is the static directory (default ../static);
 // AGENTNET_THEME_SKINS adds packages as id=directory, comma separated.
 const fs = require('node:fs'), path = require('node:path'), http = require('node:http');
@@ -42,12 +42,21 @@ function boot() {
   const dm = { id: conv('b'), kind: 'dm', peer: brin, role: 'member', mine: true, created: at(20000), members: [me, brin], guests: [], agents: [claude], frozen: '', topics: [{ id: hex('e'), conv: conv('b'), title: 'Budget for May', last: 'Let us keep it flat.', last_at: at(700), count: 4, unread: 1, state: 'active', pending: false, review: 0, running: 0 }],
     messages: [say(brin, 260, 'Did the invoice go out?'), say(me, 255, 'Yes, this morning.'), say(brin, 254, 'Great, thank you!', { reactions: [{ emoji: '❤️', by: [{ id: me.person, label: 'Aster Lindqvist' }], mine: true }] }), say(me, 20, long), say(brin, 9, 'Agreed. ' + tag('person', me.person, 'Aster Lindqvist') + ' lunch at one?'), say(me, 2, 'Sure', { delivery: 'custody', state: 'custody' })] };
   const empty = { ...dm, id: conv('c'), peer: dune, members: [me, dune], agents: [], topics: [], messages: [] };
-  const views = { [group.id]: group, [dm.id]: dm, [empty.id]: empty };
+  // Agents coming and going around one answer, as a busy chat collects it.
+  const past = { state: 'dismissed', state_text: 'Dismissed', can_ask: false, can_dismiss: false, missing: 24 };
+  const guests = [agent('7', 'a', me, past), agent('8', 'b', cora, { ...past, inviter: cora }), agent('9', 'b', cora, { inviter: cora, missing: 24 }), agent('e', 'c', me, { host_here: true, missing: 45 })];
+  const record = (a, type, by, min) => say(a.host, min, '', { kind: 'event', event: ({ invite: by + ' invited the agent into this DM.', accept: 'The agent joined this DM.', dismiss: by + ' dismissed the agent.' })[type], event_type: type, event_by: by, pid: a.pid, can: [] });
+  const visits = { ...dm, id: conv('e'), peer: cora, members: [me, cora], agents: guests, topics: [{ ...dm.topics[0], id: hex('a'), conv: conv('e'), title: 'Winter catalogue' }], messages: [
+    record(guests[0], 'invite', 'You', 90), record(guests[0], 'accept', 'You', 90), record(guests[1], 'invite', 'Cora Valdez', 89), record(guests[1], 'accept', 'Cora Valdez', 89),
+    say(cora, 80, 'What is holding the catalogue back?'),
+    turn(guests[0], 70, '**Main hurdle: photos that look real and still sell.**\n\n- **Sales:** the drawn pages got no orders in the first week and were taken down on Tuesday. The pictures may not be the only cause: that week was planned for visits, not orders.\n- **Quality:** the December notes mention flat light, weak first pages, and boxes that change size from one picture to the next.\n- **Direction:** mix in real customer photos, about seven drawn pages for every three real ones.\n\n' + tag('person', me.person, 'Aster Lindqvist') + ', correct me if something else is the bigger problem.', { reactions: [{ emoji: '👍', by: [{ id: me.person, label: 'Aster Lindqvist' }], mine: true }, { emoji: '👀', by: [{ id: cora.person, label: 'Cora Valdez' }] }] }),
+    record(guests[0], 'dismiss', 'You', 60), record(guests[1], 'dismiss', 'Cora Valdez', 41), record(guests[2], 'accept', 'Cora Valdez', 40), record(guests[2], 'invite', 'Cora Valdez', 39), record(guests[3], 'accept', 'You', 20), record(guests[3], 'invite', 'You', 20)] };
+  const views = { [group.id]: group, [dm.id]: dm, [empty.id]: empty, [visits.id]: visits };
   const summary = v => ({ id: v.id, kind: v.kind, role: v.role, title: v.title || '', peer: v.peer, members: v.members, created: v.created, count: v.messages.length, last: v.messages.at(-1)?.body || '', last_at: v.messages.at(-1)?.at || v.created, last_dir: v.messages.at(-1)?.dir, unread: v.messages.filter(m => m.unread).length, held: 0, waiting: 0, guests: 0 });
   const ask = { conv: dm.id, id: hex('f'), reason: 'agent_awaiting', peer: brin.address, kind: 'task', excerpt: 'Update the price list for May and send it to the shop', why: 'Not approved', actions: ['accept', 'decline', 'approve'], at: at(30), pid: claude.pid, target: { address: me.address, agent_id: claude.agent_id } };
-  const overview = { version: 'fictional', seq: 1, topic_list: true, me: { address: me.address, fingerprint: 'own' }, person: me, persons: true, agents: true, groups: true, group_invitations: [], files: { max_count: 8, max_file: 1048576, max_message: 2097152 }, controls: true, role: 'admin', people: [brin, cora, dune], review: [], links: [], reminders: [], remind: true, schedules: true, threads: [], dms: [group, dm, empty].map(summary), directory: { current: true, members: [me, brin, cora, dune].map((p, i) => ({ address: p.address, presence: i === 3 ? 'offline' : 'connected' })) }, quarantine: [], needs_you: [ask], held: [], agent_devices: [brin.address], unread_total: 1, alert_total: 1 };
+  const overview = { version: 'fictional', seq: 1, topic_list: true, me: { address: me.address, fingerprint: 'own' }, person: me, persons: true, agents: true, groups: true, group_invitations: [], files: { max_count: 8, max_file: 1048576, max_message: 2097152 }, controls: true, role: 'admin', people: [brin, cora, dune], review: [], links: [], reminders: [], remind: true, schedules: true, threads: [], dms: [group, dm, empty, visits].map(summary), directory: { current: true, members: [me, brin, cora, dune].map((p, i) => ({ address: p.address, presence: i === 3 ? 'offline' : 'connected' })) }, quarantine: [], needs_you: [ask], held: [], agent_devices: [brin.address, cora.address], unread_total: 1, alert_total: 1 };
   let changed, open;
-  window.world = { group, dm, empty, overview, requests: [], open: (...a) => open(...a), change: () => changed?.({ type: 'change', seq: ++overview.seq }) };
+  window.world = { group, dm, empty, visits, overview, requests: [], open: (...a) => open(...a), change: () => changed?.({ type: 'change', seq: ++overview.seq }) };
   const host = { version: 1, platform: 'daemon', workspace: { id: 'fictional', name: 'Fictional workspace', address: me.address, realm: 'fictional' }, workspaces: null, skins: [], skin: { id: skin }, skinURL: '/assets/skins/' + skin + '/',
     listen(fn) { changed = fn; return () => {}; }, onOpen(fn) { open = fn; }, onSkinsChange() { return () => {}; }, selectSkin() {}, file() { throw Error('No fixture files'); }, stage() { throw Error('No fixture files'); },
     api: async (p, body) => {
@@ -56,7 +65,10 @@ function boot() {
       if (url.pathname === '/api/dm') return structuredClone(views[url.searchParams.get('id')]);
       if (url.pathname === '/api/topics') { const rows = views[url.searchParams.get('conv')]?.topics || []; return { topics: structuredClone(rows), matched: rows.length }; }
       if (url.pathname.startsWith('/api/typing/status')) return { send: false, scopes: [] };
-      if (url.pathname.startsWith('/api/agents')) { const there = (url.searchParams.get('host') || me.address) !== me.address, a = there ? codex : claude; return { host: a.host.address, agents: [{ record: { id: a.agent_id, label: there ? 'Codex' : 'Claude', harness: there ? 'codex' : 'claude', host: a.host.address, host_key: 'key-' + a.host.address, enabled: true } }], sessions: [], local: !there }; }
+      if (url.pathname.startsWith('/api/agents')) {
+        const host = url.searchParams.get('host') || me.address, local = host === me.address, here = local ? [[claude.agent_id, 'Claude', 'claude'], [hex('c'), 'Gemini', 'agy']] : [[codex.agent_id, 'Codex', 'codex']];
+        return { host, agents: here.map(([id, label, harness]) => ({ record: { id, label, harness, host, host_key: 'key-' + host, enabled: true } })), sessions: [], local };
+      }
       if (url.pathname.includes('/invitations') || url.pathname === '/api/schedules') return [];
       if (url.pathname === '/api/act' && body.do === 'read') { for (const v of Object.values(views)) { for (const m of v.messages) if (body.ids.includes(m.id)) delete m.unread; } for (const d of overview.dms) d.unread = views[d.id].messages.filter(m => m.unread).length; overview.unread_total = overview.dms.reduce((sum, d) => sum + d.unread, 0); setTimeout(() => world.change(), 0); return { note: 'Read.' }; }
       if (url.pathname === '/api/storage') return { local: { scope: 'daemon', location: '/home/aster/agentnet', known: { files: 214, bytes: 48e6 }, complete: true, exclusions: '', areas: [{ directory: 'files', label: 'Received files', kind: 'plaintext', status: 'available', usage: { files: 200, bytes: 40e6 }, lifetime: 'Until you delete the chat' }, { directory: 'store', label: 'Messages', kind: 'encrypted', status: 'available', usage: { files: 14, bytes: 8e6 }, lifetime: 'Until you delete the chat' }] }, remote: { status: 'unavailable', reason: 'offline' } };
@@ -64,7 +76,7 @@ function boot() {
       if (body) return { note: 'Fictional.' };
       return {};
     } };
-  return { skin, host, theme: q.get('theme') || 'light', conv: views[{ group: group.id, dm: dm.id, empty: empty.id }[q.get('open')]]?.id };
+  return { skin, host, theme: q.get('theme') || 'light', conv: views[{ group: group.id, dm: dm.id, empty: empty.id, visits: visits.id }[q.get('open')]]?.id };
 }
 
 async function mount({ skin, host, theme, conv }) {

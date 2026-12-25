@@ -1813,12 +1813,15 @@ if(process.env.AGENTNET_GUEST_EVENTS==='1'){
   const {page,context}=await openCase('guest-events-'+source);
   try{
    const data=await page.evaluate(()=>{const pid=fixture.guestEventPID,g=fixture.thread.guests.find(g=>g.pid===pid);return {pid,name:g.host.label,accept:fixture.thread.messages.find(m=>m.pid===pid&&m.event_type==='accept').id};});
-   const joined=page.locator('[data-mid="'+data.accept+'"]');await joined.waitFor();assert((await joined.innerText()).includes(data.name+' joined to help'));
+   // One line says what came of a run of records; pressing it shows each in full.
+   const line=id=>page.locator('[data-message-ids~="'+id+'"]');
+   const joined=line(data.accept);await joined.waitFor();assert((await joined.innerText()).includes(data.name+' joined'));
    assert(!/won’t join|invite cancelled/.test(await joined.innerText()),source+' localized accepted sentence follows structured type');
    await settle(page);const accepted=path.join(evidence,'guest-events-'+source+'-accepted-'+width+'.png');await page.screenshot({path:accepted});shots.push(accepted);
    await page.evaluate(()=>endGuestEvents());
    const ended=await page.evaluate(()=>fixture.thread.messages.find(m=>m.pid===fixture.guestEventPID&&m.event_type==='dismiss'));
-   const departure=page.locator('[data-mid="'+ended.id+'"]');await departure.getByText(new RegExp(data.name+' left')).waitFor();
+   const departure=line(ended.id);await departure.getByText(/ left/).first().waitFor();await departure.getByRole('button',{expanded:false}).click();
+   await departure.locator('[data-event-record=left]').getByText(new RegExp(data.name+' left')).waitFor();
    const text=await departure.innerText();assert(!/won’t join|invite cancelled/.test(text),'accepted guest left, never cancelled');assert(text.includes('dismissed by '+ended.event_by),'structured known author retained');
    const reply=await page.evaluate(()=>fixture.thread.messages.find(m=>['Guest replies in the group','new group guest turn'].includes(m.body)));assert(reply,'actual exchange is retained');
    const replyRow=page.locator('[data-mid="'+reply.id+'"]');let earlierLoaded=false;
