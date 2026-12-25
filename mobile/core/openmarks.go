@@ -3,6 +3,7 @@ package core
 import (
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -116,6 +117,16 @@ func (o *openMarks) finish() {
 	}
 }
 
+// stop ends timing for good, with nothing left to fire.
+func (o *openMarks) stop() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if !o.at.IsZero() {
+		o.timer.Stop()
+		o.at, o.steps = time.Time{}, nil
+	}
+}
+
 // openRequest names the page's requests that load what an opened app shows.
 func openRequest(path string) string {
 	for _, r := range [...][2]string{{"/api/overview", "list"}, {"/api/dm", "chat"}, {"/api/thread", "chat"}} {
@@ -129,12 +140,18 @@ func openRequest(path string) string {
 // Opened tells that the app came to the front agoMillis ago.
 func (a *App) Opened(agoMillis int64) {
 	a.mu.Lock()
-	online := false
-	for _, s := range a.activeSessions() {
-		online = online || s.a.MemberView().Current
-	}
+	closed := a.closed
 	a.mu.Unlock()
-	a.opens.begin(time.Duration(agoMillis)*time.Millisecond, online)
+	if !closed {
+		a.opens.begin(time.Duration(agoMillis)*time.Millisecond, a.online())
+	}
+}
+
+// online reports whether any active workspace has its relay connection.
+func (a *App) online() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.ContainsFunc(a.activeSessions(), func(s *Session) bool { return s.a.MemberView().Current })
 }
 
 // OpenStep records a step only the shell or the page can see.

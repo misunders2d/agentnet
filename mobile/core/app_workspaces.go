@@ -24,7 +24,12 @@ func (a *App) phone(id string, s *Session) *phoneProvider {
 	if s.content == nil {
 		s.live.SetApp(true)
 	}
-	s.opens = &a.opens
+	s.changed = func(content bool) {
+		a.opens.connection(a.online)
+		if content {
+			a.opens.note("content", 0)
+		}
+	}
 	s.contentGeneration++
 	generation := s.contentGeneration
 	s.content = func(content, generation uint64) {

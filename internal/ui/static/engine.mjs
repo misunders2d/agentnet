@@ -2623,7 +2623,7 @@ export class Engine {
     const checks=[],ops=[],own=await this.groupRead(checks,"kv","person"),human=own?.human_keys||[];
     if(own?.state!=="self"||!human.includes(this.fp))return;
     const refs=[],facts=[];
-    for(const k of keys){const v=await this.groupRead(checks,"kv",k);if(v?.owner!==own.person)continue;if(v.state)facts.push(v);else refs.push(v);}
+    for(const k of keys){const v=await this.groupRead(checks,"kv",k);if(v?.owner!==own.person)continue;if(!v.state)refs.push(v);else if(v.writer===this.fp)facts.push(v);}
     for(const dev of own.devices) {
       if(dev.address===this.address||!human.includes(dev.fingerprint)||!await this.recipientAvailable(dev,checks))continue;
       let room=await readWindow(this.store,dev);
@@ -2634,7 +2634,9 @@ export class Engine {
         ops.push({s:"outbox",k:row.id,v:row});room--;return row;
       };
       if(refs.length&&room>0)await carry({v:1,person:own.person,roster:own.hash,refs:refs.map(m=>m.ref)},wire.CapReadSync,{read_refs:refs.map(m=>this.readMarkKey(own.person,m.ref))});
-      if(!facts.length||room<=0)continue;
+      // One attention carrier at a time, as attentionSyncOps: later generations
+      // wait there behind it.
+      if(!facts.length||room<=0||(await this.store.outboxStates(["queued","waiting"],dev.address)).some(r=>r.recipient_fp===dev.fingerprint&&r.required_cap===wire.CapReadSyncV2))continue;
       const row=await carry({v:2,person:own.person,roster:own.hash,refs:[],marks:facts.map(f=>({...f.ref,state:f.state,rev:f.rev,writer:f.writer}))},wire.CapReadSyncV2);
       if(row)for(const f of facts){const k=this.attentionCopyKey(own.person,dev.fingerprint,f.ref);await this.groupRead(checks,"kv",k);ops.push({s:"kv",k,v:{key:k,rev:f.rev,writer:f.writer,state:f.state,id:row.id}});}
     }

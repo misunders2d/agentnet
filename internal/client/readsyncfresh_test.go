@@ -183,8 +183,8 @@ func TestFreshReadMarksBounded(t *testing.T) {
 		}
 	}
 	mark(freshReadLimit + 10)
-	if sealed, err := a.syncFreshReadMarks(); err != nil || !sealed {
-		t.Fatal(sealed, err)
+	if sealed, left, err := a.syncFreshReadMarks(); err != nil || !sealed || !left {
+		t.Fatal(sealed, left, err)
 	}
 	copied := func() int { return count(t, a, "read_mark_copies") }
 	if n := copied(); n != freshReadLimit {
@@ -194,8 +194,8 @@ func TestFreshReadMarksBounded(t *testing.T) {
 	if len(carriers) != freshReadLimit/protocol.MaxReadRefs || slices.Contains(carriers, "queued sync") {
 		t.Fatalf("carriers: %v", carriers)
 	}
-	if sealed, err := a.syncFreshReadMarks(); err != nil || sealed {
-		t.Fatalf("unchanged marks sent again: %v %v", sealed, err)
+	if sealed, left, err := a.syncFreshReadMarks(); err != nil || sealed || left {
+		t.Fatalf("unchanged marks sent again: %v %v %v", sealed, left, err)
 	}
 	// Live marks take no room from the other state copies.
 	if full, err := syncStateWindowFull(a.store.db, phone.Self()); err != nil || full {
@@ -209,12 +209,10 @@ func TestFreshReadMarksBounded(t *testing.T) {
 		t.Fatal(err)
 	}
 	mark(1)
-	if sealed, err := a.syncFreshReadMarks(); err != nil || sealed {
-		t.Fatalf("full live window: %v %v", sealed, err)
-	}
-	if a.convWork.take()&convHistory == 0 {
-		t.Fatal("a mark that did not fit left upkeep nothing to do")
-	}
+	a.convWork.take()
+	a.wakeFreshReads()
+	a.postFreshReads() // as the push run's kick
+	eventually(t, "upkeep told of a mark that did not fit", func() bool { return a.convWork.take()&convHistory != 0 })
 	if _, err := a.syncReadMarks(); err != nil {
 		t.Fatal(err)
 	}
@@ -223,12 +221,43 @@ func TestFreshReadMarksBounded(t *testing.T) {
 	}
 }
 
+// A mark another own device sent never goes out again as this device's own,
+// also when it lands while a pass runs; and a mark made here is never taken for
+// a received one whose transaction did not commit, though it gets its rowid.
+func TestFreshReadMarksReceivedMeanwhile(t *testing.T) {
+	var f freshReads
+	rows, err := f.rows(4)
+	if err != nil || rows.top != 4 {
+		t.Fatal(rows, err)
+	}
+	f.done(4)
+	f.wasReceived([]int64{5, 6})
+	f.notReceived([]int64{5})
+	if rows, err = f.rows(6); err != nil || rows.after != 4 || rows.received != "[6]" {
+		t.Fatalf("%+v %v", rows, err)
+	}
+	for name, s := range idleStores(t) {
+		var last int64
+		for range 2 {
+			res, err := s.db.Exec(`INSERT INTO read_marks(owner,conv,fingerprint,lid) VALUES('p','','f',?)`, protocol.NewID())
+			if err != nil {
+				t.Fatal(err)
+			}
+			last, _ = res.LastInsertId()
+		}
+		var n int
+		if err := s.db.QueryRow(`SELECT count(*) FROM (`+freshReadMarksPending+`)`, "p", false, "fp", "self", "p", "fp", last-2, last-1, "[]", 9).Scan(&n); err != nil || n != 1 {
+			t.Fatalf("%s: a pass up to the first of two rows saw %d: %v", name, n, err)
+		}
+	}
+}
+
 // Looking for fresh marks reads the new rows alone, never every mark of this
 // person: it runs on each read.
 func TestFreshReadMarksPlan(t *testing.T) {
 	for name, s := range idleStores(t) {
-		plan := queryPlan(t, s.db.reads, recordedQuery{freshReadMarksPending, []any{"p", false, "fp", "self", "p", "fp", 5, "[]", protocol.MaxReadRefs}})
-		if !strings.Contains(plan, "SEARCH r USING INTEGER PRIMARY KEY (rowid>?)") {
+		plan := queryPlan(t, s.db.reads, recordedQuery{freshReadMarksPending, []any{"p", false, "fp", "self", "p", "fp", 5, 9, "[]", protocol.MaxReadRefs}})
+		if !strings.Contains(plan, "SEARCH r USING INTEGER PRIMARY KEY (rowid>? AND rowid<?)") {
 			t.Errorf("%s: %s", name, plan)
 		}
 	}

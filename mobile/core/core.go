@@ -27,7 +27,7 @@ type Session struct {
 	live              *ui.Live
 	listener          Listener
 	content           func(uint64, uint64)
-	opens             *openMarks // the owning App's; nil without one
+	changed           func(content bool) // the owning App's openMarks; nil without one
 	contentGeneration uint64
 	notify            func(client.NativeNotification)
 	notifications     []client.NativeNotification
@@ -141,18 +141,15 @@ func (s *Session) events(ctx context.Context) {
 		}
 		revision, changed := s.a.ViewChanges()
 		hook, currentGeneration := s.content, s.contentGeneration
-		notify, notifications, opens := s.notify, s.notifications, s.opens
+		notify, notifications, note := s.notify, s.notifications, s.changed
 		restored := s.restoredNotices
 		s.notifications = nil
 		s.restoredNotices = nil
 		s.mu.Unlock()
 		// Startup imports precede new displays; they never replace a notice
 		// already emitted by this Session, or recreate a user-dismissed note.
-		if opens != nil {
-			opens.connection(func() bool { return s.a.MemberView().Current })
-			if content != revision.Content {
-				opens.note("content", 0)
-			}
+		if note != nil {
+			note(content != revision.Content)
 		}
 		s.importNotices(restored)
 		if hook != nil && len(restored) > 0 {

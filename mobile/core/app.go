@@ -189,6 +189,7 @@ func (a *App) Close() {
 	_ = a.server.Close()
 	<-a.done
 	a.requests.Wait()
+	a.opens.stop()
 	a.join.Lock()
 	defer a.join.Unlock()
 	a.lifecycle.Lock()

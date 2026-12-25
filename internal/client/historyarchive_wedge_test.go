@@ -104,7 +104,17 @@ func TestHistoryArchiveFailingPartDoesNotBlockLater(t *testing.T) {
 	if n := count(t, phone, "history_receipts WHERE id='"+parts[1].ID+"'"); n != 1 {
 		t.Fatal("the part behind it was not acknowledged")
 	}
-	if _, err := phone.store.db.Exec(`DROP TRIGGER test_poison`); err != nil {
+	// A part whose end cannot be saved waits for the next wake too: this one
+	// returns, and does not import it over and over.
+	if _, err := phone.store.db.Exec(`DROP TRIGGER test_poison; CREATE TRIGGER test_unsaved BEFORE UPDATE OF done ON history_archive_jobs
+		WHEN NEW.done=1 BEGIN SELECT RAISE(ABORT,'end not saved'); END`); err != nil {
+		t.Fatal(err)
+	}
+	wake()
+	if done, failure := job(parts[0].ID); done || !strings.Contains(failure, "end not saved") {
+		t.Fatalf("part with an unsaved end: done %v, error %q", done, failure)
+	}
+	if _, err := phone.store.db.Exec(`DROP TRIGGER test_unsaved`); err != nil {
 		t.Fatal(err)
 	}
 	wake()
