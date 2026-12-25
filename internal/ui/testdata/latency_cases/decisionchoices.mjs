@@ -51,6 +51,7 @@ host.api=async(path,body)=>{
  }
  const decision=path==='/api/act'&&['accept','decline','resolve'].includes(body?.do);
  if(!decision&&!['/api/dm/guest/decide','/api/dm/agent/decide'].includes(path))return decisionAPI(path,body);
+ body=JSON.parse(JSON.stringify(body)); // what is sent: an unset field is not
  const write=decisionWrites.get(body?.id||body?.pid);
  assert(write?.path===path&&!write.done&&Object.keys(body).length===Object.keys(write.request).length&&
   Object.entries(write.request).every(([key,value])=>body[key]===value),'exact decision, no standing grant');

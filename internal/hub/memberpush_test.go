@@ -58,20 +58,7 @@ func TestStreamSkipsUnchangedMemberList(t *testing.T) {
 		t.Helper()
 		return nextEvent(t, h, bob, "", events)
 	}
-	// after reads up to message id; it must come next when nothing is
-	// expected before it.
-	after := func(what string, expect ...string) {
-		t.Helper()
-		id := sendMessage(t, h, alice, bob)
-		for _, name := range expect {
-			if e := next(); e.name != name {
-				t.Fatalf("%s: %s %s, want %s", what, e.name, e.data, name)
-			}
-		}
-		if e := next(); e.name != "message" || envelopeID(t, e.data) != id {
-			t.Fatalf("%s: %s %s, want the message", what, e.name, e.data)
-		}
-	}
+	after := func(what string, expect ...string) { t.Helper(); messageAnd(t, h, alice, bob, next, what, expect...) }
 	for e := next(); e.name != "groups"; e = next() { // the lists sent on connect
 	}
 	after("connected")
@@ -114,28 +101,7 @@ func TestSessionStartAndEndSendMembersAgain(t *testing.T) {
 		t.Helper()
 		return nextEvent(t, h, bob, "", events)
 	}
-	after := func(what string, expect ...string) {
-		t.Helper()
-		id := sendMessage(t, h, alice, bob)
-		// A session change can occur after the stream's generation check but
-		// before its pending-message query. Both must arrive; only members
-		// before teams is ordered, not those updates before the new message.
-		message, changed := false, 0
-		for !message || changed < len(expect) {
-			e := next()
-			if e.name == "message" {
-				if message || envelopeID(t, e.data) != id {
-					t.Fatalf("%s: unexpected or repeated message", what)
-				}
-				message = true
-				continue
-			}
-			if changed >= len(expect) || e.name != expect[changed] {
-				t.Fatalf("%s: unexpected %s event (refresh %d of %d)", what, e.name, changed, len(expect))
-			}
-			changed++
-		}
-	}
+	after := func(what string, expect ...string) { t.Helper(); messageAnd(t, h, alice, bob, next, what, expect...) }
 	for e := next(); e.name != "groups"; e = next() { // the lists sent on connect
 	}
 	old, updated := testAd(alice), testAd(alice)
@@ -154,6 +120,32 @@ func TestSessionStartAndEndSendMembersAgain(t *testing.T) {
 		t.Fatalf("live sessions %v", ids)
 	}
 	after("nothing changed since")
+}
+
+// messageAnd sends a message from one device to the other, whose stream next
+// reads: it must bring that message once and the expected refreshes in their
+// order, and nothing else before the last of them.
+func messageAnd(t *testing.T, h *Hub, from, to member, next func() pushEvent, what string, expect ...string) {
+	t.Helper()
+	id := sendMessage(t, h, from, to)
+	// A session change can occur after the stream's generation check but
+	// before its pending-message query. Both must arrive; only members
+	// before teams is ordered, not those updates before the new message.
+	message, changed := false, 0
+	for !message || changed < len(expect) {
+		e := next()
+		if e.name == "message" {
+			if message || envelopeID(t, e.data) != id {
+				t.Fatalf("%s: unexpected or repeated message", what)
+			}
+			message = true
+			continue
+		}
+		if changed >= len(expect) || e.name != expect[changed] {
+			t.Fatalf("%s: unexpected %s event (refresh %d of %d)", what, e.name, changed, len(expect))
+		}
+		changed++
+	}
 }
 
 // nextEvent is the next event of m's stream other than a ping, which it
