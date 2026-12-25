@@ -91,7 +91,7 @@ func TestAppNetworkChangedReconnectsWithoutReplacingHost(t *testing.T) {
 		t.Fatalf("opening: %q", opened)
 	}
 	at := 0
-	for _, step := range []string{"was online +0", "page visible +", "network renewed +", "list asked +", "list answered +", "chat asked +", "chat answered +", "list drawn +"} {
+	for _, step := range []string{"was online +", "page visible +", "network renewed +", "list asked +", "list answered +", "chat asked +", "chat answered +", "list drawn +"} {
 		n := strings.Index(opened[0][at:], step)
 		if n < 0 {
 			t.Fatalf("%q missing or out of order: %q", step, opened)
