@@ -17,7 +17,13 @@ const places = [
   ['list'], ['group'], ['dm'], ['empty'], ['list', 'Agents'], ['list', 'Requests'], ['list', 'Settings'],
   ...['Appearance', 'Notifications', 'Permissions', 'Your devices', 'Coding agents', 'Workspaces', 'Storage', 'People lists', 'About'].map(s => ['list', 'Settings', s]),
 ];
-const settle = 260;
+// A screen has settled when nothing in it changed for a moment: a busy machine
+// takes longer to draw than a fixed wait allows.
+const settled = page => page.evaluate(() => new Promise(done => {
+  const root = document.querySelector('#skin').shadowRoot, quiet = 260, end = performance.now() + 5000; let last = performance.now();
+  const seen = new MutationObserver(() => { last = performance.now(); }); seen.observe(root, { subtree: true, childList: true, attributes: true, characterData: true });
+  const look = () => { const now = performance.now(); if (now - last >= quiet || now > end) { seen.disconnect(); done(); } else setTimeout(look, 30); }; setTimeout(look, quiet);
+}));
 
 (async () => {
   const world = await start();
@@ -37,15 +43,16 @@ const settle = 260;
     return [...new Set(out)];
   }, chat);
   const press = async (page, name, touch) => {
-    const at = await page.evaluate(name => {
+    const find = () => page.evaluate(name => {
       const root = document.querySelector('#skin').shadowRoot, says = el => (el.getAttribute('aria-label') || el.textContent).replace(/\d+:\d\d [AP]M/g, '').replace(/\s+/g, ' ').trim();
       const all = [...root.querySelectorAll('button,[role=tab],[role^=menuitem],[role=switch],summary,a[href]')].filter(el => el.getBoundingClientRect().width);
       const el = all.find(el => says(el) === name) || all.find(el => says(el).startsWith(name)); if (!el) return null;
       el.scrollIntoView({ block: 'nearest' }); const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2];
     }, name);
+    let at = await find(); for (let i = 0; !at && i < 50; i++) { await page.waitForTimeout(100); at = await find(); }
     if (!at) return false;
     if (touch) await page.touchscreen.tap(...at); else await page.mouse.click(...at);
-    await page.waitForTimeout(settle); return true;
+    await settled(page); return true;
   };
 
   const jobs = [];
@@ -57,7 +64,7 @@ const settle = 260;
       const context = await browsers[size].newContext({ viewport: touch ? { width: 390, height: 844 } : { width: 1280, height: 860 }, hasTouch: touch, isMobile: touch, reducedMotion: 'reduce', serviceWorkers: 'block' });
       try {
         const page = await context.newPage(), errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('dialog', d => d.dismiss());
-        await page.goto(`${world.origin}/?skin=${skin}&theme=${theme}&open=${place[0]}`); await page.waitForFunction('window.ready'); await page.waitForTimeout(settle);
+        await page.goto(`${world.origin}/?skin=${skin}&theme=${theme}&open=${place[0]}`); await page.waitForFunction('window.ready'); await settled(page);
         let there = true, before = [];
         for (const step of [...place.slice(1), ...(name ? [name] : [])]) { if (there && !name) before = before.concat(await names(page)); there = there && await press(page, step, touch); }
         if (!there) { missing.add(`${size} ${skin}: ${at}`); continue; }
