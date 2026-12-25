@@ -1,6 +1,8 @@
 package client
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -103,5 +105,44 @@ func TestLateJoinerLearnsAgentsFromEveryPage(t *testing.T) {
 			p, e := dave.Participation(pid)
 			return e == nil && p.Member && p.Claimable()
 		})
+	}
+	// The same page lost twice: two copies of the other one never stand for it.
+	next, err := w.alice.GroupContext(conv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payloads, err := groupDeliveryPayloads(w.alice.store.db, next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	present := func() bool {
+		t.Helper()
+		ok, e := w.alice.groupHistoryBatchPresent(w.alice.store.db, dave.Self(), next, payloads)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return ok
+	}
+	if !present() {
+		t.Fatal("the sent pages are not recognised")
+	}
+	lost := sha256.Sum256(payloads[len(payloads)-1].raw)
+	for attempt := range 2 {
+		if _, err = w.alice.store.db.Exec(`UPDATE outbox SET state='expired' WHERE recipient=? AND id IN (SELECT message_id FROM sent_attachments WHERE sha256=?)`, dave.Address, hex.EncodeToString(lost[:])); err != nil {
+			t.Fatal(err)
+		}
+		if present() {
+			t.Fatalf("attempt %d: a lost page counts as sent", attempt)
+		}
+		again, e := w.alice.groupDeliveryTo(tctx(t), next, payloads, dave.Self())
+		if e != nil {
+			t.Fatal(e)
+		}
+		if e = w.alice.store.addConvOutbox(again, envelope.Inner{}, nil, ""); e != nil {
+			t.Fatal(e)
+		}
+		if !present() {
+			t.Fatalf("attempt %d: the pages sent again are not recognised", attempt)
+		}
 	}
 }
