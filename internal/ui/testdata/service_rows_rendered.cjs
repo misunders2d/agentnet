@@ -27,7 +27,7 @@ const host={platform:'daemon',workspace:{id:'service-rows',state:'enrolled'},lis
  if(p.startsWith('/api/dm?'))return structuredClone(group);
  if(p.startsWith('/api/agents'))return {agents:[]};if(p.startsWith('/api/typing'))return {typists:[]};return {};
 }};
-const store=new Store(host);window.fixture={store};
+const store=new Store(host);window.fixture={store,arrive(){group.seq++;group.messages.push({id:'late',lid:'late',from:self.address,dir:'out',kind:'event',event:kinds[2][1],event_type:'dismiss',event_by:'You',pid:'two',at:at(30)});return store.refreshOpen();}};
 await store.start();await store.openChat({kind:'dm',id:'group-one'});
 createRoot(app).render(<OwnedContext.Provider value={{root,app,portals}}><StoreContext.Provider value={store}><div style={{height:'100vh',display:'flex',flexDirection:'column'}}><Conversation o={{kind:'dm',id:'group-one'}}/></div></StoreContext.Provider></OwnedContext.Provider>);
 `;
@@ -81,6 +81,10 @@ const server=http.createServer((req,res)=>{const [skin,file]=req.url.slice(1).sp
   if(process.env.AGENTNET_SERVICE_ROWS_EVIDENCE)await page.screenshot({path:process.env.AGENTNET_SERVICE_ROWS_EVIDENCE+'-'+skin+'-sheet-'+width+'.png'});
   await page.keyboard.press('Escape');await page.getByRole('dialog').waitFor({state:'hidden'});
   await line.click();assert.equal(await records.count(),0,'a second press folds it again');
+  // Someone leaves while the last line is open: the same line grows and stays open.
+  await rows.nth(1).getByRole('button').first().click();const before=await rows.nth(1).locator('[data-event-record]').count();
+  await page.evaluate(()=>window.fixture.arrive());await page.waitForFunction(()=>document.querySelector('[data-message-ids$=" late"]'));
+  assert.equal(await rows.count(),2,'the newcomer joins the last line');assert.equal(await rows.nth(1).locator('[data-event-record]').count(),before+1,'open details stay open and show the new record');
   assert.deepEqual(errors,[]);reports.push({skin,width,row:box.height});await page.close();
  }
  console.log(JSON.stringify({ok:true,reports,scope:'a run of participation records is one quiet line; each record in full and what it saw open by mouse and keyboard'}));
