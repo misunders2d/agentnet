@@ -70,6 +70,9 @@ const cases = [
       assert(await cancel.isEnabled());
       const enabled = await colors(cancel);
       assert(enabled.contrast >= 4.5, `${config.name} enabled text contrast ${enabled.contrast}`);
+      // Chromium pairs ButtonFace with ButtonText; the app's WebKitGTK does not (white on light grey in
+      // the dark scheme). Buttons sit on the tray's own Canvas, the pair every engine keeps readable.
+      assert.equal(enabled.background, await tray.evaluate(node => getComputedStyle(node).backgroundColor), 'buttons use the tray palette, not system button colours');
       await cancel.hover();
       const hover = await colors(cancel);
       assert(hover.contrast >= 4.5, `${config.name} hover text contrast ${hover.contrast}`);
