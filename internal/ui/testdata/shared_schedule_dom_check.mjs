@@ -63,7 +63,8 @@ function fixture(options={}){
    const row=rows.get(body.id);assert(row);assert.equal(body.rev,row.rev);
    if(conflict){conflict=false;row.rev++;throw Error('PRIVATE remote revision');}
    if(url.pathname.endsWith('/edit'))Object.assign(row,body);
-   else row.state=url.pathname.endsWith('/cancel')?'cancelled':'sent';row.rev++;return structuredClone(row);
+   else if(url.pathname.endsWith('/cancel'))row.state='cancelled';else Object.assign(row,{state:'sent',detail:''}); // a sent row's detail is the host's words
+   row.rev++;return structuredClone(row);
   }
   throw Error('UNAUTHORIZED ROUTE '+path);
  };
@@ -194,8 +195,8 @@ try{
  }
  {
   const f=fixture({platform:'android'});assert(!f.button('Schedule…').disabled);assert(words(f.root).includes('Android'));await f.click('Schedule…');assert(f.button('Schedule message').disabled);assert.equal(count(f,'/api/schedule/create'),0);f.stop();checks++;
-  const text=fixture({platform:'android',noFiles:true});await text.click('Schedule…');assert(words(text.root).includes('Background limits can delay sending.'));text.stop();checks++;
-  const browser=fixture({platform:'browser',noFiles:true});await browser.click('Schedule…');assert(words(browser.root).includes('Keep this page open and online to send.'));await browser.click('Scheduled messages');assert.equal(count(browser,'/api/schedules?'),1);await browser.click('Schedule message');assert.equal(count(browser,'/api/schedule/audience?'),2);browser.stop();checks++;
+  const text=fixture({platform:'android',noFiles:true});await text.click('Schedule…');assert(words(text.root).includes('The server sends it on time, even if your devices are off.'));text.stop();checks++;
+  const browser=fixture({platform:'browser',noFiles:true});await browser.click('Schedule…');assert(words(browser.root).includes('The server sends it on time, even if your devices are off.'));await browser.click('Scheduled messages');assert.equal(count(browser,'/api/schedules?'),1);await browser.click('Schedule message');assert.equal(count(browser,'/api/schedule/audience?'),2);browser.stop();checks++;
  }
  // Empty/whitespace drafts enter the list; file-only drafts still enter creation.
  {
@@ -250,13 +251,13 @@ try{
  }
  // Active-first list, read-only history and unknown states retained; pushes keep disclosure choice.
  {
-  const rs=new Map(['sent','cancelled','dispatching','needs_review','pending','future_state'].map((s,i)=>{const r=row(s,(i+1).toString().repeat(32));if(s==='needs_review')r.detail='No device of the other person can receive this message now. Review the schedule.';return[r.id,r];})),f=fixture({rows:rs});await f.click('Scheduled messages');
+  const rs=new Map(['sent','cancelled','dispatching','needs_review','pending','future_state'].map((s,i)=>{const r=row(s,(i+1).toString().repeat(32));if(s==='needs_review')r.detail='No device of the other person can receive this message now. Review the schedule.';if(s==='sent')r.detail='';return[r.id,r];})),f=fixture({rows:rs});await f.click('Scheduled messages');
   const articles=visibleArticles(f);assert.equal(articles.length,4);assert.equal(articles[0].getAttribute('aria-label'),'Scheduled message: Preparing to send');assert.equal(all(articles[0]).filter(n=>n.tagName==='BUTTON').length,0);assert.equal(articles[3].getAttribute('aria-label'),'Scheduled message: Unavailable');assert.equal(all(f.root).filter(n=>n.textContent==='Edit schedule').length,2);assert(!words(f.root).includes('PRIVATE'));assert(words(f.root).includes('No device of the other person can receive this message now.'),'stopped row says why (MEL-908)');
   assert.equal(f.button('Show history').textContent,'Show history (2)');assert.equal(f.button('Show history').getAttribute('aria-expanded'),'false');
   for(const article of all(f.root).filter(n=>n.tagName==='ARTICLE')){
    const recipients=all(article).find(n=>n.tagName==='DETAILS');assert(recipients);assert(!recipients.open);assert.equal(recipients.children[0].tagName,'SUMMARY');assert.equal(recipients.children[0].textContent,'Recipients');assert(words(recipients).includes('approved-person'));assert(words(article).includes('kept.txt'));assert(words(article).includes('Invoice review'));assert(!words(article).includes('Topic: topic'));assert(!article.children.some(n=>n.textContent.includes('saved timezone')));
   }
-  assert.equal(all(f.root).filter(n=>n.textContent.startsWith('On this device · Local timezone: ')).length,1);
+  assert.equal(all(f.root).filter(n=>n.textContent.startsWith('Local timezone: ')).length,1);
   await f.click('Show history');assert.equal(visibleArticles(f).length,6);assert.equal(f.button('Hide history').getAttribute('aria-expanded'),'true');
   const history=all(f.root).find(n=>n.getAttribute('aria-label')==='Schedule history');assert.equal(all(history).filter(n=>n.tagName==='BUTTON').length,0);assert(words(history).includes('Queued to send'));assert(!words(history).includes('Delivered'));
   const before=count(f,'/api/schedules?');f.push();await tick();assert.equal(count(f,'/api/schedules?'),before+1);assert.equal(f.button('Hide history').getAttribute('aria-expanded'),'true');assert.equal(visibleArticles(f).length,6);
@@ -266,7 +267,21 @@ try{
  }
  // All-terminal records are history, never current work; toggle does not issue commands.
  {
-  const r=row('cancelled'),f=fixture({rows:new Map([[r.id,r]])});await f.controller.openList();assert.equal(visibleArticles(f).length,0);assert(words(f.root).includes('No scheduled messages pending here on this device.'));assert.equal(f.button('Show history').textContent,'Show history (1)');const before=f.calls.length;await f.click('Show history');assert.equal(visibleArticles(f).length,1);await f.click('Hide history');assert.equal(f.calls.length,before);assert.equal(f.rows.size,1);f.stop();checks++;
+  const r=row('cancelled'),f=fixture({rows:new Map([[r.id,r]])});await f.controller.openList();assert.equal(visibleArticles(f).length,0);assert(words(f.root).includes('No scheduled messages here.'));assert.equal(f.button('Show history').textContent,'Show history (1)');const before=f.calls.length;await f.click('Show history');assert.equal(visibleArticles(f).length,1);await f.click('Hide history');assert.equal(f.calls.length,before);assert.equal(f.rows.size,1);f.stop();checks++;
+ }
+ // Where each waiting message is; an unconfirmed cancel stays listed, and one
+ // that came too late is said, not passed off as cancelled.
+ for(const outbox of [undefined,{}]){
+  const place=[['server','Pending','even if your devices are off'],['device','Only on this device','must be on and online'],['saving','Not saved to the server yet','An earlier version can still be sent'],['cancelling','Cancelling…','can still be sent']];
+  const rs=new Map(place.map(([sync],i)=>{const r={...row(sync==='cancelling'?'cancelled':'pending',(i+1).toString().repeat(32)),sync,body:'at '+sync};return[r.id,r];})),f=fixture({rows:rs,...(outbox&&{outbox})});
+  if(outbox)await f.controller.openOutbox();else await f.controller.openList();
+  const shown=visibleArticles(f);assert.equal(shown.length,4);
+  for(const [i,[,label,detail]]of place.entries()){assert(words(shown[i]).includes(label),label);if(!outbox)assert(words(shown[i]).includes(detail),detail);}
+  if(!outbox)assert.equal(all(shown[3]).filter(n=>n.tagName==='BUTTON').length,0,'a cancel under way offers nothing more');
+  const late=rs.get('4'.repeat(32));Object.assign(late,{state:'sent',detail:'It was sent before the last change reached the server.'});delete late.sync;f.push();await tick();
+  assert(all(f.root).some(n=>n.getAttribute('role')==='status'&&n.textContent===late.detail),'a late cancel is said');
+  rs.get('1'.repeat(32)).due=new Date(Date.now()-1000).toISOString();f.push();await tick();assert(words(visibleArticles(f)[0]).includes('Sending…'));
+  f.stop();checks++;
  }
  // Saved timezone is progressive only when different; the list names local time once.
  {
