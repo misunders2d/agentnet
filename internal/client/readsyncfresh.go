@@ -20,7 +20,9 @@ import (
 //
 // Everything else stays with upkeep on the background lane (syncReadMarks): a
 // newly linked device's backlog, marks another own device sent here (their
-// writer sends them to everyone itself), and what does not fit below.
+// writer sends them to everyone itself), and what does not fit below. A
+// message kept unread on purpose has no age here, so such marks this device
+// wrote may include older ones, at most one carrier of them at a time.
 const (
 	freshReadLimit  = 16 * protocol.MaxReadRefs // the newest marks one pass looks at
 	freshReadWindow = 200                       // unacknowledged live carriers per device

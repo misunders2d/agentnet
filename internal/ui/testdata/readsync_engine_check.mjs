@@ -144,6 +144,20 @@ rows=(await added()).slice(2);
 check(rows.length===1&&!rows[0].fresh_live&&backgroundCopy(rows[0]),'a mark not made here stays in the background');
 for(const r of rows)known.add(r.id);
 
+// A background turn that reads the marks just as one is made leaves it to the
+// live lane.
+{
+const before=new Set((await carriers()).map(r=>r.id)),ref={conv,fingerprint:b.fp,lid:wire.newID()},key=a.readMarkKey(a.me.person,ref),prefix=a.store.prefix;
+a.store.prefix=async(...args)=>{
+  if(args[1].startsWith('read-mark/')){a.store.prefix=prefix;await a.store.write([{s:'kv',k:key,v:{owner:a.me.person,ref}}]);a.sendFreshReads([key]);}
+  return prefix(...args);
+};
+await a.syncReadMarks();await a.freshReadRun;await a.syncReadMarks();
+rows=(await carriers()).filter(r=>!before.has(r.id));
+check(rows.length===1&&rows[0].fresh_live,'a mark made during a background turn is sent once');
+for(const r of rows)known.add(r.id);
+}
+
 const live=Array.from({length:200},()=>wire.newID());
 await a.store.write(live.map(id=>({s:'outbox',k:id,v:{id,to:p.address,recipient_fp:p.fp,sub:wire.SubReadSync,fresh_live:true,state:'custody',at:1,body:'{}'}})));
 for(const id of live)known.add(id);
