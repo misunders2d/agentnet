@@ -74,6 +74,7 @@ fn main() {
     #[cfg(target_os = "linux")]
     let installation = {
         linux::configure_media();
+        linux::configure_zones();
         install_appimage()
     };
     let autostart = std::env::args().any(|a| a == AUTOSTART_ARG);
