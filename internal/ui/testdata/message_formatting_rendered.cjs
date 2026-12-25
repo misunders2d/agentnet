@@ -281,7 +281,7 @@ const operations = [
         const replyMenu = received.locator('[data-message-bubble]').first();
         if (!phone && await replyMenu.count()) {
           await replyMenu.click({button: 'right'});
-          await page.getByRole('dialog').getByRole('button', {name: 'Reply', exact: true}).click();
+          await page.getByRole('menuitem', {name: 'Reply', exact: true}).click();
           const chip = page.getByRole('button', {name: 'Cancel reply'});
           await chip.waitFor();
           assert(!String(await chip.evaluate(el => el.parentElement.textContent)).includes('outer'));
@@ -355,7 +355,7 @@ const operations = [
       assert.equal(await field.inputValue(), 's', 'sync leaves typed text intact');
       if (phone && !base) {
         await received.locator('[data-message-bubble]').first().click({button: 'right'});
-        await page.getByRole('dialog').getByRole('button', {name: 'Reply', exact: true}).tap();
+        await page.getByRole('menuitem', {name: 'Reply', exact: true}).click();
       }
       const body = '**sent formatting** ||private outgoing||';
       await field.fill(body);
@@ -372,7 +372,7 @@ const operations = [
       if (!base) assert.equal(await row.getByText('private outgoing', {exact: false}).count(), 0);
       if (!phone || !base) {
         await row.locator('[data-message-bubble]').first().click({button: 'right'});
-        await page.getByRole('dialog').getByRole('button', {name: 'Edit', exact: true}).click();
+        await page.getByRole('menuitem', {name: 'Edit', exact: true}).click();
         const editor = page.getByRole('textbox', {name: 'New text'});
         assert.equal(await editor.inputValue(), body);
         const updated = '^^edit exact^^';

@@ -95,7 +95,7 @@ const origin = new URL(target).origin;
         formattingLabel: ratio(frame.querySelector('button[aria-label=Formatting] span')),
         incoming: ratio(root.querySelector('[data-from=person] ' + bubble + ' p')),
         outgoing: ratio(root.querySelector('[data-from=me] ' + bubble + ' p')),
-        timestamp: ratio(root.querySelector(bubble + ' time')),
+        timestamp: ratio(root.querySelector('[data-part=timeline] [data-part=message] time')),
       };
       if (!touch) {
         text.chatTitle = ratio(root.querySelector('[aria-current=true] [data-part=chat-title]'));
@@ -169,10 +169,10 @@ const origin = new URL(target).origin;
       s = await state(fresh.page);
       assert.deepEqual([s.skin, s.saved], ['office', null], view.tag + ' fresh reload');
       // MEL-823: no empty side gutters on a laptop; the phone is unchanged.
-      // Long bubbles stop at 34rem, about 68 characters at 16px (design fixes 2026-12-04).
+      // Long text stops at 40rem, about 75 characters at 16px (owner, 2026-12-25).
       const col = await column(fresh.page);
       assert.equal(col.timeline, col.pane, view.tag + ' Office message column fills its pane ' + JSON.stringify(col));
-      assertBubbleWidths(col, view.touch ? 245 : 536, view.touch ? 318 : 544, view.tag);
+      assertBubbleWidths(col, view.touch ? 245 : 632, view.touch ? 318 : 640, view.tag);
       if (!view.touch) {
         for (const bubble of await fresh.page.locator('[data-part=bubble]').filter({ hasText: 'Это длинное сообщение' }).all()) {
           await bubble.hover();
@@ -231,7 +231,7 @@ const origin = new URL(target).origin;
       const big = await open({ width: 1920, height: 1080, scheme: "dark" });
       const col = await column(big.page);
       assert.deepEqual([col.timeline, col.left], [1040, Math.round((col.pane - 1040) / 2)], 'Office on 1920 ' + JSON.stringify(col));
-      assertBubbleWidths(col, 536, 544, 'Office 1920');
+      assertBubbleWidths(col, 632, 640, 'Office 1920');
       await checkComposer(big.page, false);
       lines.push('desk-dark Office contrast ' + JSON.stringify(await checkContrast(big.page, false)));
       if (shots) await big.page.locator('[data-part=composer-field]').screenshot({ path: path.join(shots, 'office-composer-desk-dark.png') });

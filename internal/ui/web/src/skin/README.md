@@ -81,6 +81,8 @@ a contract: AgentNet keeps them on the same elements, and
 | `message-rail-time` | The card's sent date and time (`<time datetime>`) beside the sender |
 | `message` | One message (`data-from`: me, person, agent) |
 | `bubble` | Its bubble |
+| `message-face` | From `lg`: the author's picture at the top of a message; it stays in view while a long message scrolls |
+| `message-tools` | From `lg`: the small bar (react, reply, "…") on the top right corner of the message under the mouse or focus |
 | `youtube-preview` | A YouTube link's preview in a message: title, thumbnail, Play |
 | `typing` | Who is typing |
 | `composer` | The message box |
@@ -122,11 +124,20 @@ out keeps Comic's look:
   background (Office draws it a shade darker than the conversation).
 - `--an-timeline-max` (default `800px`): the widest the message column
   grows before it is centred with space on both sides.
-- `--an-bubble-max` (default `70%`, from `lg`): the widest a message is, as
-  a share of that column. Keep a readable line (about 68 characters at
-  16px): Office caps it at `34rem` with a 1040px column, so a laptop's
-  conversation has no empty side gutters.
+- `--an-bubble-max` (default `40rem`, from `lg`): the widest a message's
+  text is. Keep a readable line (at most about 80 characters at 16px). A
+  message with a table or code uses the whole column; its text still stops
+  here.
 
+
+A tag in a message carries `data-tag`: `you` (the reader: a solid
+`--an-agent-ink` highlight with `--an-canvas` text), `person` (accent text
+like a link), `agent` and `guest` (accent text on a light chip). All four must
+stay readable on every bubble (`--an-mine`, `--an-theirs`, `--an-agent`).
+
+From `lg` every message starts at the left, the reader's own too, so
+`--an-mine` must differ clearly from `--an-theirs` and `--an-canvas`. Below
+`lg` and on phones the reader's own messages stay on the right.
 
 The list column's width (`--an-list-width`) belongs to the person: they drag
 or key the `list-resize` separator, and AgentNet keeps it between 240 and

@@ -334,7 +334,7 @@ async function openEditFor(page, mid, mobile) {
     await page.locator("[data-status-popup]").first().waitFor({ state: "detached" });
     const bubble = row.locator("[data-message-bubble]");
     await bubble.click({ button: "right" });
-    await page.getByRole("button", { name: "Edit" }).click();
+    await page.getByRole("menuitem", { name: "Edit" }).click();
   } else {
     await row.hover();
     await row.getByRole("button", { name: "More actions" }).click();

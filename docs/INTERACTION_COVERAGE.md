@@ -9098,3 +9098,30 @@ next connection or arrival. Whether this is what held up the phone is unproven.
 
 The phone's 20 seconds are not fixed: `mobile/core/openmarks.go` times each
 opening by step names alone, so the next occurrence says which step took them.
+
+## Message layout, tags and the message menu (owner, 2026-12-25)
+
+The owner found messages too narrow and tall, the message bar an
+afterthought, a right-click opening a large window, and tags hard to see.
+Reference: Telegram Desktop at `ee5819bf3913f9e61cb4135c07bb37f58798711e`:
+the wide-window chat layout (`AdaptiveChatWide`: every message on the left,
+with the author's picture), `st::msgMaxWidth`, and one compact context menu
+with reactions on top for the right mouse button. Slack: name and time in the
+first line, a small bar on the message's corner, time in the gutter for
+following messages.
+
+From 1024px (`useWide`, window width with hysteresis, so a side panel never
+flips it), in every chat kind and skin:
+
+| Interaction | Local result |
+|---|---|
+| Read | All messages on the left with picture, name and time on top; the picture stays in view along a long message. Own messages differ by colour. Text stops at `--an-bubble-max` (40rem); a message with a table or code uses the whole column |
+| Point at a message | Small bar on its top right corner, beside a narrow bubble; a following message shows its time in the left gutter |
+| "…" and right-click | The same small menu: quick reactions, More reactions, Quote (with selected text), Reply, then the other actions. Right-click opens it at the pointer |
+| Latest | Arrow button at the bottom right, with the count of new messages |
+
+A narrower window and phones keep own messages on the right and the sheet on
+long-press. A narrow window with a mouse gets the same right-click menu; its
+"•••" shows on the message under the mouse. Device names and short codes under
+a message moved to Details.
+

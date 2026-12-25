@@ -1548,7 +1548,7 @@ try {
   {await menu();assert(!item('Make a topic'),'Make a topic replaced by Move to topic…');const one=item('Move to topic…');assert(!!one===!!move,'direct move offered exactly where the selection move is');
    if(one?.getAttribute('role')==='menuitem'){
     const fine=matchMedia('(pointer: fine) and (not (any-pointer: coarse))').matches;
-    assert(parseFloat(getComputedStyle(one).minHeight)===(fine?36:44),'overflow menu uses compact rows only for fine pointers');
+    assert(parseFloat(getComputedStyle(one).minHeight)===(fine?32:44),'overflow menu uses compact rows only for fine pointers');
    }
    if(one){await measure('message.move-one-open',()=>one.click(),()=>visibleText('Move selected messages')&&visibleText('1 message selected'),'single-message move review visible');await settled();assert(!item('Stop selecting'),'single-message move never enters selection mode');const sheetOne=[...scope().querySelectorAll('[role="dialog"]')].find(d=>d.textContent.includes('Move selected messages'));assert(sheetOne.textContent.includes('Edited exact action target'),'single move lost exact original');
     await measure('message.move-one-cancel',()=>[...sheetOne.querySelectorAll('button')].find(b=>label(b)==='Cancel').click(),()=>sheetOne.hasAttribute('data-ending-style')||!sheetOne.isConnected,'single move cancelled without applying',()=>!sheetOne.isConnected);await settled();}}
@@ -1707,7 +1707,7 @@ try {
  // The paragraph owns the quote range. The time remains outside a quote,
  // and a sent message still carries its separate delivery status.
  const plain=findRow(view.messages[0].id)?.querySelector('p[data-quote-root]');
- const clock=plain?.querySelector(':scope > time[data-quote-skip]');
+ const clock=plain?.querySelector(':scope > time[data-quote-skip]')||[...findRow(view.messages[0].id).querySelectorAll('time')].find(t=>!t.closest('[data-quote-root]')); // from lg the time stands beside the name
  assert(plain?.textContent.includes(view.messages[0].body)&&clock?.dateTime===view.messages[0].at&&clock.textContent&&clock.title,'plain incoming text or its compact, non-quoted time was lost');
  assert(findRow(view.messages[1].id)?.querySelector('[data-quote-skip] .sr-only')?.textContent.includes('Delivered'),'sent message lost its delivery status');
  // Ordinary messages and batches keep the same available width and natural
@@ -1917,7 +1917,7 @@ try {
   const sheet=title=>[...scope().querySelectorAll('[role="dialog"],[role="alertdialog"]')].find(e=>shown(e)&&!e.closest('[data-ending-style]')&&[...e.querySelectorAll('h1,h2,h3')].some(h=>h.textContent===title));
   // Right-click the requested bubble. Only its own row's context handler
   // for that exact browser event can qualify, never a hover or a sibling.
-  const sheetAction=name=>[...scope().querySelectorAll('[role="dialog"]')].filter(shown).map(d=>control(name,d)).find(Boolean);
+  const sheetAction=name=>[...scope().querySelectorAll('[role="dialog"],[data-message-menu]')].filter(shown).map(d=>control(name,d)).find(Boolean);
   const contextMenu=(id,bubble,expected,description)=>measure(id,
    ()=>bubble.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true})),
    expected,description,expected,{context:bubble});

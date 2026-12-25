@@ -39,7 +39,8 @@ async function run(browser, w, h) {
   await asked.waitFor({ timeout: 10000 });
   await p.waitForTimeout(700); // the pane settles
   await shot('pixel-thread');
-  assert.ok(await p.getByText('You · from Pixel').count() >= 2, name + ': "You · from Pixel" on what was typed on the phone');
+  // Which of your own devices wrote it is in Details, not over every message (owner, 2026-12-25).
+  assert.equal(await p.getByText('You · from Pixel').count(), 0, name + ': no device line over your own messages');
   assert.equal(await asked.getAttribute('data-from'), 'me', name + ': the phone\'s question is on your side');
   if (w < 600) await p.getByRole('button', { name: /^Back to chats/ }).first().click();
   await p.waitForSelector('section[aria-label="Chats"]', { timeout: 10000 });

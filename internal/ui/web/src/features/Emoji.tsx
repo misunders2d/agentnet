@@ -361,12 +361,14 @@ function ToneRow({ tone, onChoose }: { tone: SkinTone; onChoose: (t: SkinTone) =
 
 const quick = ["👍", "❤️", "😂", "🎉", "🙏", "👀"];
 
+export const quickReactions = () => reactionChoices(quick);
+
 /** QuickReactions: six frequent reactions, with everyday choices as fallback.
  *  `chosen` are the ones this person already added (pressed). */
 export function QuickReactions({ onPick, onMore, chosen = [] }: { onPick: (emoji: string) => void; onMore: () => void; chosen?: string[] }) {
   return (
     <div role="group" aria-label="React" className="inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-2xl bg-surface p-1 stroke">
-      {reactionChoices(quick).map((e) => {
+      {quickReactions().map((e) => {
         const on = chosen.includes(e);
         return (
           <button key={e} type="button" onClick={() => onPick(e)} aria-pressed={on} aria-label={"React " + e}

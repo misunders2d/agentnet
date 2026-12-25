@@ -528,7 +528,7 @@ window.__wk = {{
     ta.dispatchEvent(new Event('input', {{ bubbles: true, composed: true }}));
     await new Promise(r => requestAnimationFrame(r));
     const composerMs = +(performance.now() - t0).toFixed(1);
-    const latestBtn = [...shadow.querySelectorAll('button')].find(b => b.textContent?.includes('Latest'));
+    const latestBtn = [...shadow.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === 'Latest' || / new$/.test(b.getAttribute('aria-label') || ''));
     let latestMs = null;
     if (latestBtn) {{
       const t1 = performance.now();
