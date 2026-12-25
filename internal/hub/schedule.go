@@ -224,7 +224,7 @@ func (s *store) commitSchedule(caller, id string, c protocol.ScheduleCommit, rea
 	if err := dropHeld(tx, id, now, `NOT (rev=? AND author=?)`, rev, caller); err != nil {
 		return old, err
 	}
-	envs, err := heldEnvelopes(tx, id)
+	envs, err := heldEnvelopes(tx, id, rev, caller)
 	if err != nil {
 		return old, err
 	}
@@ -309,8 +309,10 @@ type heldEnvelope struct {
 	view                  bool
 }
 
-func heldEnvelopes(tx *sql.Tx, id string) ([]heldEnvelope, error) {
-	rows, err := tx.Query(`SELECT recipient,recipient_fp,recipient_person,lane,view,envelope FROM held_copies WHERE set_id=? ORDER BY staged_at,rowid`, id)
+// heldEnvelopes are the copies of exactly one revision by its author. Copies
+// staged for a change not committed yet are never part of it.
+func heldEnvelopes(tx *sql.Tx, id string, rev int64, author string) ([]heldEnvelope, error) {
+	rows, err := tx.Query(`SELECT recipient,recipient_fp,recipient_person,lane,view,envelope FROM held_copies WHERE set_id=? AND rev=? AND author=? ORDER BY staged_at,rowid`, id, rev, author)
 	if err != nil {
 		return nil, err
 	}
@@ -332,7 +334,7 @@ func heldEnvelopes(tx *sql.Tx, id string) ([]heldEnvelope, error) {
 }
 
 // settleHeld follows a device that left its person or the workspace. Copies
-// for it are erased at once. What it scheduled itself waits for another
+// for it, and its own unfinished ones, are erased at once. What it scheduled itself waits for another
 // device of its person to seal it again; a person with no device left has
 // nothing waiting any more.
 func settleHeld(tx *sql.Tx, address string, now time.Time) error {
@@ -340,6 +342,9 @@ func settleHeld(tx *sql.Tx, address string, now time.Time) error {
 		return err
 	}
 	if _, err := tx.Exec(`UPDATE held_copies SET envelope=x'' WHERE recipient=?`, address); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM held_copies WHERE author=? AND NOT EXISTS(SELECT 1 FROM held_sets h WHERE h.id=held_copies.set_id AND h.rev=held_copies.rev AND h.author=held_copies.author)`, address); err != nil {
 		return err
 	}
 	rows, err := tx.Query(`SELECT id,EXISTS(SELECT 1 FROM agents a WHERE a.person_id=h.person AND a.address<>? AND a.revoked_at IS NULL) FROM held_sets h WHERE h.state IN ('held','stale') AND (h.author=? OR h.person=(SELECT person_id FROM agents WHERE address=?))`, address, address, address)
@@ -501,7 +506,7 @@ func (s *store) tryRelease(id string, now time.Time) (out released, why string, 
 	if err != nil {
 		return out, "", err
 	}
-	envs, err := heldEnvelopes(tx, id)
+	envs, err := heldEnvelopes(tx, id, set.Rev, set.Author)
 	if err != nil {
 		return out, "", err
 	}

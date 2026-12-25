@@ -206,6 +206,35 @@ func TestScheduleChangedByAnotherDevice(t *testing.T) {
 	want(t, "after the cancel", w.delivered(t, w.bob), []string{"second", "from the laptop"})
 }
 
+// A change still being uploaded at the due time is not part of the message:
+// the committed revision goes out alone.
+func TestScheduleNeverReleasesAnUnfinishedChange(t *testing.T) {
+	w := newScheduleWorld(t)
+	id, due := protocol.NewID(), w.now.Add(time.Hour).Unix()
+	w.schedule(t, w.phone, w.laptop, id, 0, due, "committed")
+	for _, m := range []member{w.phone, w.laptop} {
+		if c, b := w.stage(t, m, id, 2, held(sealFor(t, m, w.bob, due, "unfinished"), false)); c != http.StatusNoContent {
+			t.Fatalf("stage: %d %s", c, b)
+		}
+	}
+	w.now = w.now.Add(time.Hour)
+	w.round(t)
+	want(t, "bob", w.delivered(t, w.bob), []string{"committed"})
+	want(t, "laptop", w.delivered(t, w.laptop), []string{"committed"})
+
+	id = protocol.NewID()
+	if c, b := w.stage(t, w.phone, id, 1, held(sealFor(t, w.phone, w.bob, due, "abandoned"), false)); c != http.StatusNoContent {
+		t.Fatalf("stage: %d %s", c, b)
+	}
+	if err := w.h.store.revoke(w.phone.addr); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := w.h.store.db.QueryRow(`SELECT count(*) FROM held_copies WHERE author=?`, w.phone.addr).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("a removed device's unfinished copies stay: %d %v", n, err)
+	}
+}
+
 // An answer lost on the way: the same copies and the same commit again
 // change nothing; an incomplete set is never held.
 func TestScheduleRetriesAndIncompleteSets(t *testing.T) {
