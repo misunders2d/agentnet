@@ -1,5 +1,52 @@
 # AgentNet Revival — Architectural Decision Records & Linear Roadmap
 
+## 2026-12-25 — a scheduled message is on every device and goes out with all of them off
+
+Status: designed, not built. The device-only behavior below stays in force until
+the release that ships this.
+
+Owner, 2026-12-25: "how the fuck is there no scheduled messages? I have scheduled
+a message from the phone, aren't they synced?" and "what if the phone is off when
+it's scheduled to go off?". He was offered three fixes (show and manage schedules
+on every device; the server holds the encrypted message and releases it on time,
+knowing only when; correct the laptop's clock) and answered "fix it". This
+replaces the rule that scheduled sending belongs to the scheduling device
+(October 16, MEL-637) and the sentence of October 15 that dispatch does not move
+between devices.
+
+Reference: WhatsApp's scheduled messages (November 2026) are encrypted and queued
+on its server, so they go out while the phone is off
+([9to5Google](https://9to5google.com/2026/11/25/whatsapp-officially-adds-scheduled-messages-and-the-rollout-is-scheduled-too/)).
+Signal queues on the device, which must be on; that is what AgentNet does today.
+From press reports; how WhatsApp treats a group that changed, or edits from
+another device, was not found.
+
+- **One sender: the relay.** The device seals the ordinary per-device copies when
+  the message is scheduled and uploads them as one held set: schedule id,
+  revision, due time. At the due time the relay admits the set as ordinary
+  messages in one step. No device sends a schedule itself. Recipients recognise a
+  repeat only from the same device key, so two devices sending one schedule would
+  show it twice.
+- **Any own device changes it.** Edit, cancel and send now replace or drop the set
+  at its exact revision; the loser of a race sees the newer state. The relay
+  accepts this only from a current device of the same person.
+- **Every own device shows it.** Text and files reach the person's other verified
+  human devices as a private encrypted record, as reminders do.
+- **Never to someone removed.** The relay cannot read a group's members, but it
+  sees that a group's or person's record moved on. A set sealed before that is not
+  released. Any own device that is on seals it again for the current members; a
+  widened audience still needs review. Only when the chat changed and every own
+  device stayed off does it go out late.
+- **Offline while scheduling:** the device shows that the message is not on the
+  server yet, and uploads it when it connects.
+- **What the relay learns:** the due time, and which held copies belong together.
+  Never the text.
+
+To settle while building: a guest agent dismissed while every own device is off;
+schedules already saved by older versions; the held set's place in storage limits.
+Needs the relay and all clients (desktop, Android, browser), and the mixed-version
+and skins gates.
+
 ## 2026-12-24 — an agent's closing lines are read in any order
 
 A coworker saw `reaction: 👌` and `AGENTNET-RUNTIME: {"model":…}` in Claude's
