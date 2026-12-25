@@ -147,7 +147,7 @@ CREATE TABLE realm(
   CHECK ((initialized = 0 AND realm_id IS NULL) OR
          (initialized = 1 AND realm_id IS NOT NULL)));
 INSERT INTO realm(id, initialized) VALUES(1, 0);
-`, TeamSchema, driveStorageSchema, GroupHubSchema, agentCatalogSchema, receiptSchema, workspaceSchema, deviceAdminSchema, inviteHintsSchema, googleSchema, deviceAdminNoticeSchema, updateSchema, messageLaneSchema, revokedCustodyRepairSchema, groupInvitationFenceSchema, attachmentDriveSchema, storageQuotaSchema, groupAdminRequestSchema, attachmentAlertSchema, keptAttachmentsSchema}
+`, TeamSchema, driveStorageSchema, GroupHubSchema, agentCatalogSchema, receiptSchema, workspaceSchema, deviceAdminSchema, inviteHintsSchema, googleSchema, deviceAdminNoticeSchema, updateSchema, messageLaneSchema, revokedCustodyRepairSchema, groupInvitationFenceSchema, attachmentDriveSchema, storageQuotaSchema, groupAdminRequestSchema, attachmentAlertSchema, keptAttachmentsSchema, scheduleSchema}
 
 const messageLaneSchema = `
 ALTER TABLE messages ADD COLUMN lane TEXT NOT NULL DEFAULT 'live' CHECK (lane IN ('live','sync'));
@@ -651,7 +651,7 @@ func putMessageIn(tx *sql.Tx, env envelope.Envelope, canonical []byte, senderFP 
 	}
 	for _, b := range env.Blobs {
 		res, err := tx.Exec(`UPDATE blobs SET message_id = ? WHERE id = ? AND owner = ? AND recipient = ?
-			AND size = ? AND sha256 = ? AND state = ? AND message_id IS NULL`,
+			AND size = ? AND sha256 = ? AND state = ? AND message_id IS NULL AND held IS NULL`,
 			env.ID, b.ID, env.From, env.To, b.Size, b.SHA256, protocol.BlobStored)
 		if err != nil {
 			return "", err

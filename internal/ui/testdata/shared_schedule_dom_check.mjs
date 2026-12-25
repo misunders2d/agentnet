@@ -18,6 +18,7 @@ class Element extends Events {
  remove(){if(this.parentNode){this.parentNode.children=this.parentNode.children.filter(n=>n!==this);this.parentNode=null;}}
  setAttribute(k,v){this.attributes.set(k,String(v));}
  getAttribute(k){return this.attributes.get(k)??null;}
+ querySelector(s){return all(this).find(n=>n.getAttribute?.(s.slice(1,-1))!=null)||null;}
  click(){if(!this.disabled)this.fire('click');}
  showModal(){assert(this.isConnected);this.open=true;this.modalCalls=(this.modalCalls||0)+1;}
  close(){this.open=false;this.fire('close');}
@@ -63,7 +64,8 @@ function fixture(options={}){
    const row=rows.get(body.id);assert(row);assert.equal(body.rev,row.rev);
    if(conflict){conflict=false;row.rev++;throw Error('PRIVATE remote revision');}
    if(url.pathname.endsWith('/edit'))Object.assign(row,body);
-   else row.state=url.pathname.endsWith('/cancel')?'cancelled':'sent';row.rev++;return structuredClone(row);
+   else if(url.pathname.endsWith('/cancel'))row.state='cancelled';else Object.assign(row,{state:'sent',detail:''}); // a sent row's detail is the host's words
+   row.rev++;return structuredClone(row);
   }
   throw Error('UNAUTHORIZED ROUTE '+path);
  };
@@ -193,22 +195,21 @@ try{
   f.stop();checks++;
  }
  {
-  const f=fixture({platform:'android'});assert(!f.button('Schedule…').disabled);assert(words(f.root).includes('Android'));await f.click('Schedule…');assert(f.button('Schedule message').disabled);assert.equal(count(f,'/api/schedule/create'),0);f.stop();checks++;
-  const text=fixture({platform:'android',noFiles:true});await text.click('Schedule…');assert(words(text.root).includes('Background limits can delay sending.'));text.stop();checks++;
-  const browser=fixture({platform:'browser',noFiles:true});await browser.click('Schedule…');assert(words(browser.root).includes('Keep this page open and online to send.'));await browser.click('Scheduled messages');assert.equal(count(browser,'/api/schedules?'),1);await browser.click('Schedule message');assert.equal(count(browser,'/api/schedule/audience?'),2);browser.stop();checks++;
+  const f=fixture({platform:'android'});assert(!f.button('Schedule…').disabled);await f.click('Schedule…');await f.click('Save schedule');assert.deepEqual(f.stages,[f.file],'the phone gives its file along');assert.equal(count(f,'/api/schedule/create'),1);f.stop();checks++;
+  const text=fixture({platform:'android',noFiles:true});await text.click('Schedule…');assert(words(text.root).includes('Messages saved to the server go out on time, even if your devices are off.'));text.stop();checks++;
+  const browser=fixture({platform:'browser',noFiles:true});await browser.click('Schedule…');assert(words(browser.root).includes('Messages saved to the server go out on time, even if your devices are off.'));await browser.click('Scheduled messages');assert.equal(count(browser,'/api/schedules?'),1);await browser.click('Schedule message');assert.equal(count(browser,'/api/schedule/audience?'),2);browser.stop();checks++;
  }
  // Empty/whitespace drafts enter the list; file-only drafts still enter creation.
  {
   const empty=fixture({noFiles:true});empty.drafts.set(conv,{text:'  ',files:[]});await empty.click('Schedule…');assert.equal(count(empty,'/api/schedules?'),1);assert.equal(count(empty,'/api/schedule/audience?'),0);assert.equal(empty.captures,0);assert(!empty.button('Schedule message').disabled);empty.stop();checks++;
   const attached=fixture();attached.drafts.set(conv,{...attached.original,text:''});await attached.click('Schedule…');assert.equal(count(attached,'/api/schedule/audience?'),1);assert.equal(count(attached,'/api/schedules?'),0);assert.equal(attached.captures,1);attached.stop();checks++;
  }
- // A foreign in-memory attachment intent is also unavailable on Android even
- // when this skin's current draft is text-only (the original Files are retained).
+ // On Android too, another skin's save with a file is retried with that file.
  {
   const state={},host={platform:'android',workspace:{id:'android-original',handle:'h'},workspaces:{state:()=>state}},file=new File(['original'],'original.txt');
   const attempt=captureSchedule('d'.repeat(32),conv,'old file',{text:'old file',files:[{key:'original',name:file.name,size:file.size,file}]},new Date(Date.now()+3600000).toISOString(),'UTC',{persons:[],pids:[]});
   const ledger=scheduleSaves(host,()=>{},'foreign.skin');ledger.begin(conv,attempt);ledger.settle(conv,attempt.payload.id,'uncertain');ledger.dispose();
-  const f=fixture({host,state,noFiles:true});await f.click('Schedule message');assert(f.button('Retry same save').disabled);assert(words(f.root).includes('file bridge is qualified'));assert.equal(f.stages.length,0);assert.equal(count(f,'/api/schedule/create'),0);assert.equal(f.controller.blocking,true);f.stop();checks++;
+  const f=fixture({host,state,noFiles:true});await f.click('Schedule message');assert(!f.button('Retry same save').disabled);await f.click('Retry same save');assert.equal(f.stages.length,1);assert.equal(f.stages[0],file);assert.equal(count(f,'/api/schedule/create'),1);assert.equal(f.controller.blocking,false);f.stop();checks++;
  }
  // Existing cold token makes no request, permits self-reload, but blocks new ID.
  for(const found of [false,true]){
@@ -250,13 +251,13 @@ try{
  }
  // Active-first list, read-only history and unknown states retained; pushes keep disclosure choice.
  {
-  const rs=new Map(['sent','cancelled','dispatching','needs_review','pending','future_state'].map((s,i)=>{const r=row(s,(i+1).toString().repeat(32));if(s==='needs_review')r.detail='No device of the other person can receive this message now. Review the schedule.';return[r.id,r];})),f=fixture({rows:rs});await f.click('Scheduled messages');
+  const rs=new Map(['sent','cancelled','dispatching','needs_review','pending','future_state'].map((s,i)=>{const r=row(s,(i+1).toString().repeat(32));if(s==='needs_review')r.detail='No device of the other person can receive this message now. Review the schedule.';if(s==='sent')r.detail='';return[r.id,r];})),f=fixture({rows:rs});await f.click('Scheduled messages');
   const articles=visibleArticles(f);assert.equal(articles.length,4);assert.equal(articles[0].getAttribute('aria-label'),'Scheduled message: Preparing to send');assert.equal(all(articles[0]).filter(n=>n.tagName==='BUTTON').length,0);assert.equal(articles[3].getAttribute('aria-label'),'Scheduled message: Unavailable');assert.equal(all(f.root).filter(n=>n.textContent==='Edit schedule').length,2);assert(!words(f.root).includes('PRIVATE'));assert(words(f.root).includes('No device of the other person can receive this message now.'),'stopped row says why (MEL-908)');
   assert.equal(f.button('Show history').textContent,'Show history (2)');assert.equal(f.button('Show history').getAttribute('aria-expanded'),'false');
   for(const article of all(f.root).filter(n=>n.tagName==='ARTICLE')){
    const recipients=all(article).find(n=>n.tagName==='DETAILS');assert(recipients);assert(!recipients.open);assert.equal(recipients.children[0].tagName,'SUMMARY');assert.equal(recipients.children[0].textContent,'Recipients');assert(words(recipients).includes('approved-person'));assert(words(article).includes('kept.txt'));assert(words(article).includes('Invoice review'));assert(!words(article).includes('Topic: topic'));assert(!article.children.some(n=>n.textContent.includes('saved timezone')));
   }
-  assert.equal(all(f.root).filter(n=>n.textContent.startsWith('On this device · Local timezone: ')).length,1);
+  assert.equal(all(f.root).filter(n=>n.textContent.startsWith('Local timezone: ')).length,1);
   await f.click('Show history');assert.equal(visibleArticles(f).length,6);assert.equal(f.button('Hide history').getAttribute('aria-expanded'),'true');
   const history=all(f.root).find(n=>n.getAttribute('aria-label')==='Schedule history');assert.equal(all(history).filter(n=>n.tagName==='BUTTON').length,0);assert(words(history).includes('Queued to send'));assert(!words(history).includes('Delivered'));
   const before=count(f,'/api/schedules?');f.push();await tick();assert.equal(count(f,'/api/schedules?'),before+1);assert.equal(f.button('Hide history').getAttribute('aria-expanded'),'true');assert.equal(visibleArticles(f).length,6);
@@ -266,7 +267,39 @@ try{
  }
  // All-terminal records are history, never current work; toggle does not issue commands.
  {
-  const r=row('cancelled'),f=fixture({rows:new Map([[r.id,r]])});await f.controller.openList();assert.equal(visibleArticles(f).length,0);assert(words(f.root).includes('No scheduled messages pending here on this device.'));assert.equal(f.button('Show history').textContent,'Show history (1)');const before=f.calls.length;await f.click('Show history');assert.equal(visibleArticles(f).length,1);await f.click('Hide history');assert.equal(f.calls.length,before);assert.equal(f.rows.size,1);f.stop();checks++;
+  const r=row('cancelled'),f=fixture({rows:new Map([[r.id,r]])});await f.controller.openList();assert.equal(visibleArticles(f).length,0);assert(words(f.root).includes('No scheduled messages here.'));assert.equal(f.button('Show history').textContent,'Show history (1)');const before=f.calls.length;await f.click('Show history');assert.equal(visibleArticles(f).length,1);await f.click('Hide history');assert.equal(f.calls.length,before);assert.equal(f.rows.size,1);f.stop();checks++;
+ }
+ // Where each waiting message is; an unconfirmed cancel stays listed, and one
+ // that came too late is said, not passed off as cancelled.
+ for(const outbox of [undefined,{}]){
+  const place=[['server','Pending','even if your devices are off'],['device','Only on this device','must be on and online'],['saving','Not saved to the server yet','An earlier version can still be sent'],['cancelling','Cancelling…','can still be sent']];
+  const rs=new Map(place.map(([sync],i)=>{const r={...row(sync==='cancelling'?'cancelled':'pending',(i+1).toString().repeat(32)),sync,body:'at '+sync};return[r.id,r];})),f=fixture({rows:rs,...(outbox&&{outbox})});
+  if(outbox)await f.controller.openOutbox();else await f.controller.openList();
+  const shown=visibleArticles(f);assert.equal(shown.length,4);
+  for(const [i,[,label,detail]]of place.entries()){assert(words(shown[i]).includes(label),label);if(!outbox)assert(words(shown[i]).includes(detail),detail);}
+  if(!outbox)assert.equal(all(shown[3]).filter(n=>n.tagName==='BUTTON').length,0,'a cancel under way offers nothing more');
+  const late=rs.get('4'.repeat(32));Object.assign(late,{state:'sent',detail:'It was sent before the last change reached the server.'});delete late.sync;f.push();await tick();
+  assert(all(f.root).some(n=>n.getAttribute('role')==='status'&&n.textContent===late.detail),'a late cancel is said');
+  rs.get('1'.repeat(32)).due=new Date(Date.now()-1000).toISOString();f.push();await tick();assert(words(visibleArticles(f)[0]).includes('Sending…'));
+  f.stop();checks++;
+  // The cancel was already too late when the list was first read after it: said all the same.
+  const q=row('pending','5'.repeat(32));q.sync='server';const g=fixture({rows:new Map([[q.id,q]]),...(outbox&&{outbox})}),api=g.host.api;
+  g.host.api=async(path,body)=>{if(path!=='/api/schedule/cancel')return api(path,body);Object.assign(q,{state:'sent',detail:'It went out before the cancel reached the server.'});delete q.sync;return{...q,state:'cancelled',sync:'cancelling',detail:''};};
+  if(outbox){await g.controller.openOutbox();all(visibleArticles(g)[0]).find(n=>n.tagName==='BUTTON').click();await tick();}else await g.controller.openList();
+  await g.click('Cancel schedule');await tick();
+  assert(all(g.root).some(n=>n.getAttribute('role')==='status'&&n.textContent===q.detail),'a cancel too late before the first refresh is said');g.stop();checks++;
+  // One failed question does not lose that answer: the next list asks again.
+  const lost=row('pending','6'.repeat(32));lost.sync='cancelling';const h=fixture({rows:new Map([[lost.id,lost]]),...(outbox&&{outbox})}),ask=h.host.api;let down=true;
+  h.host.api=async(path,body)=>{if(down&&path.startsWith('/api/schedules?id='))throw Error('offline');return ask(path,body);};
+  if(outbox)await h.controller.openOutbox();else await h.controller.openList();
+  Object.assign(lost,{state:'sent',detail:'It went out before the cancel reached the server.'});delete lost.sync;const said=()=>all(h.root).some(n=>n.getAttribute('role')==='status'&&n.textContent===lost.detail);
+  h.push();await tick();assert(!said());down=false;h.push();await tick();assert(said(),'a late cancel is said once its answer can be read');
+  const asked=count(h,'/api/schedules?id=');h.push();await tick();assert.equal(count(h,'/api/schedules?id='),asked,'and is not asked for again');h.stop();checks++;
+  if(outbox){ // Open details follow the message: once it is saved, the advice for an unsaved one goes.
+   const r=row('pending','7'.repeat(32));r.sync='saving';const d=fixture({rows:new Map([[r.id,r]]),outbox});await d.controller.openOutbox();all(visibleArticles(d)[0]).find(n=>n.tagName==='BUTTON').click();await tick();
+   const note=()=>d.root.querySelector('[data-schedule-note]');
+   assert(note().textContent.includes('An earlier version can still be sent'));r.sync='server';d.push();await tick();assert(!words(d.root).includes('An earlier version can still be sent'),'old advice goes');assert(note().textContent.includes('even if your devices are off'));d.stop();checks++;
+  }
  }
  // Saved timezone is progressive only when different; the list names local time once.
  {

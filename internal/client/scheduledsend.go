@@ -99,7 +99,7 @@ type ScheduledFile struct {
 	Name   string `json:"name"`
 }
 
-// ScheduledSend belongs only to this device. Due is an absolute UTC instant;
+// ScheduledSend is one schedule as this device shows it. Due is an absolute UTC instant;
 // Timezone is display context. Sent means durably queued, never delivered.
 type ScheduledSend struct {
 	ID       string            `json:"id"`
@@ -115,7 +115,9 @@ type ScheduledSend struct {
 	Audience ScheduledAudience `json:"audience"`
 	Files    []ScheduledFile   `json:"files"`
 	Detail   string            `json:"detail,omitempty"`
-	Ask      *ScheduledAsk     `json:"-"` // a queued ask's exact intent (queuedsend.go)
+	// Sync says where a waiting schedule is (ScheduleOnRelay and the others).
+	Sync string        `json:"sync,omitempty"`
+	Ask  *ScheduledAsk `json:"-"` // a queued ask's exact intent (queuedsend.go)
 	// An immediate row is one accepted ordinary send on its way (queuedsend.go):
 	// never listed as a schedule. Diagnostic is the technical cause behind Detail.
 	Immediate   bool      `json:"-"`
@@ -124,6 +126,11 @@ type ScheduledSend struct {
 	rebuilt     bool      // went to a grown audience once (scheduledAudienceRecord)
 	receiveAsMe bool      // preserve the explicit local human reply binding
 	newTopic    *bool     // whether an immediate draft asked to open a topic
+	heldRev     int64     // the relay's side of it (heldschedule.go)
+	heldState   string
+	heldAuthor  string
+	tried       int64
+	unsynced    bool
 }
 
 // Files are consumed while saving, never saved as filesystem paths. On edit,
@@ -145,13 +152,13 @@ type ScheduledSendInput struct {
 	ask       *ScheduledAsk
 }
 
-const scheduledCols = `id,conv,topic,body,reply_to,quote,due_at,timezone,rev,state,audience,files,detail,immediate,diagnostic,created_at`
+const scheduledCols = `id,conv,topic,body,reply_to,quote,due_at,timezone,rev,state,audience,files,detail,immediate,diagnostic,created_at,held_rev,held_state,held_author,tried,unsynced`
 
 func scanScheduled(row interface{ Scan(...any) error }) (ScheduledSend, error) {
 	var s ScheduledSend
 	var due, created int64
 	var audience, files string
-	err := row.Scan(&s.ID, &s.Conv, &s.Topic, &s.Body, &s.ReplyTo, &s.Quote, &due, &s.Timezone, &s.Rev, &s.State, &audience, &files, &s.Detail, &s.Immediate, &s.Diagnostic, &created)
+	err := row.Scan(&s.ID, &s.Conv, &s.Topic, &s.Body, &s.ReplyTo, &s.Quote, &due, &s.Timezone, &s.Rev, &s.State, &audience, &files, &s.Detail, &s.Immediate, &s.Diagnostic, &created, &s.heldRev, &s.heldState, &s.heldAuthor, &s.tried, &s.unsynced)
 	if err != nil {
 		return s, err
 	}
@@ -163,7 +170,24 @@ func scanScheduled(row interface{ Scan(...any) error }) (ScheduledSend, error) {
 		s.receiveAsMe, s.newTopic = stored.ReceiveAsMe, stored.NewTopic
 		err = json.Unmarshal([]byte(files), &s.Files)
 	}
+	s.Sync = s.where()
 	return s, err
+}
+
+// where a waiting schedule is, for the person.
+func (s ScheduledSend) where() string {
+	given := s.heldRev > 0 || s.tried > 0
+	switch {
+	case s.Immediate || s.State == ScheduledSent || s.State == ScheduledCancelled && !(given && s.unsynced):
+		return ""
+	case s.State == ScheduledCancelled:
+		return ScheduleCancelling
+	case !given:
+		return ScheduleOnDevice
+	case s.unsynced || s.tried > 0 || s.heldState != protocol.ScheduleHeld:
+		return ScheduleSaving
+	}
+	return ScheduleOnRelay
 }
 func (a *Agent) ScheduledSend(id string) (ScheduledSend, bool, error) {
 	s, err := scanScheduled(a.store.db.QueryRow(`SELECT `+scheduledCols+` FROM scheduled_sends WHERE id=?`, id))
@@ -173,7 +197,7 @@ func (a *Agent) ScheduledSend(id string) (ScheduledSend, bool, error) {
 	return s, err == nil, err
 }
 func (a *Agent) ScheduledSends(all bool) ([]ScheduledSend, error) {
-	rows, err := a.store.db.Query(`SELECT `+scheduledCols+` FROM scheduled_sends WHERE immediate=0 AND (? OR state IN ('pending','dispatching','needs_review')) ORDER BY due_at,id`, all)
+	rows, err := a.store.db.Query(`SELECT `+scheduledCols+` FROM scheduled_sends WHERE immediate=0 AND (? OR state IN ('pending','dispatching','needs_review') OR state='cancelled' AND unsynced=1 AND NOT (`+heldLocal+`)) ORDER BY due_at,id`, all)
 	if err != nil {
 		return nil, err
 	}
@@ -303,7 +327,7 @@ func (a *Agent) keepScheduledFiles(files []OutgoingFile) ([]ScheduledFile, error
 	}
 	return out, nil
 }
-func (a *Agent) prepareScheduled(in ScheduledSendInput, keep []ScheduledFile) (ScheduledSend, error) {
+func (a *Agent) prepareScheduled(in ScheduledSendInput, old ScheduledSend) (ScheduledSend, error) {
 	now := time.Now()
 	if !in.immediate && (!in.Due.After(now) || in.Due.Sub(now) > maxReminderAhead) {
 		return ScheduledSend{}, errors.New("choose a future time within ten years")
@@ -332,13 +356,13 @@ func (a *Agent) prepareScheduled(in ScheduledSendInput, keep []ScheduledFile) (S
 	if len(in.Body) > protocol.MaxBody {
 		return ScheduledSend{}, errors.New("message is too long")
 	}
-	files := keep
+	files := old.Files
 	if in.Files != nil {
 		files, err = a.keepScheduledFiles(in.Files)
 		if err != nil {
 			return ScheduledSend{}, err
 		}
-	} else if len(files) > 0 {
+	} else if len(files) > 0 && (old.heldRev == 0 || old.heldAuthor == a.Address) { // another device's are on the relay, and may still be on their way here
 		// Rescheduling retains bytes, not just old descriptors. An edit must
 		// not report saved against content that disappeared since creation.
 		dir := filepath.Join(a.home, "opened")
@@ -585,7 +609,7 @@ func (a *Agent) saveScheduled(id string, rev int64, in ScheduledSendInput) (Sche
 			return old, ErrScheduledStale
 		}
 	}
-	s, err := a.prepareScheduled(in, old.Files)
+	s, err := a.prepareScheduled(in, old)
 	if err != nil {
 		return s, err
 	}
@@ -637,7 +661,7 @@ func (a *Agent) saveScheduled(id string, rev int64, in ScheduledSendInput) (Sche
 		s.ID = id
 		s.Rev = rev + 1
 		var result sql.Result
-		result, err = a.store.db.Exec(`UPDATE scheduled_sends SET conv=?,topic=?,body=?,reply_to=?,quote=?,due_at=?,timezone=?,rev=rev+1,state='pending',audience=?,files=?,detail='',diagnostic='',updated_at=? WHERE id=? AND rev=? AND state IN ('pending','needs_review')`, s.Conv, s.Topic, s.Body, s.ReplyTo, s.Quote, s.Due.UnixNano(), s.Timezone, audience, string(files), now, id, rev)
+		result, err = a.store.db.Exec(`UPDATE scheduled_sends SET conv=?,topic=?,body=?,reply_to=?,quote=?,due_at=?,timezone=?,rev=rev+1,state='pending',audience=?,files=?,detail='',diagnostic='',unsynced=1,updated_at=? WHERE id=? AND rev=? AND state IN ('pending','needs_review')`, s.Conv, s.Topic, s.Body, s.ReplyTo, s.Quote, s.Due.UnixNano(), s.Timezone, audience, string(files), now, id, rev)
 		if err == nil {
 			n, _ := result.RowsAffected()
 			if n != 1 {
@@ -648,11 +672,16 @@ func (a *Agent) saveScheduled(id string, rev int64, in ScheduledSendInput) (Sche
 	if err = a.store.done(err); err != nil {
 		return ScheduledSend{}, err
 	}
+	if !in.immediate {
+		a.held.wake() // a failure of another schedule does not hold this one back
+	}
 	notifyDaemon(a.home)
+	s.heldRev, s.heldState, s.heldAuthor, s.tried, s.unsynced = old.heldRev, old.heldState, old.heldAuthor, old.tried, true
+	s.Sync = s.where()
 	return s, nil
 }
 func (a *Agent) CancelScheduledSend(id string, rev int64) (ScheduledSend, error) {
-	result, err := a.store.db.Exec(`UPDATE scheduled_sends SET state='cancelled',rev=rev+1,detail='',diagnostic='',updated_at=? WHERE id=? AND rev=? AND state IN ('pending','needs_review')`, time.Now().UnixNano(), id, rev)
+	result, err := a.store.db.Exec(`UPDATE scheduled_sends SET state='cancelled',rev=rev+1,detail='',diagnostic='',unsynced=1,updated_at=? WHERE id=? AND rev=? AND state IN ('pending','needs_review')`, time.Now().UnixNano(), id, rev)
 	if err != nil {
 		return ScheduledSend{}, err
 	}
@@ -661,11 +690,15 @@ func (a *Agent) CancelScheduledSend(id string, rev int64) (ScheduledSend, error)
 		return ScheduledSend{}, ErrScheduledStale
 	}
 	a.store.changed()
+	a.held.wake()
 	notifyDaemon(a.home)
 	s, _, err := a.ScheduledSend(id)
 	return s, err
 }
 func (a *Agent) SendScheduledNow(ctx context.Context, id string, rev int64) (ScheduledSend, error) {
+	if s, held, err := a.sendHeldNow(id, rev); held || err != nil {
+		return s, err
+	}
 	// Own the dispatch before making it due or waking the daemon. Otherwise
 	// another dispatcher can consume the attempt and its error before this
 	// caller reaches dispatchScheduled.
@@ -674,17 +707,38 @@ func (a *Agent) SendScheduledNow(ctx context.Context, id string, rev int64) (Sch
 		return ScheduledSend{}, err
 	}
 	defer release()
-	result, err := a.store.db.Exec(`UPDATE scheduled_sends SET state='pending',due_at=?,rev=rev+1,detail='',diagnostic='',updated_at=? WHERE id=? AND rev=? AND state IN ('pending','needs_review')`, time.Now().UnixNano(), time.Now().UnixNano(), id, rev)
+	result, err := a.store.db.Exec(`UPDATE scheduled_sends SET state='pending',due_at=?,rev=rev+1,detail='',diagnostic='',unsynced=1,updated_at=? WHERE id=? AND rev=? AND state IN ('pending','needs_review') AND `+heldLocal, time.Now().UnixNano(), time.Now().UnixNano(), id, rev)
 	if err != nil {
 		return ScheduledSend{}, err
 	}
 	n, _ := result.RowsAffected()
 	if n != 1 {
+		if s, held, err := a.sendHeldNow(id, rev); held || err != nil { // given to the relay just now
+			return s, err
+		}
 		return ScheduledSend{}, ErrScheduledStale
 	}
 	a.store.changed()
 	notifyDaemon(a.home)
 	return a.dispatchScheduledLocked(ctx, id, nil)
+}
+
+// sendHeldNow moves a schedule the relay may hold to now. Only the relay sends
+// it, so of two devices pressing Send now or Cancel one wins there.
+func (a *Agent) sendHeldNow(id string, rev int64) (s ScheduledSend, held bool, err error) {
+	now := time.Now().UnixNano()
+	result, err := a.store.db.Exec(`UPDATE scheduled_sends SET state='pending',due_at=?,rev=rev+1,detail='',diagnostic='',unsynced=1,updated_at=? WHERE id=? AND rev=? AND immediate=0 AND state IN ('pending','needs_review') AND NOT (`+heldLocal+`)`, now, now, id, rev)
+	if err != nil {
+		return s, false, err
+	}
+	if n, _ := result.RowsAffected(); n != 1 {
+		return s, false, nil
+	}
+	a.store.changed()
+	a.held.wake()
+	notifyDaemon(a.home)
+	s, _, err = a.ScheduledSend(id)
+	return s, true, err
 }
 func scheduledWithin(current, approved ScheduledAudience) bool {
 	if current.AuthorPID != approved.AuthorPID {
@@ -703,9 +757,34 @@ func scheduledWithin(current, approved ScheduledAudience) bool {
 	return true
 }
 func (a *Agent) scheduledCommit(s ScheduledSend) beforeConvStore {
+	guard := a.scheduledGuard(s)
 	return func(tx *sql.Tx, copies []outCopy, local envelope.Inner) error {
 		if !s.Immediate && time.Now().Before(s.Due) {
 			return errScheduledEarly
+		}
+		if err := guard(tx, copies, local); err != nil {
+			return err
+		}
+		result, err := tx.Exec(`UPDATE scheduled_sends SET state='sent',detail='',diagnostic='',updated_at=? WHERE id=? AND rev=? AND state='dispatching' AND conv=? AND topic=? AND due_at=? AND (immediate=1 OR due_at<=? AND `+heldLocal+`)`, time.Now().UnixNano(), s.ID, s.Rev, s.Conv, s.Topic, s.Due.UnixNano(), time.Now().UnixNano())
+		if err != nil {
+			return err
+		}
+		n, _ := result.RowsAffected()
+		if n != 1 {
+			return ErrScheduledStale
+		}
+		return nil
+	}
+}
+
+// scheduledGuard: these copies are s, unchanged, for its approved audience.
+func (a *Agent) scheduledGuard(s ScheduledSend) beforeConvStore {
+	return func(tx *sql.Tx, copies []outCopy, local envelope.Inner) error {
+		var same bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM scheduled_sends WHERE id=? AND rev=? AND state IN ('pending','dispatching'))`, s.ID, s.Rev).Scan(&same); err != nil {
+			return err
+		} else if !same {
+			return ErrScheduledStale
 		}
 		current, m, err := a.scheduledAudience(tx, s.Conv, s.Topic)
 		if err != nil {
@@ -778,14 +857,6 @@ func (a *Agent) scheduledCommit(s ScheduledSend) beforeConvStore {
 				return ErrScheduledAudience
 			}
 		}
-		result, err := tx.Exec(`UPDATE scheduled_sends SET state='sent',detail='',diagnostic='',updated_at=? WHERE id=? AND rev=? AND state='dispatching' AND conv=? AND topic=? AND due_at=? AND (immediate=1 OR due_at<=?)`, time.Now().UnixNano(), s.ID, s.Rev, s.Conv, s.Topic, s.Due.UnixNano(), time.Now().UnixNano())
-		if err != nil {
-			return err
-		}
-		n, _ := result.RowsAffected()
-		if n != 1 {
-			return ErrScheduledStale
-		}
 		return nil
 	}
 }
@@ -817,6 +888,9 @@ func (a *Agent) dispatchScheduledLocked(ctx context.Context, id string, stored *
 	if ctx.Err() != nil {
 		return s, ctx.Err()
 	}
+	if !s.Immediate && (s.heldRev > 0 || s.tried > 0) {
+		return s, nil // the relay may hold it: only the relay sends it (heldschedule.go)
+	}
 	if !s.Immediate && time.Now().Before(s.Due) {
 		return s, errScheduledEarly
 	}
@@ -833,7 +907,7 @@ func (a *Agent) dispatchScheduledLocked(ctx context.Context, id string, stored *
 		return s, err
 	}
 	if s.State == ScheduledPending {
-		result, e := a.store.db.Exec(`UPDATE scheduled_sends SET state='dispatching',rev=rev+1,updated_at=? WHERE id=? AND rev=? AND state='pending' AND (immediate=1 OR due_at<=?)`, time.Now().UnixNano(), id, s.Rev, time.Now().UnixNano())
+		result, e := a.store.db.Exec(`UPDATE scheduled_sends SET state='dispatching',rev=rev+1,updated_at=? WHERE id=? AND rev=? AND state='pending' AND (immediate=1 OR due_at<=? AND `+heldLocal+`)`, time.Now().UnixNano(), id, s.Rev, time.Now().UnixNano())
 		if e != nil {
 			return s, e
 		}
@@ -857,22 +931,12 @@ func (a *Agent) dispatchScheduledLocked(ctx context.Context, id string, stored *
 	if !scheduledWithin(current, s.Audience) {
 		return a.settleDispatch(s, ErrScheduledAudience)
 	}
-	dir := filepath.Join(a.home, "opened")
-	if err = secfile.EnsureDir(dir); err != nil {
+	files, cleanup, err := a.openScheduledFiles(s)
+	defer cleanup()
+	if errors.Is(err, errScheduledStorage) {
 		return fail(ScheduledPending, "Waiting for local attachment storage.", err)
-	}
-	var files []OutgoingFile
-	defer func() {
-		for _, f := range files {
-			os.Remove(f.Path)
-		}
-	}()
-	for _, f := range s.Files {
-		path, e := a.openKept(dir, f.SHA256, f.Size)
-		if e != nil {
-			return fail(ScheduledNeedsReview, "An attachment is unavailable or changed. Review the schedule.", e)
-		}
-		files = append(files, OutgoingFile{Path: path, Name: f.Name})
+	} else if err != nil {
+		return fail(ScheduledNeedsReview, "An attachment is unavailable or changed. Review the schedule.", err)
 	}
 	if s.Immediate && s.Ask == nil {
 		if state, detail, cause := a.queuedParentReady(s); state != "" {
@@ -880,10 +944,7 @@ func (a *Agent) dispatchScheduledLocked(ctx context.Context, id string, stored *
 		}
 	}
 	dispatchCtx := context.WithValue(WithQueuedSend(ctx, s.ID), scheduledDispatchKey{}, s.ID)
-	msg := ConvOutgoing{Kind: envelope.KindMessage, Origin: envelope.OriginUI, Body: s.Body, Topic: s.Topic, ReplyTo: s.ReplyTo, Quote: s.Quote, PID: s.Audience.AuthorPID, Files: files}
-	if s.receiveAsMe {
-		msg.ReplyReceiver = &ReplyReceiver{Kind: "human"}
-	}
+	msg := a.scheduledOutgoing(s, files)
 	if ask := s.Ask; ask != nil {
 		// Current authority decides each attempt; a changed host or agent is the
 		// person's to review, never a silent retarget.
@@ -920,6 +981,38 @@ func (a *Agent) dispatchScheduledLocked(ctx context.Context, id string, stored *
 		*stored = sent
 	}
 	return a.settleDispatch(s, err)
+}
+
+var errScheduledStorage = errors.New("local attachment storage is unavailable")
+
+// openScheduledFiles decrypts s's kept files for one attempt; cleanup removes
+// them again, whatever happened.
+func (a *Agent) openScheduledFiles(s ScheduledSend) (files []OutgoingFile, cleanup func(), err error) {
+	cleanup = func() {
+		for _, f := range files {
+			os.Remove(f.Path)
+		}
+	}
+	dir := filepath.Join(a.home, "opened")
+	if err = secfile.EnsureDir(dir); err != nil {
+		return nil, cleanup, errors.Join(errScheduledStorage, err)
+	}
+	for _, f := range s.Files {
+		path, err := a.openKept(dir, f.SHA256, f.Size)
+		if err != nil {
+			return files, cleanup, err
+		}
+		files = append(files, OutgoingFile{Path: path, Name: f.Name})
+	}
+	return files, cleanup, nil
+}
+
+func (a *Agent) scheduledOutgoing(s ScheduledSend, files []OutgoingFile) ConvOutgoing {
+	msg := ConvOutgoing{Kind: envelope.KindMessage, Origin: envelope.OriginUI, Body: s.Body, Topic: s.Topic, ReplyTo: s.ReplyTo, Quote: s.Quote, PID: s.Audience.AuthorPID, Files: files}
+	if s.receiveAsMe {
+		msg.ReplyReceiver = &ReplyReceiver{Kind: "human"}
+	}
+	return msg
 }
 
 // settleDispatch records how storing s went: sent, waiting or stopped.
@@ -1023,7 +1116,7 @@ func scheduledWait(err error) bool {
 // scheduledDue is called by the existing reminder loop. Overdue schedules that
 // cannot plan wait for a real Changed/wake, never a hot overdue wall timer.
 func (a *Agent) scheduledDue(ctx context.Context, now time.Time) (time.Time, error) {
-	rows, err := a.store.db.Query(`SELECT id FROM scheduled_sends WHERE immediate=0 AND state IN ('pending','dispatching') AND due_at<=? ORDER BY due_at,id`, now.UnixNano())
+	rows, err := a.store.db.Query(`SELECT id FROM scheduled_sends WHERE immediate=0 AND state IN ('pending','dispatching') AND due_at<=? AND `+heldLocal+` ORDER BY due_at,id`, now.UnixNano())
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -1048,7 +1141,7 @@ func (a *Agent) scheduledDue(ctx context.Context, now time.Time) (time.Time, err
 		_, _ = a.dispatchScheduled(ctx, id)
 	}
 	var next sql.NullInt64
-	err = a.store.db.QueryRow(`SELECT min(due_at) FROM scheduled_sends WHERE immediate=0 AND state IN ('pending','dispatching') AND due_at>?`, time.Now().UnixNano()).Scan(&next)
+	err = a.store.db.QueryRow(`SELECT min(due_at) FROM scheduled_sends WHERE immediate=0 AND state IN ('pending','dispatching') AND due_at>? AND `+heldLocal, time.Now().UnixNano()).Scan(&next)
 	if err != nil || !next.Valid {
 		return time.Time{}, err
 	}

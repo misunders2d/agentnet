@@ -61,6 +61,24 @@ export async function submitSchedule(api                                        
   return row;
 }
 
+// Where a waiting message is, in the person's words. The server sends what it
+// holds with every device off; until it has a change, the earlier version counts.
+export const scheduleHeld = "The server sends it on time, even if your devices are off.";
+export const scheduleNote = "Messages saved to the server go out on time, even if your devices are off.";
+export function scheduleWaiting(row                                        ) {
+  return row.sync === "cancelling" || row.state !== "sent" && row.state !== "cancelled";
+}
+export function scheduleStanding(row                                                , now = Date.now()) {
+  if (row.sync === "cancelling") return {label:"Cancelling…",detail:"Not cancelled yet: it can still be sent until this device is online."};
+  if (row.state !== "pending") return {label:"",detail:""};
+  switch (row.sync) {
+  case "server": return {label:Date.parse(row.due) <= now + 2000 ? "Sending…" : "",detail:scheduleHeld};
+  case "saving": return {label:"Not saved to the server yet",detail:"Keep this device online until it is saved. An earlier version can still be sent."};
+  case "device": return {label:"Only on this device",detail:"The server does not have it yet. This device must be on and online to send it."};
+  }
+  return {label:"",detail:""};
+}
+
 // Invoke the existing clearSent guard only for the captured topic and actual
 // unchanged File objects. Its text/reply guards preserve edits made meanwhile.
 export function unchangedScheduledFiles(current       , attempt                 ) {

@@ -14,11 +14,11 @@ import { Button } from "../ui/Button";
 import { Sheet } from "../ui/Sheet";
 import { Empty, SearchBox, chatName, foldLine, rowMeta, rowText, rowTitle, searchInput } from "./Outbox.parts";
 import { sendID } from "../optimistic.mjs";
-import { captureSchedule, localScheduleTime, scheduleDue, scheduleEdit, scheduleRefused, scheduleSummary, submitSchedule, type ScheduleAttempt } from "./Composer.schedule-model";
+import { captureSchedule, localScheduleTime, scheduleDue, scheduleEdit, scheduleHeld, scheduleNote, scheduleRefused, scheduleStanding, scheduleSummary, scheduleWaiting, submitSchedule, type ScheduleAttempt } from "./Composer.schedule-model";
 
 export type SchedulePane = "create" | "list" | null;
 type Snapshot = {draft: Draft; body: string};
-const input = "mt-1 block min-h-11 w-full min-w-0 rounded-xl font-normal border border-outline bg-surface p-3 text-[16px] outline-none focus-visible:outline-3 focus-visible:outline-agent-ink";
+const input = "mt-1 block min-h-11 w-full min-w-0 rounded-xl font-normal stroke bg-surface p-3 text-[16px] outline-none focus-visible:outline-3 focus-visible:outline-agent-ink";
 const states: Record<string,string> = {pending:"Pending",dispatching:"Preparing to send",sent:"Queued to send",cancelled:"Cancelled",needs_review:"Needs review"};
 // The device's own safe words for why it stopped (MEL-908); older rows have none.
 const reviewReason = (row: T.ScheduledSend) => row.detail || "The chat, audience or attachments need review before sending.";
@@ -75,7 +75,18 @@ export function ScheduleDialogs({pane,onPane:setPane,conv,dm,capture,reason,page
     store.api.schedules(conv,historyOpen).then(list=>{if(current && request===epoch.current)show(list);},()=>{if(current && request===epoch.current)setListError(true);});
     return ()=>{current=false;};
   },[pane,conv,store,revision,historyOpen,showing,again]);
-  function show(list:T.ScheduledSend[] | null) { setRows(list || []);setListed(historyOpen?"all":"active");setListError(false); }
+  // A change that came too late leaves the list like one that was made: say so.
+  const unsaved = useRef(new Set<string>());
+  function show(list:T.ScheduledSend[] | null) {
+    // Asked again with every list until it is answered: one failed lookup must not lose the warning.
+    const gone = [...unsaved.current].filter(id=>!(list || []).some(r=>r.id===id&&scheduleWaiting(r)));
+    unsaved.current = new Set([...gone,...(list || []).filter(r=>r.sync==="saving"||r.sync==="cancelling").map(r=>r.id)]);
+    for (const id of gone) void store.api.schedule(id).then(r=>{
+      if(!mounted.current||!store.isActive()||!unsaved.current.delete(id))return;
+      if(r.state==="sent"&&r.detail)setNotice(r.detail);
+    },(e:unknown)=>{if((e as {status?:number} | null)?.status===404)unsaved.current.delete(id);});
+    setRows(list || []);setListed(historyOpen?"all":"active");setListError(false);
+  }
 
   const views = useStore(store,s=>s.views);
   const selectedDM = selected ? views?.[selected.conv] as T.DMThread | undefined : dm;
@@ -96,7 +107,7 @@ export function ScheduleDialogs({pane,onPane:setPane,conv,dm,capture,reason,page
     try {
       await submitSchedule(store.api,attempt);
       store.settleScheduleSave(conv,attempt.payload.id!,"confirmed");
-      if(mounted.current&&store.isActive()){onPane(null);store.toast("Scheduled for "+dueText(attempt.payload.due)+" · Outbox → Scheduled", "ok");}
+      if(mounted.current&&store.isActive()){onPane(null);if(store.get().overview?.directory?.current===false)store.toast("Saved only on this device. Go online so the server can send it on time.");else store.toast("Scheduled for "+dueText(attempt.payload.due)+" · Outbox → Scheduled", "ok");}
     } catch (error) {
       const refused=scheduleRefused(error);
       store.settleScheduleSave(conv,attempt.payload.id!,refused?"refused":"uncertain",refused?"Save refused. Your draft is kept. Review the chat, audience, time and attachments before a changed save.":"Save not confirmed. Retry this original same-ID save; it may already be scheduled.");
@@ -149,7 +160,8 @@ export function ScheduleDialogs({pane,onPane:setPane,conv,dm,capture,reason,page
     if(selected?.id===id){setSelected(null);clearReview();}
     let failed=false,unread=false;
     let result:T.ScheduledSend | void = undefined;
-    try {result=await run();} catch {failed=true;}
+    // It may be sent before the next list: that one leaving is to be explained too.
+    try {result=await run();unsaved.current.add(id);} catch {failed=true;}
     try {if(mounted.current&&store.isActive())await refresh();} catch {unread=true;}
     actingRef.current.delete(id);
     if(mounted.current&&store.isActive()){
@@ -171,13 +183,8 @@ export function ScheduleDialogs({pane,onPane:setPane,conv,dm,capture,reason,page
   // Moving a keyed DOM row can still drop native input focus. Keep its place
   // while an editor is open; new pending rows append until the edit closes.
   const positions = new Map(selected ? editOrder.map((id,i)=>[id,i]) : []);
-  const activeRows = rows.filter(row=>row.state!=="sent"&&row.state!=="cancelled").sort((a,b)=>(positions.get(a.id) ?? Number.MAX_SAFE_INTEGER)-(positions.get(b.id) ?? Number.MAX_SAFE_INTEGER)||a.due.localeCompare(b.due));
-  const historyRows = rows.filter(row=>row.state==="sent"||row.state==="cancelled");
-  const runningCopy = store.host.platform === "browser"
-    ? "Keep this page open and online to send."
-    : store.host.platform === "android"
-    ? "Sends while AgentNet is running and online. Background limits can delay sending."
-    : "Sends from this device while AgentNet is running and online.";
+  const activeRows = rows.filter(scheduleWaiting).sort((a,b)=>(positions.get(a.id) ?? Number.MAX_SAFE_INTEGER)-(positions.get(b.id) ?? Number.MAX_SAFE_INTEGER)||a.due.localeCompare(b.due));
+  const historyRows = rows.filter(row=>!scheduleWaiting(row));
   const close = () => {if(!busyRef.current){retainedBody.discard();onPane(null);setNotice("");setSelected(null);clearReview();}};
 
   const renderRow = (current:T.ScheduledSend) => {
@@ -185,26 +192,28 @@ export function ScheduleDialogs({pane,onPane:setPane,conv,dm,capture,reason,page
     // A push may replace the list row; an open edit keeps its captured revision.
     const act = acting[current.id];
     const row = expanded ? selected! : act ? {...current,...act.patch} : current;
-    const status = states[(act ? row : current).state] || "Unavailable";
-    return <article key={row.id} className="border-b border-hairline" aria-label={"Scheduled message: "+status}>
+    const status = states[(act ? row : current).state] || "Unavailable", standing = scheduleStanding(current);
+    const label = act?.text || standing.label || (row.state!=="pending" ? status : "");
+    return <article key={row.id} className="border-b border-hairline" aria-label={"Scheduled message: "+(standing.label || status)}>
     {/* The pencil answers for the whole line: a tap anywhere on it opens the details. */}
     <div className="relative flex min-w-0 items-start rounded-xl py-2.5 pl-2 hover:bg-sunken">
       <div className="min-w-0 flex-1">
         <p className={rowTitle}>{chatTitle(row)}</p>
         {/* Why it needs review matters more than its second line. */}
         <p className={row.state==="needs_review"?rowText.replace("line-clamp-2","line-clamp-1"):rowText}>{maskSpoilers(mediaWords(shownWithoutMarker(row.body))).slice(0,180) || (row.files?.length ? row.files.length+" attachment"+(row.files.length===1?"":"s") : "Message")}</p>
-        <p className={rowMeta}><time className="whitespace-nowrap tnum" dateTime={row.due}>{when(row.due)}</time>{(act||row.state!=="pending")&&<span className={"whitespace-nowrap font-semibold "+(row.state==="needs_review"&&!act?"text-approval-ink":"")} role={act?"status":undefined}>{act?.text || status}</span>}{!!row.files?.length&&<span className="inline-flex items-center gap-1 whitespace-nowrap"><IconPaperclip size={14} aria-hidden="true"/>{row.files.length+" file"+(row.files.length===1?"":"s")}</span>}</p>
+        <p className={rowMeta}><time className="whitespace-nowrap tnum" dateTime={row.due}>{when(row.due)}</time>{label&&<span className={"whitespace-nowrap font-semibold "+(row.state==="needs_review"&&!act?"text-approval-ink":"")} role={act?"status":undefined}>{label}</span>}{!!row.files?.length&&<span className="inline-flex items-center gap-1 whitespace-nowrap"><IconPaperclip size={14} aria-hidden="true"/>{row.files.length+" file"+(row.files.length===1?"":"s")}</span>}</p>
         {row.state==="needs_review"&&!expanded&&!act&&<p className="mt-0.5 line-clamp-2 break-words text-[14px] text-text-2">{reviewReason(row)}</p>}
       </div>
       <Button size="sm" variant="ghost" className="w-11 shrink-0 !px-0 text-text-2 before:absolute before:inset-0 before:content-['']" disabled={busy||!!act} aria-expanded={expanded} aria-label={expanded?"Close details":mutable(row)?"Edit schedule":"View schedule"} title={expanded?"Close details":mutable(row)?"Edit schedule":"View schedule"} onClick={()=>{if(expanded){retainedBody.discard();setSelected(null);clearReview();}else edit(current);}}>{expanded?<IconX size={20} aria-hidden="true"/>:mutable(row)?<IconPencil size={19} aria-hidden="true"/>:<IconChevronDown size={20} aria-hidden="true"/>}</Button>
     </div>
     {expanded&&<div className="mb-3 mt-1 rounded-xl bg-surface p-3 stroke">
     <p className="font-semibold">{new Date(row.due).toLocaleString([], {dateStyle:"medium",timeStyle:"short"})}</p>
-    <p className="mt-1 text-sm text-text-2">{status}{row.topic && " · "+(selectedDM?.topics?.find(t=>t.id===row.topic)?.title || "Topic")}</p>
+    <p className="mt-1 text-sm text-text-2">{standing.label || status}{row.topic && " · "+(selectedDM?.topics?.find(t=>t.id===row.topic)?.title || "Topic")}</p>
     {/* An editable message is read in its own field below. */}
     {!(mutable(row)&&mutable(current))&&<p className="mt-2 whitespace-pre-wrap break-words text-sm">{maskSpoilers(mediaWords(shownWithoutMarker(row.body)))}</p>}
     {row.files?.map((f,i)=><p key={i} className="mt-1 break-all text-sm text-text-2">{f.name}</p>)}
     {current.state==="needs_review"&&<p className="mt-2 text-sm text-text-2">{reviewReason(current)}</p>}
+    {!act&&(standing.detail||current.state==="sent"&&current.detail)&&<p className="mt-2 text-sm text-text-2">{standing.detail||current.detail}</p>}
     {current.state==="dispatching"&&<p className="mt-2 text-sm text-text-2">Preparing to send. Delivery is confirmed separately.</p>}
     {mutable(row)&&mutable(current)&&!act&&<div className="mt-3 flex flex-wrap gap-2"><Button size="sm" disabled={busy} onClick={()=>void action(row.id,states.dispatching!,{},{state:"dispatching"},()=>store.api.sendScheduleNow(row.id,row.rev))}>Send now</Button><Button size="sm" variant="ghost" disabled={busy} onClick={()=>void action(row.id,"Cancelling…",{},{state:"cancelled"},()=>store.api.cancelSchedule(row.id,row.rev))}>Cancel schedule</Button></div>}
     <details className="mt-2 text-sm text-text-2">
@@ -216,14 +225,14 @@ export function ScheduleDialogs({pane,onPane:setPane,conv,dm,capture,reason,page
       <MediaDraft items={bodyMedia} disabled={busy} onRemove={at=>setBody(joinMedia(typedBody,bodyMedia.filter((_,i)=>i!==at)))}/>
       <label className="block text-sm font-semibold">Message<textarea aria-label="Scheduled message text" className={input} value={typedBody} onChange={e=>{if(editError)setEditError("");setBody(joinMedia(e.target.value,bodyMedia));}} disabled={busy}/></label>
       <fieldset className="min-w-0"><legend className="text-sm font-semibold">Change send time</legend>
-        <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-3">
           <label className="min-w-0 text-sm">Reschedule date<input aria-label="Reschedule date" type="date" className={input} value={editTime.split("T")[0]} onChange={e=>{if(editError)setEditError("");setEditTime(e.target.value+"T"+(editTime.split("T")[1] || ""));}} disabled={busy}/></label>
           <label className="min-w-0 text-sm">Reschedule time<input aria-label="Reschedule time" type="time" className={input} value={editTime.split("T")[1] || ""} onChange={e=>{if(editError)setEditError("");setEditTime(editTime.split("T")[0]+"T"+e.target.value);}} disabled={busy}/></label>
         </div>
         <p className="mt-2 text-sm text-text-2">{scheduleSummary(editTime)}</p>
       </fieldset>
       {!!row.files?.length&&<label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={removeFiles} onChange={e=>{if(editError)setEditError("");setRemoveFiles(e.target.checked);}} disabled={busy}/>Remove all attachments</label>}
-      <p className="text-sm text-text-2">{approved?"New audience explicitly confirmed: "+audienceText(approved):"Editing text or time keeps the saved audience ceiling and attachments unless explicitly removed."}</p>
+      <p className="text-sm text-text-2">{approved?"New audience explicitly confirmed: "+audienceText(approved):"Changing the text or time keeps the same recipients and attachments."}</p>
       <Button size="sm" disabled={busy||review==="checking"} onClick={()=>void reviewAudience(row)}>{review==="checking"?"Checking audience…":"Review audience"}</Button>
       {review&&review!=="checking"&&<div className="rounded-xl bg-sunken p-3 text-sm"><p>{audienceText(review)}</p><Button size="sm" disabled={busy} onClick={()=>{setApproved(review);setReview(null);}}>Confirm reviewed audience</Button></div>}
       {editError&&<p ref={revealEditError} role="alert" className="rounded-xl bg-sunken p-3 text-sm">{editError}</p>}
@@ -257,13 +266,13 @@ export function ScheduleDialogs({pane,onPane:setPane,conv,dm,capture,reason,page
       {reason && <p role="alert" className="text-sm text-danger">{reason}</p>}
       <div className="rounded-xl bg-surface p-3 stroke"><p className="whitespace-pre-wrap break-words text-sm">{maskSpoilers(mediaWords(shownWithoutMarker(snapshot?.body || ""))) || "Attachment message"}</p>{snapshot?.draft.files?.map(f=><p key={f.key} className="mt-1 break-all text-sm text-text-2">{f.name}</p>)}</div>
       <fieldset className="min-w-0"><legend className="text-sm font-semibold">When to send</legend>
-        <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-3">
           <label className="min-w-0 text-sm">Send date<input aria-label="Send date" type="date" value={due.split("T")[0]} onChange={e=>setDue(e.target.value+"T"+(due.split("T")[1] || ""))} className={input} disabled={busy}/></label>
           <label className="min-w-0 text-sm">Send time<input aria-label="Send time" type="time" value={due.split("T")[1] || ""} onChange={e=>setDue(due.split("T")[0]+"T"+e.target.value)} className={input} disabled={busy}/></label>
         </div>
         <p className="mt-2 text-sm text-text-2">Local timezone: {timezone()}<span className="block">{scheduleSummary(due)}</span></p>
       </fieldset>
-      <div className="text-sm"><p className="font-semibold">Approved audience</p><p>{loading?"Verifying current audience…":audience?audienceText(audience):"Audience unavailable"}</p><p className="mt-1 text-text-2">This exact preview is saved as the audience ceiling. Membership and keys are checked again before sending.</p></div>
+      <div className="text-sm"><p className="font-semibold">Approved audience</p><p>{loading?"Verifying current audience…":audience?audienceText(audience):"Audience unavailable"}</p><p className="mt-1 text-text-2">Only the people listed here can get it. The chat is checked again before sending.</p></div>
       <Button variant="act" disabled={busy||loading||!audience||!!reason||same||blocked} onClick={start}>{slot?"Save changed schedule":"Save schedule"}</Button>
       {slot && <p className="text-sm text-text-2">A changed save starts a separate schedule after the prior refusal.</p>}
     </div>}
@@ -285,7 +294,7 @@ export function ScheduleDialogs({pane,onPane:setPane,conv,dm,capture,reason,page
       {page&&(activeRows.length>0||historyOpen&&historyRows.length>0||!!query)&&<SearchBox><input type="search" aria-label="Find scheduled messages" className={searchInput} value={query} onChange={e=>setQuery(e.target.value)} placeholder="Chat, message or attachment"/></SearchBox>}
       {listError ? <div role="alert" className="my-2 flex items-center gap-2 rounded-xl bg-sunken p-3 text-[14px]"><p className="min-w-0 flex-1">{listed?"This list could not be read again. It may be out of date.":"Scheduled messages could not be loaded."}</p><Button size="sm" onClick={()=>{setListError(false);setAgain(n=>n+1);}}>Try again</Button></div>
         : !listed && <p role="status" className="py-6 text-center text-[14px] text-text-2">Loading scheduled messages…</p>}
-      {!!listed&&!activeRows.length&&<Empty icon={<IconClock size={24}/>} title={page?"No scheduled messages pending on this device.":"No scheduled messages pending in this chat on this device."}>{page&&"Choose Schedule… beside a message you are writing."}</Empty>}
+      {!!listed&&!activeRows.length&&<Empty icon={<IconClock size={24}/>} title={page?"No scheduled messages.":"No scheduled messages in this chat."}>{page&&"Choose Schedule… beside a message you are writing."}</Empty>}
       {!!query.trim()&&!!activeRows.length&&!activeRows.some(matches)&&<p role="status" className="py-6 text-center text-[14px] text-text-2">No pending messages match your search.</p>}
       <section aria-label="Active scheduled messages" className="mt-1">
       {activeRows.filter(matches).map(renderRow)}
@@ -293,11 +302,11 @@ export function ScheduleDialogs({pane,onPane:setPane,conv,dm,capture,reason,page
       {!!listed&&<div className="mt-2">
         <Button size="sm" variant="ghost" className={foldLine} aria-label={historyOpen?"Hide history":"Show history"} aria-expanded={historyOpen} onClick={()=>setHistoryOpen(open=>!open)}>History{historyOpen&&listed==="all"&&" ("+historyRows.length+")"}<IconChevronDown size={16} aria-hidden="true" className={"transition-transform motion-reduce:transition-none "+(historyOpen?"rotate-180":"")}/></Button>
         {historyOpen&&<section aria-label="Scheduled message history">{historyRows.filter(matches).map(renderRow)}</section>}
-        {historyOpen&&!listError&&(listed!=="all"?<p role="status" className="px-3 text-[14px] text-text-2">Loading history…</p>:!historyRows.length&&<p className="px-3 text-[14px] text-text-2">No scheduled message history on this device.</p>)}
+        {historyOpen&&!listError&&(listed!=="all"?<p role="status" className="px-3 text-[14px] text-text-2">Loading history…</p>:!historyRows.length&&<p className="px-3 text-[14px] text-text-2">No scheduled message history.</p>)}
       </div>}
-      <p className="mt-3 px-2 text-[14px] text-text-2">{page&&runningCopy+" "}Local timezone: {localTimezone}</p>
+      <p className="mt-3 px-2 text-[14px] text-text-2">{page&&!!activeRows.length&&scheduleNote+" "}Local timezone: {localTimezone}</p>
     </div>}
   </>;
   return page ? <section aria-label="Scheduled messages">{content}</section>
-    : <Sheet open={!!pane} finalFocus={()=>!left.current} onOpenChange={open=>{if(!open)close();}} title={pane==="create"?"Schedule message":"Scheduled messages"} description={runningCopy}>{content}</Sheet>;
+    : <Sheet open={!!pane} finalFocus={()=>!left.current} onOpenChange={open=>{if(!open)close();}} title={pane==="create"?"Schedule message":"Scheduled messages"} description={pane==="create"?scheduleHeld+" Be online when you save.":scheduleNote}>{content}</Sheet>;
 }

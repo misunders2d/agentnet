@@ -19,6 +19,7 @@ import { contributionPreview, contributionApply, contributionRecheck } from "./h
 import {deviceHistory,deviceHistoryDirection,deviceHistoryPeer,directHistoryRow} from "./devicehistory.mjs";
 import {directTopics} from "./directtopics.mjs";
 import {topicTransfers} from "./topictransfer.mjs";
+import {endedSealOps,heldSchedules,scheduledDispatch,scheduledHold,scheduleGiven,scheduleOpen,scheduleWhere} from "./heldschedule.mjs";
 import { backgroundCopy, freshReadLimit, historyWindow, readWindow, stateWindow } from "./historywindow.mjs";
 import { archiveCompression, historyArchive } from "./historyarchive.mjs";
 import { Decrypter, Encrypter } from "./vendor/age.mjs";
@@ -30,7 +31,6 @@ import { browserStorageSetupProvider } from "./drivespace-setup.mjs"; // Setting
 import * as getapp from "./getapp.mjs"; // where the AgentNet app is downloaded (getapp.json, shared with Go)
 
 const HEARTBEAT = 90_000;
-const scheduledDispatch = Symbol("scheduled dispatch");
 // Why a send or schedule stopped, as a fixed tag a scheduled message turns into
 // safe words. Private: never on the wire or in an error's code (MEL-908).
 const scheduledCause = Symbol("scheduled cause");
@@ -1384,6 +1384,7 @@ export class Engine {
       this.reconcileRevokedRecipients().catch(() => {});
     }
     else this.tell();
+    this.heldModule?.nudge();
     if (this.erased.size) this.scheduleErase(); // a change may end work an erased turn's text was kept for
   }
 
@@ -2301,6 +2302,7 @@ export class Engine {
   cancelTopicTransfer(input) { return this.topicTransfers().cancel(input); }
   topicTransferLocation(input) { return this.topicTransfers().location(input); }
   syncTopicLocations() { return this.topicTransfers().sync(); }
+  heldSchedules() { return this.heldModule ||= heldSchedules(this,Hold,StoreConflict,HubError,retryable); }
   directTopics() { return this.directTopicsModule ||= directTopics(this,Hold,StoreConflict); }
   directPlacements(view) { return this.directTopics().placements(view); }
   directTopicPreview(request) { return this.directTopics().preview(request); }
@@ -3848,7 +3850,7 @@ export class Engine {
   // A stopped schedule's cause: a tagged refusal, a frozen person record, or a recipient device that needs an update (codes naming a recipient address).
   scheduledStopCause(error) { return error?.[scheduledCause]||(error instanceof Hold&&error.reason==="identity_conflict"?"identity":["group_unsupported","human_unsupported","room_unsupported"].includes(error?.code)?"update":""); }
   // Host API rows never carry the private technical cause.
-  scheduledShown(row) { if(!row||typeof row!=="object")return row;const {diagnostic:_private,...shown}=row;return shown; }
+  scheduledShown(row) { if(!row||typeof row!=="object")return row;const {diagnostic:_private,held:_relay,...shown}=row,sync=scheduleWhere(row);return sync?{...shown,sync}:shown; }
   scheduledDueTime(value) {
     if(typeof value!=="string")throw Error("Choose an absolute RFC3339 time.");
     const m=/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})$/.exec(value);
@@ -3858,7 +3860,7 @@ export class Engine {
     const due=Date.parse(value);if(!Number.isFinite(due))throw Error("Choose a valid absolute time.");return due;
   }
   async scheduledSend(id) { return await this.store.get("kv",this.scheduledKey(id))||null; }
-  async scheduledSends(all=false) { return (await this.store.prefix("kv","schedule/")).filter(r=>all||["pending","dispatching","needs_review"].includes(r.state)).sort((a,b)=>Date.parse(a.due)-Date.parse(b.due)||a.id.localeCompare(b.id)); }
+  async scheduledSends(all=false) { return (await this.store.prefix("kv","schedule/")).filter(r=>all||scheduleOpen(r)).sort((a,b)=>Date.parse(a.due)-Date.parse(b.due)||a.id.localeCompare(b.id)); }
   async scheduledAudience(conv,topic,checks=[]) {
     const own=await this.groupRead(checks,"kv","person"),identity=await this.groupRead(checks,"kv","identity");
     if(!own||own.state!=="self"||own.hash!==this.me?.hash||!own.human_keys?.includes(this.fp)||!own.devices.some(d=>d.address===this.address&&d.fingerprint===this.fp)||identity?.revoked||identity?.fingerprint!==this.fp)throw this.scheduledError("scheduled_audience","This sender's current human identity is unavailable.","identity");
@@ -3994,7 +3996,8 @@ export class Engine {
       audience=old.audience;
     }
     const files=[],ops=[];
-    if(input.files==null&&old) { for(const f of old.files){await this.scheduledFileBytes(f,checks);files.push(f);} }
+    // Another device's are on the relay, and may still be on their way here.
+    if(input.files==null&&old) { for(const f of old.files){if(!(old.held?.rev>0&&old.held.author!==this.address))await this.scheduledFileBytes(f,checks);files.push(f);} }
     else {
       const supplied=input.files||[];checkFiles(supplied);
       for(const f of supplied) {
@@ -4008,7 +4011,7 @@ export class Engine {
     }
     checkFiles(files);
     if(wire.blank(body)&&!files.length)throw Error("Write a message or add a file first.");
-    const record={id:id||createID,conv:input.conv,topic,body,...(reply_to?{reply_to}:{}),...(quote?{quote}:{}),due:new Date(due).toISOString(),timezone,rev:(old?.rev||0)+1,state:"pending",audience,files};
+    const record={id:id||createID,conv:input.conv,topic,body,...(reply_to?{reply_to}:{}),...(quote?{quote}:{}),due:new Date(due).toISOString(),timezone,rev:(old?.rev||0)+1,state:"pending",audience,files,...(old?.held?{held:{...old.held,synced:false}}:{})};
     if(!id&&await this.groupRead(checks,"kv",this.scheduledKey(record.id)))throw this.scheduledError("scheduled_stale","Scheduled message ID already exists.");
     ops.push(...await this.scheduledReferenceOps(old?.files,files,checks),{s:"kv",k:this.scheduledKey(record.id),v:record});
     try{await this.store.write(ops,checks);}catch(error){
@@ -4024,14 +4027,41 @@ export class Engine {
   async cancelScheduledSend(id,rev) {
     const checks=[],old=await this.groupRead(checks,"kv",this.scheduledKey(id));
     if(!old||old.rev!==rev||!["pending","needs_review"].includes(old.state))throw this.scheduledError("scheduled_stale","The scheduled message changed; review it again.");
-    const record={...old,rev:old.rev+1,state:"cancelled",detail:"",diagnostic:""};
-    await this.store.write([...await this.scheduledReferenceOps(old.files,[],checks),{s:"kv",k:this.scheduledKey(id),v:record}],checks);this.changed();this.scheduledWake();return record;
+    const record={...old,rev:old.rev+1,state:"cancelled",detail:"",diagnostic:"",...(old.held?{held:{...old.held,synced:false}}:{})};
+    await this.store.write([...await this.scheduledReferenceOps(old.files,[],checks),...endedSealOps(old),{s:"kv",k:this.scheduledKey(id),v:record}],checks);this.changed();this.scheduledWake();return record;
   }
   async sendScheduledNow(id,rev) {
-    const checks=[],old=await this.groupRead(checks,"kv",this.scheduledKey(id));
-    if(!old||old.rev!==rev||!["pending","needs_review"].includes(old.state))throw this.scheduledError("scheduled_stale","The scheduled message changed; review it again.");
-    await this.store.write([{s:"kv",k:this.scheduledKey(id),v:{...old,rev:rev+1,state:"pending",due:new Date(this.now()).toISOString(),detail:"",diagnostic:""}}],checks);
-    this.changed();try{return await this.dispatchScheduledSend(id);}finally{this.scheduledWake();}
+    for(let attempt=0;;attempt++) {
+      const checks=[],old=await this.groupRead(checks,"kv",this.scheduledKey(id));
+      if(!old||old.rev!==rev||!["pending","needs_review"].includes(old.state))throw this.scheduledError("scheduled_stale","The scheduled message changed; review it again.");
+      const next={...old,rev:rev+1,state:"pending",due:new Date(this.now()).toISOString(),detail:"",diagnostic:"",...(old.held?{held:{...old.held,synced:false}}:{})};
+      try{await this.store.write([{s:"kv",k:this.scheduledKey(id),v:next}],checks);}
+      catch(error){if(error instanceof StoreConflict&&attempt<3)continue;throw error;} // given to the relay just now
+      this.changed();
+      // The relay is its sender: its time moves there, and it stays pending until then.
+      if(scheduleGiven(next)){this.scheduledWake();return next;}
+      try{return await this.dispatchScheduledSend(id);}finally{this.scheduledWake();}
+    }
+  }
+  // scheduledGuard: these copies are record, unchanged, for its approved audience.
+  async scheduledGuard(record,copies,guard) {
+    const actual=await this.scheduledAudience(record.conv,record.topic,guard);
+    if(!this.scheduledWithin(actual.audience,record.audience))throw this.scheduledError("scheduled_audience","The audience grew; review the scheduled message.");
+    for(const f of record.files)await this.scheduledFileBytes(f,guard);
+    for(const row of copies) {
+      if(row.conv!==record.conv||row.topic!==record.topic||row.lid!==record.id||row.body!==record.body||(row.pid||"")!==(record.audience.author_pid||"")||wire.parseEnvelope(row.envelope).from!==this.address||row.kind!=="message"||row.sub||row.target||row.agent_id||row.topic_event||row.followup||row.origin&&row.origin!=="ui")throw this.scheduledError("scheduled_audience","Scheduled dispatch changed its ordinary message scope.");
+      const pin=await this.groupRead(guard,"pins",row.to),fp=row.recipient_fp;
+      if(!fp||!pin||pin.pending||pin.fingerprint!==fp)throw this.scheduledError("scheduled_audience","A sealed recipient key changed.","key");
+      const allowed=actual.audience.persons.some(p=>actual.members.get(p)?.devices.some(d=>d.address===row.to&&d.fingerprint===fp))||actual.parts.some(p=>record.audience.pids.includes(p.pid)&&p.host.address===row.to&&p.host.fingerprint===fp);
+      if(!allowed)throw this.scheduledError("scheduled_audience","A sealed copy exceeds the approved audience.");
+    }
+  }
+  // scheduledRefusal is why a scheduled message could not be prepared: waiting,
+  // or fixed words per known cause; only growth past the approved audience is
+  // audience drift (MEL-908).
+  scheduledRefusal(error) {
+    const waiting=retryable(error)||error instanceof Hold&&error.reason==="proof_pending",stopped=scheduledStopWords[this.scheduledStopCause(error)];
+    return {waiting,detail:waiting?"Waiting for connectivity or current chat information.":stopped||(error.code==="scheduled_audience"?"The audience changed. Review the scheduled message.":"The message could not be queued safely. Review its chat and attachments."),diagnostic:String(error?.message||error).slice(0,scheduledDiagnosticMax)};
   }
   async dispatchScheduledSend(id,automaticEpoch=null) {
     this.scheduledDispatches ||= new Map();if(this.scheduledDispatches.has(id))return this.scheduledDispatches.get(id);
@@ -4040,7 +4070,7 @@ export class Engine {
   async dispatchScheduledAttempt(id,automaticEpoch) {
     const epoch=this.scheduledEpoch||0,key=this.scheduledKey(id),checks=[];let record=await this.groupRead(checks,"kv",key);
     const active=()=>!this.closing&&!this.revoked&&(this.scheduledEpoch||0)===epoch&&(automaticEpoch===null||this.running&&epoch===automaticEpoch);
-    if(!record||!["pending","dispatching"].includes(record.state)||!active())return record;
+    if(!record||!["pending","dispatching"].includes(record.state)||scheduleGiven(record)||!active())return record;
     const recover=async()=>{
       const rows=(await this.store.byConv("outbox",record.conv)).filter(r=>r.lid===id);
       if(!rows.length)return false;
@@ -4059,20 +4089,11 @@ export class Engine {
         if(!active())throw this.scheduledError("scheduled_stopped","The sending browser stopped.");
         if(!current||current.state!=="dispatching"||current.rev!==record.rev||current.conv!==record.conv||current.topic!==record.topic||current.due!==record.due)throw this.scheduledError("scheduled_stale","The scheduled message changed.");
         if(this.now()<Date.parse(current.due))throw this.scheduledError("scheduled_early","The message is not due.");
-        const actual=await this.scheduledAudience(record.conv,record.topic,guard);
-        if(!this.scheduledWithin(actual.audience,record.audience))throw this.scheduledError("scheduled_audience","The audience grew; review the scheduled message.");
-        for(const f of record.files)await this.scheduledFileBytes(f,guard);
-        for(const row of copies) {
-          if(row.conv!==record.conv||row.topic!==record.topic||row.lid!==id||row.body!==record.body||(row.pid||"")!==(record.audience.author_pid||"")||wire.parseEnvelope(row.envelope).from!==this.address||row.kind!=="message"||row.sub||row.target||row.agent_id||row.topic_event||row.followup||row.origin&&row.origin!=="ui")throw this.scheduledError("scheduled_audience","Scheduled dispatch changed its ordinary message scope.");
-          const pin=await this.groupRead(guard,"pins",row.to),fp=row.recipient_fp;
-          if(!fp||!pin||pin.pending||pin.fingerprint!==fp)throw this.scheduledError("scheduled_audience","A sealed recipient key changed.","key");
-          const allowed=actual.audience.persons.some(p=>actual.members.get(p)?.devices.some(d=>d.address===row.to&&d.fingerprint===fp))||actual.parts.some(p=>record.audience.pids.includes(p.pid)&&p.host.address===row.to&&p.host.fingerprint===fp);
-          if(!allowed)throw this.scheduledError("scheduled_audience","A sealed copy exceeds the approved audience.");
-        }
+        await this.scheduledGuard(record,copies,guard);
         const refs=await this.scheduledReferenceOps(record.files,[],guard);
         if(!active())throw this.scheduledError("scheduled_stopped","The sending browser stopped.");
         if(this.now()<Date.parse(current.due))throw this.scheduledError("scheduled_early","The message is not due.");
-        return [...refs,{s:"kv",k:key,v:{...current,state:"sent",detail:"",diagnostic:""}}];
+        return [...refs,...endedSealOps(current),{s:"kv",k:key,v:{...current,state:"sent",detail:"",diagnostic:""}}];
       };
       beforeStore[scheduledDispatch] = id;
       await this.sendDM({id,conv:record.conv,topic:record.topic,body:record.body,reply_to:record.reply_to||"",quote:record.quote||"",files,pid:record.audience.author_pid||"",beforeStore});
@@ -4081,30 +4102,29 @@ export class Engine {
       if(await recover())return await this.scheduledSend(id);
       const guard=[],current=await this.groupRead(guard,"kv",key);
       if(!current||current.state!=="dispatching"||current.rev!==record.rev)return current;
-      const waiting=retryable(error)||error instanceof Hold&&error.reason==="proof_pending";
-      const state=waiting||["scheduled_early","scheduled_stopped"].includes(error.code)?"pending":"needs_review";
-      // Fixed words per known cause; only growth past the approved audience is audience drift (MEL-908).
-      const stopped=scheduledStopWords[this.scheduledStopCause(error)];
-      record={...current,state,detail:waiting?"Waiting for connectivity or current chat information.":state==="pending"?"":stopped||(error.code==="scheduled_audience"?"The audience changed. Review the scheduled message.":"The message could not be queued safely. Review its chat and attachments."),diagnostic:waiting||state==="needs_review"?String(error?.message||error).slice(0,scheduledDiagnosticMax):""};
+      const why=this.scheduledRefusal(error),state=why.waiting||["scheduled_early","scheduled_stopped"].includes(error.code)?"pending":"needs_review",said=why.waiting||state==="needs_review";
+      record={...current,state,detail:said?why.detail:"",diagnostic:said?why.diagnostic:""};
       await this.store.write([{s:"kv",k:key,v:record}],guard);this.changed();return record;
     }
   }
-  // One deadline while this Engine runs. Overdue failures have no timer,
+  // One deadline while this Engine runs, for what no relay holds. Overdue failures have no timer,
   // so transient pending records wait for a genuine lifecycle wake. Sleep/closed tabs have no delivery promise.
-  scheduledWake() {
+  // changed: a schedule or the connection did, so the relay's side is looked at too.
+  scheduledWake(changed=true) {
+    if(changed)this.heldModule?.wake();
     if(this.scheduledTimer!=null){this.scheduleClearTimeout(this.scheduledTimer);this.scheduledTimer=null;}
     if(!this.running||this.revoked||this.closing)return Promise.resolve();
     if(this.scheduledDrain){this.scheduledAgain=true;return this.scheduledDrain;}
     const epoch=this.scheduledEpoch||0;
     const run=(async()=>{
-      for(const r of await this.scheduledSends())if(r.state==="dispatching"||r.state==="pending"&&Date.parse(r.due)<=this.now()){
+      for(const r of await this.scheduledSends())if(!scheduleGiven(r)&&(r.state==="dispatching"||r.state==="pending"&&Date.parse(r.due)<=this.now())){
         if(!this.running||(this.scheduledEpoch||0)!==epoch)return;
         await this.dispatchScheduledSend(r.id,epoch);
       }
       if(!this.running||(this.scheduledEpoch||0)!==epoch||this.closing)return;
-      const rows=(await this.scheduledSends()).filter(r=>["pending","dispatching"].includes(r.state)&&Date.parse(r.due)>this.now());
-      if(rows.length)this.scheduledTimer=this.scheduleSetTimeout(()=>{this.scheduledTimer=null;if(this.running&&(this.scheduledEpoch||0)===epoch)this.scheduledWake();},Math.min(2147483647,Math.max(0,Date.parse(rows[0].due)-this.now())));
-    })().catch(()=>{}).finally(()=>{if(this.scheduledDrain===run)this.scheduledDrain=null;if(this.scheduledAgain){this.scheduledAgain=false;this.scheduledWake();}});
+      const rows=(await this.scheduledSends()).filter(r=>["pending","dispatching"].includes(r.state)&&!scheduleGiven(r)&&Date.parse(r.due)>this.now());
+      if(rows.length)this.scheduledTimer=this.scheduleSetTimeout(()=>{this.scheduledTimer=null;if(this.running&&(this.scheduledEpoch||0)===epoch)this.scheduledWake(false);},Math.min(2147483647,Math.max(0,Date.parse(rows[0].due)-this.now())));
+    })().catch(()=>{}).finally(()=>{if(this.scheduledDrain===run)this.scheduledDrain=null;if(this.scheduledAgain){this.scheduledAgain=false;this.scheduledWake(false);}});
     this.scheduledDrain=run;return run;
   }
 
@@ -4989,7 +5009,7 @@ export class Engine {
     // request's own target), sealed and its files encrypted to that device.
     const fan = [{ person: me.person, roster: me.hash }, { person: peer.person, roster: peer.hash }];
     const devices = [...peer.devices.map((d) => ({ ...d, own: false })), ...me.devices.filter((d) => d.address !== this.address).map((d) => ({ ...d, own: true }))];
-    const lid = this.localSendID(sendID), firstID = wire.newID(), at = this.now(), checks = [];
+    const lid = this.localSendID(sendID), firstID = wire.newID(), at = this.sendAt(beforeStore), checks = [];
     const attention = origin === "ui" && sub === "" && !topic_event && ["message", "question", "task"].includes(kind);
     const plain = [];
     for (const f of files) plain.push({ name: wire.safeName(f.name), bytes: f.bytes instanceof Uint8Array ? f.bytes : new Uint8Array(await f.arrayBuffer()) });
@@ -5542,6 +5562,9 @@ export class Engine {
   // the recipient can read them. Each passes the gate first, again after a
   // profile read that may freeze the person; what does not pass is kept
   // and never sent.
+  // sendAt is when a message is written: now, or a held scheduled message's own time.
+  sendAt(beforeStore) { return beforeStore?.[scheduledHold]?.at ?? this.now(); }
+
   localSendID(id) {
     if (id && !wire.validID(id)) throw Error("Invalid local send id.");
     return id || wire.newID();
@@ -5870,7 +5893,8 @@ export class Engine {
         r.handover_started = false;
         r.handover_proven = true;
       }
-      extraOps.push({s:"kv",k:outboxOrderKey,v:order});
+      if(beforeStore?.[scheduledHold])return await beforeStore[scheduledHold].keep(copies,checks,extraOps); // kept for the relay, not sent from here
+      extraOps.push(...this.outboxOrderOps(order));
       extraOps.push(...await this.reminderReplyOps(rows,checks));
       if(beforeStore)extraOps.push(...await beforeStore(copies,checks));
       try{await this.store.write(rows.map(v => ({ s: "outbox", k: v.id, v })).concat(extraOps), checks);}catch(error){if(error instanceof StoreConflict){if(beforeStore&&rows.some(r=>wire.conversationResources(r.topic_event)))throw Object.assign(Error("Resources or group membership changed; reopen and review the current links."),{code:"conversation_resources_stale"});if(beforeStore&&rows.some(r=>wire.topicRename(r.topic_event)))throw Object.assign(Error("Shared topic title or its authority changed; retry the rename."),{code:"shared_topic_title_stale"});if(contribution)throw Error("The selected history or destination audience changed; review the contribution again.");if(organizations.length)throw Error("The selected messages, topic or audience changed; review the move again.");}throw error;}
@@ -5882,6 +5906,7 @@ export class Engine {
 
   // outboxOrderMark: the highest send order committed here. Kept in kv with
   // the rows it orders; a store from before the mark is read once.
+  outboxOrderOps(order) { return [{s:"kv",k:outboxOrderKey,v:order}]; }
   async outboxOrderMark() {
     const mark = await this.store.get("kv", outboxOrderKey);
     if (Number.isSafeInteger(mark)) return mark;
@@ -7627,7 +7652,7 @@ export class Engine {
     if(wire.conversationResources(topic_event)){wire.checkTopic({v:wire.Version2,kind:"message",body,topic,topic_event,quote,reply_to,attachments:files,receiver_route:receiver});await this.resourceMembers(c.id,checks);}
     quote=await this.groupReply(c.id,quote);
     const plain=[];for(const file of files)plain.push({name:wire.safeName(file.name),bytes:file.bytes instanceof Uint8Array?file.bytes:new Uint8Array(await file.arrayBuffer())});
-    const copies=[], lid=this.localSendID(sendID), firstID=wire.newID(), at=this.now(), stamp=await wire.groupAdmissionHash(own.admission);
+    const copies=[], lid=this.localSendID(sendID), firstID=wire.newID(), at=this.sendAt(beforeStore), stamp=await wire.groupAdmissionHash(own.admission);
     const editReaders=!topic_event&&me.human_keys?.includes(this.fp)?await this.groupEditReaders(packet):undefined;
     const replyKeys=[];
     if(receiver?.host) for(const member of members) if(member.person!==me.person) for(const d of member.devices || []) replyKeys.push({key:d.fingerprint,admission:await wire.groupAdmissionHash((await this.logicalGroupMember(packet,member.person)).admission)});
@@ -9081,6 +9106,7 @@ export class Engine {
     if(n.sub===wire.SubModelSync)return this.admitModelSync(n,env,pin, admission);
     if(n.sub===wire.SubReadSync)return this.admitReadSync(n,env,pin, admission);
     if(n.sub===wire.SubRootSync)return this.admitRootSync(n,env,pin, admission);
+    if(n.sub===wire.SubScheduleView)throw new Hold("invalid","a scheduled message's description is read from the server, never delivered");
     if (n.v === wire.Version2 && (n.sub === wire.SubGroupProof || n.sub === wire.SubGroupContext)) return this.admitGroupCarrier(n, env, pin, admission);
     if (n.v === wire.Version2 && [wire.SubGroupInvite,wire.SubGroupConsent,wire.SubGroupWithdrawal].includes(n.sub)) return this.admitGroupLifecycle(n, env, pin, admission);
     const base = { ...(n.followup?{followup:n.followup}:{}), send_group:n.send_group||"", id: env.id, from: env.from, kind: n.kind, body: n.body, reply_to: n.reply_to, quote:n.quote||"",topic_done:!!n.topic_done,topic:n.topic||"",topic_event:n.topic_event||null, ts:n.ts, at: this.now(), fp: pin.fingerprint, read: false,
@@ -10043,7 +10069,7 @@ export class Engine {
   async close() {
     this.closing = true;
     this.stop();
-    const settled = Promise.allSettled([this.outboxPass, this.sendCommit, this.receiveRetryRun, ...[...this.receiving.values()].map(x=>x.work), ...this.posting?.values() || [], ...this.sendRequests || []].filter(Boolean));
+    const settled = Promise.allSettled([this.heldModule?.settled(), this.outboxPass, this.sendCommit, this.receiveRetryRun, ...[...this.receiving.values()].map(x=>x.work), ...this.posting?.values() || [], ...this.sendRequests || []].filter(Boolean));
     let timer;
     try {
       await Promise.race([settled, new Promise(resolve => { timer = setTimeout(() => { this.sendAbort.abort(); resolve(); }, 5000); })]);
@@ -10167,6 +10193,7 @@ export class Engine {
       return true;
     }
     this.connected = true;
+    this.heldSchedules().connected(!this.waitingLink && r.headers.get("Agentnet-Schedules") === "1");
     this.klipyKey = this.waitingLink ? "" : r.headers.get("Agentnet-Klipy") || "";
     this.resetTyping(!this.waitingLink, !this.waitingLink && r.headers.get("Agentnet-Signals") === "1");
     // A device waiting for approval is no member yet: its server lists it
@@ -10248,7 +10275,7 @@ export class Engine {
       await Promise.all([read().catch(fail), consume().catch(fail)]);
     } finally {
       clearTimeout(watchdog);
-      this.connected = false; this.klipyKey = "";
+      this.connected = false; this.klipyKey = ""; this.heldSchedules().disconnected();
       this.resetTyping();
       if (this.teamsSvc) this.teamsSvc.disconnected();
       this.members = { ...this.members, current: false };
@@ -10313,7 +10340,9 @@ export class Engine {
       this.outdate({ latest: u.latest, url: u.url, refused: true });
       return;
     }
-    if (event === "device_admin") {
+    if (event === "schedules") {
+      this.heldSchedules().onList(data)?.catch(() => {}); // its work never holds the stream
+    } else if (event === "device_admin") {
       await this.onDeviceAdminNotice(data);
     } else if (event === "relay_storage") { // the relay's current attachment storage alert, admins only; "" clears it
       let a; try { a = JSON.parse(data)?.alert; } catch { return; }
@@ -10714,8 +10743,8 @@ export class Engine {
     const size = (v) => (v && v.ct ? v.ct.byteLength || v.ct.length || 0 : 0);
     const sum = (list) => ({ files: list.length, bytes: list.reduce((n, v) => n + size(v), 0) });
     const kept = sum(files.filter((v) => v && v.attachment)); // copies of files sent here, encrypted to this device
-    const cache = sum(files.filter((v) => v && !v.attachment && !v.history_part)); // ciphertext of received files, as fetched (not history parts waiting to upload)
-    const queued = sum((await this.store.all("outbox")).flatMap((r) => (r.files || []).filter((f) => f.ct)));
+    const cache = sum(files.filter((v) => v && !v.attachment && !v.history_part && !v.held)); // ciphertext of received files, as fetched (not history parts waiting to upload)
+    const queued = sum((await this.store.all("outbox")).concat(files.flatMap((v) => v?.held ? v.copies.map((c) => c.row) : [])).flatMap((r) => (r.files || []).filter((f) => f.ct)));
     const areas = [
       { directory: "kept", label: "Retained sent files", kind: "ciphertext", status: "available", usage: kept,
         lifetime: "Kept for reopening here and for your other devices, with no automatic expiry. Deleting a message removes copies no other message still shows. The browser may evict this site's data." },
@@ -13500,7 +13529,7 @@ export class Engine {
     }
     if (request && x.external) hosts.push({ address: x.host.address, fingerprint: x.host.fingerprint }); // the outside assistant host reads the addressed request only
     const devices = [...new Map(memberDevices.concat(hosts).filter(d => d.address !== this.address).map(d => [d.address, d])).values()];
-    const lid = this.localSendID(n.id), firstID = wire.newID(), at = this.now(), plain = [], recs = [];
+    const lid = this.localSendID(n.id), firstID = wire.newID(), at = this.sendAt(n.beforeStore), plain = [], recs = [];
     for (const f of n.files || []) plain.push({ name: wire.safeName(f.name), bytes: f.bytes instanceof Uint8Array ? f.bytes : new Uint8Array(await f.arrayBuffer()) });
     checkFiles(plain.map(f => ({ name: f.name, size: f.bytes.length })));
     let receiverGroup;

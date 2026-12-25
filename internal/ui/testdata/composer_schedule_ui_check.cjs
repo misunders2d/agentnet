@@ -15,7 +15,7 @@ const drain=async()=>{for(let i=0;i<8;i++)await new Promise(r=>setImmediate(r));
  const file=new File(['actual'],'draft.txt');let draft={text:'Captured exact encoded body',files:[{key:'f1',file,name:file.name,size:file.size,type:''}]};
  const api={stage:async f=>{assert(f instanceof File);stages++;return 'handle-'+stages;},discard:async()=>{},scheduleAudience:async()=>{calls.push(['audience']);return structuredClone(audience);},
   createSchedule:async d=>{calls.push(['create',structuredClone(d)]);if(!rows.some(r=>r.id===d.id))rows.push({...d,rev:1,state:'pending',files:[{name:file.name,size:file.size,sha256:'verified'}]});if(lose){lose=false;throw Error('lost response');}return structuredClone(rows.find(r=>r.id===d.id));},
-  schedule:async id=>{calls.push(['lookup',id]);const row=rows.find(r=>r.id===id);if(!row)throw Error('Not found');return {...row,files:[{name:file.name,size:file.size,sha256:'not-proof'}]};},schedules:async(c,all)=>{calls.push(['list',c,all]);return structuredClone(rows.filter(r=>all||!['sent','cancelled'].includes(r.state)));},
+  schedule:async id=>{calls.push(['lookup',id]);const row=rows.find(r=>r.id===id);if(!row)throw Object.assign(Error('Not found'),{status:404});return {...row,files:[{name:file.name,size:file.size,sha256:'not-proof'}]};},schedules:async(c,all)=>{calls.push(['list',c,all]);return structuredClone(rows.filter(r=>all||r.sync==='cancelling'||!['sent','cancelled'].includes(r.state)));},
   editSchedule:async d=>{calls.push(['edit',structuredClone(d)]);const row=rows.find(r=>r.id===d.id);assert.equal(d.rev,row.rev);Object.assign(row,d,{rev:row.rev+1});return row;},
   cancelSchedule:async(id,rev)=>{calls.push(['cancel',{id,rev}]);const row=rows.find(r=>r.id===id);assert.equal(row.rev,rev);if(conflict){conflict=false;row.rev++;throw Object.assign(Error('Revision changed'),{code:'scheduled_stale'});}row.rev++;row.state='cancelled';return row;},
   sendScheduleNow:async(id,rev)=>{calls.push(['now',{id,rev}]);const row=rows.find(r=>r.id===id);assert.equal(row.rev,rev);row.rev++;row.state='sent';return row;}};
@@ -31,7 +31,7 @@ const drain=async()=>{for(let i=0;i<8;i++)await new Promise(r=>setImmediate(r));
  const click=async label=>{const b=find('Button',label);assert(!b.props.disabled,label+' disabled');b.props.onClick();await drain();};
  h.start(()=>component.ScheduleDialogs(props));await drain();assert.equal(calls.filter(c=>c[0]==='audience').length,1);assert.equal(calls.filter(c=>c[0]==='create').length,0);
  assert.equal(captures,1);await click('Schedule message');assert.equal(captures,1,'current create navigation does not recapture draft');
- assert.equal(h.get().props.description,'Sends from this device while AgentNet is running and online.');
+ assert.equal(h.get().props.description,'The server sends it on time, even if your devices are off. Be online when you save.');
  assert(words(h.get()).includes('Verified Casey'),'creation shows exact audience without a disclosure');
  await click('Save schedule');assert.equal(saved.length,0);assert.equal(rows.length,1);assert.equal(stages,1);assert(words(h.get()).includes('Unconfirmed save'));
  draft={...draft,text:'New typing stays',files:[...draft.files,{key:'new',file:new File(['new'],'new.txt')}]};
@@ -50,6 +50,30 @@ const drain=async()=>{for(let i=0;i<8;i++)await new Promise(r=>setImmediate(r));
  assert.equal(nodes(h.get()).filter(n=>n.tag==='time').length,1);assert.equal((words(h.get()).match(/Local timezone:/g)||[]).length,1);
  assert(!nodes(articles()[0]).some(n=>n.tag==='details'),'compact rows do not mount recipient details');
  await click('Edit schedule');const recipients=nodes(articles()[0]).find(n=>n.tag==='details');assert(recipients&&!recipients.props.open,'recipient details start collapsed');assert.equal(words(recipients.props.children[0]),'Recipients');assert(words(recipients).includes('Verified Casey'));assert(!words(recipients).includes('Saved timezone:'),'same saved timezone is not repeated');await click('Close details');
+ { // Where a waiting message is; an unconfirmed cancel stays listed, and one that came too late is said.
+  const before=rows.length,place=[['server','','even if your devices are off'],['device','Only on this device','must be on and online'],['saving','Not saved to the server yet','An earlier version can still be sent'],['cancelling','Cancelling…','can still be sent']];
+  rows.push(...place.map(([sync],i)=>({...rows[0],id:'at-'+sync,sync,state:sync==='cancelling'?'cancelled':'pending',body:'at '+sync,due:new Date(Date.UTC(2036,0,1+i)).toISOString()})));revision++;h.render();await drain();
+  const at=sync=>{const a=articles().find(n=>words(n).includes('at '+sync));assert(a,sync+' is listed');return a;};
+  for(const [sync,label,detail]of place){
+   assert(words(at(sync)).includes(label));const open=()=>nodes(at(sync)).find(n=>n.tag==='Button'&&/schedule$|details$/.test(n.props['aria-label']||''));open().props.onClick();await drain();
+   assert(words(at(sync)).includes(detail),detail);assert.equal(words(at(sync)).includes('Send now'),sync!=='cancelling');open().props.onClick();await drain();
+  }
+  const late=rows.find(r=>r.id==='at-cancelling');Object.assign(late,{state:'sent',sync:undefined,detail:'It was sent before the last change reached the server.'});rows.find(r=>r.id==='at-server').due=new Date(Date.now()-1000).toISOString();revision++;h.render();await drain();
+  assert(nodes(h.get()).some(n=>n.props.role==='status'&&words(n).includes(late.detail)),'a late cancel is said');assert(words(at('server')).includes('Sending…'));
+  // The cancel was already too late when the list was first read after it: said all the same.
+  const quick=rows.find(r=>r.id==='at-server'),cancel=api.cancelSchedule;quick.due=new Date(Date.UTC(2036,0,1)).toISOString();revision++;h.render();await drain();
+  api.cancelSchedule=async()=>{Object.assign(quick,{state:'sent',sync:undefined,detail:'It went out before the cancel reached the server.'});return{...quick,state:'cancelled',sync:'cancelling',detail:''};};
+  nodes(at('server')).find(n=>n.tag==='Button'&&/schedule$|details$/.test(n.props['aria-label']||'')).props.onClick();await drain();nodes(at('server')).find(n=>n.tag==='Button'&&words(n)==='Cancel schedule').props.onClick();await drain();
+  assert(nodes(h.get()).some(n=>n.props.role==='status'&&words(n).includes(quick.detail)),'a cancel too late before the first refresh is said');api.cancelSchedule=cancel;
+  // The lookup that explains it failed once: the next list asks again, and an answered one is not asked twice.
+  const lost={...rows[0],id:'at-lost',sync:'cancelling',state:'cancelled',body:'at lost',due:new Date(Date.UTC(2036,0,9)).toISOString()};rows.push(lost);revision++;h.render();await drain();assert(at('lost'));
+  const lookup=api.schedule;let asked=0;api.schedule=async id=>{if(id!=='at-lost')return lookup(id);if(!asked++)throw Error('offline');return lookup(id);};
+  Object.assign(lost,{state:'sent',sync:undefined,detail:'It was sent while the lookup was offline.'});revision++;h.render();await drain();
+  const said=()=>nodes(h.get()).some(n=>n.props.role==='status'&&words(n).includes(lost.detail));
+  assert.equal(asked,1);assert(!said());revision++;h.render();await drain();assert(said(),'a failed lookup does not lose the late cancel');
+  revision++;h.render();await drain();assert.equal(asked,2,'an answered lookup is not repeated');api.schedule=lookup;
+  rows.splice(before);revision++;h.render();await drain();assert.equal(articles().length,1);
+ }
  props.reason='Sending is paused in this chat.';h.render();await drain();assert(find('Button','Schedule message').props.disabled);assert(!find('Button','Scheduled messages').props.disabled);props.reason='';h.render();await drain();
  await click('Edit schedule');
  const removeFiles=()=>nodes(articles()[0]).find(n=>n.tag==='input'&&n.props.type==='checkbox');
@@ -91,7 +115,7 @@ const drain=async()=>{for(let i=0;i<8;i++)await new Promise(r=>setImmediate(r));
  await click('Close details');rows[0].state='pending';revision++;h.render();await drain();
  await click('Edit schedule');audience={persons:['person','new-person'],pids:[]};await click('Review audience');assert(words(h.get()).includes('Confirm reviewed audience'));assert(!words(h.get()).includes('New audience explicitly confirmed'));
  await click('Confirm reviewed audience');assert(words(h.get()).includes('New audience explicitly confirmed'));await click('Save schedule changes');change=calls.filter(c=>c[0]==='edit').at(-1)[1];assert.deepEqual(Array.from(change.audience.persons),['person','new-person']);
- await click('Edit schedule');await click('Send now');assert.equal(calls.filter(c=>c[0]==='now').at(-1)[1].rev,3);assert.equal(articles().length,0);assert(words(h.get()).includes('No scheduled messages pending in this chat on this device.'));assert(!words(h.get()).includes('Queued to send'));
+ await click('Edit schedule');await click('Send now');assert.equal(calls.filter(c=>c[0]==='now').at(-1)[1].rev,3);assert.equal(articles().length,0);assert(words(h.get()).includes('No scheduled messages in this chat.'));assert(!words(h.get()).includes('Queued to send'));
  await click('Show history');assert(words(h.get()).includes('Queued to send'));assert(!words(h.get()).includes('Delivered'));assert.equal(nodes(find('section','Scheduled message history')).filter(n=>n.tag==='article').length,3);
  revision++;h.render();await drain();assert.equal(find('Button','Hide history').props['aria-expanded'],true,'history visibility survives background refresh');await click('Hide history');
  rows.push({...rows[0],id:'cancel',rev:7,state:'pending'});revision++;h.render();await drain();conflict=true;await click('Edit schedule');await click('Cancel schedule');assert(words(h.get()).includes('revision changed'));assert.equal(rows.find(r=>r.id==='cancel').state,'pending');await click('Edit schedule');await click('Cancel schedule');assert.deepEqual(calls.filter(c=>c[0]==='cancel').at(-1)[1],{id:'cancel',rev:8});

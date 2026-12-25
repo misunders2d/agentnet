@@ -569,8 +569,9 @@ types are the Go structs in `internal/ui/*.go`, generated into
 - Scheduled messages: offer the optional routes only with `overview.schedules`.
   Use a separate durable Save for ordinary human DM/group/existing-topic drafts;
   do not call normal send, clear a draft early or show an optimistic sent bubble.
-  Show the chosen timezone, a future instant, approved audience and the local
-  running/page-open requirement. Preserve an unconfirmed save's immutable ID,
+  Show the chosen timezone, a future instant, approved audience and, for a
+  waiting row, where it is (`sync`): only a row on the server goes out with this
+  device off, and an unconfirmed cancel stays listed. Preserve an unconfirmed save's immutable ID,
   payload and actual files across navigation. Retry that same ID with re-staged
   actual files; a presence lookup alone never clears a draft. A reload cannot
   recover file bytes and must not automatically resend or allocate a replacement

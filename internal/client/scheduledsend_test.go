@@ -39,6 +39,20 @@ func scheduleCopies(t *testing.T, a *Agent, s ScheduledSend) int {
 	}
 	return n
 }
+
+// sendNow is Send now and its outcome, also when the relay holds the schedule
+// and the message goes out there.
+func sendNow(t *testing.T, a *Agent, id string, rev int64) (s ScheduledSend, err error) {
+	t.Helper()
+	if s, err = a.SendScheduledNow(tctx(t), id, rev); err != nil || s.State != ScheduledPending {
+		return s, err
+	}
+	eventually(t, "the relay's answer to Send now", func() bool { s = scheduleOf(t, a, id); return s.State != ScheduledPending })
+	if s.State == ScheduledNeedsReview && strings.Contains(s.Detail, "audience changed") {
+		err = ErrScheduledAudience
+	}
+	return s, err
+}
 func scheduleOf(t *testing.T, a *Agent, id string) ScheduledSend {
 	t.Helper()
 	s, ok, e := a.ScheduledSend(id)
@@ -750,11 +764,11 @@ func TestScheduledSendGuestTopicAndAudience(t *testing.T) {
 		t.Fatal("ordinary edit silently widened approved audience", old, e)
 	}
 	// A new named-topic guest cannot widen the unrelated Main schedule.
-	got, e := a.SendScheduledNow(tctx(t), main.ID, main.Rev)
+	got, e := sendNow(t, a, main.ID, main.Rev)
 	if e != nil || got.State != ScheduledSent {
 		t.Fatal("unrelated topic changed", got, e)
 	}
-	got, e = a.SendScheduledNow(tctx(t), old.ID, old.Rev)
+	got, e = sendNow(t, a, old.ID, old.Rev)
 	if !errors.Is(e, ErrScheduledAudience) || got.State != ScheduledNeedsReview || scheduleCopies(t, a, old) != 0 {
 		t.Fatal("topic guest growth leaked", got, e)
 	}
@@ -769,7 +783,7 @@ func TestScheduledSendGuestTopicAndAudience(t *testing.T) {
 	if e != nil || !slices.Contains(reviewed.Audience.PIDs, p.PID) {
 		t.Fatal(reviewed, e)
 	}
-	got, e = a.SendScheduledNow(tctx(t), reviewed.ID, reviewed.Rev)
+	got, e = sendNow(t, a, reviewed.ID, reviewed.Rev)
 	if e != nil || got.State != ScheduledSent {
 		t.Fatal("reviewed guest audience", got, e)
 	}
@@ -798,7 +812,7 @@ func TestScheduledSendGuestTopicAndAudience(t *testing.T) {
 	if _, e = guest.ScheduleSend(futureSchedule(conv)); e == nil {
 		t.Fatal("guest scheduled outside named topic")
 	}
-	got, e = guest.SendScheduledNow(tctx(t), own.ID, own.Rev)
+	got, e = sendNow(t, guest, own.ID, own.Rev)
 	if e != nil || got.State != ScheduledSent {
 		t.Fatal("guest human dispatch", got, e)
 	}

@@ -952,6 +952,12 @@ func (b *sendBatch) names(id string) bool {
 // storeConvOutbox stores one send's copies now, or, inside a drain, stages
 // them for the drain's one transaction.
 func (a *Agent) storeConvOutbox(ctx context.Context, copies []outCopy, local envelope.Inner, claim func(*sql.Tx, string) error, jobKey string, before beforeConvStore, binding *replyBinding) error {
+	if h := holding(ctx); h != nil {
+		if jobKey != "" || binding != nil {
+			return errors.New("the relay holds only an ordinary message")
+		}
+		return a.storeHeld(h, copies, local, claim, before)
+	}
 	b := stagingBatch(ctx)
 	if b == nil {
 		return a.store.addConvOutboxGuarded(copies, local, claim, jobKey, before, binding)

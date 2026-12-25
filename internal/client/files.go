@@ -587,22 +587,21 @@ func (a *Agent) fetchCiphertext(ctx context.Context, f FileInfo) error {
 // so far to progress, when given (FetchFile).
 func (a *Agent) fetchCiphertextTo(ctx context.Context, f FileInfo, progress func(int64)) error {
 	done := a.downloadPath(f.BlobID)
-	if _, err := os.Stat(done); err == nil {
-		return nil
-	}
 	if err := secfile.EnsureDir(filepath.Dir(done)); err != nil {
 		return err
 	}
 	// One fetch of a blob at a time, across goroutines and processes (the
 	// background keeping of conversation files, a person opening or saving
-	// it): both append to the same partial file.
+	// it): both append to the same partial file. A finished file counts only
+	// under this lock too: the fetch that gave it its name may still hold it,
+	// and Windows opens it for nobody else until it lets go.
 	release, err := lockfile.Wait(done + ".lock")
 	if err != nil {
 		return err
 	}
 	defer release()
 	if _, err := os.Stat(done); err == nil {
-		return nil // fetched meanwhile
+		return nil // here already, or fetched meanwhile
 	}
 	part := done + ".part"
 	w, err := os.OpenFile(part, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)

@@ -9147,6 +9147,27 @@ led to these changes a person can see:
 | Settings list | The name is whole; its value shortens |
 | Any disabled control | Dimmed to 50%, so its label stays readable |
 
+## Scheduled messages on every device, December 25, 2026
+
+Counterpart: Telegram keeps scheduled messages on its server; every client lists
+and changes one set, and Send now is a request to it
+(`messages.getScheduledHistory`, `messages.sendScheduledMessages`). The local
+change still shows at once; the server's answer decides.
+
+| Interaction | Local result |
+|---|---|
+| Save a schedule | Listed at once as "Only on this device" until the server has it; saved offline, the toast says so |
+| Schedule, change or cancel on another own device | The list follows, with its text, files, time and saved time zone |
+| Change | The new text shows at once with "Not saved to the server yet" until it is |
+| Cancel | "Cancelling…" and still listed until the server confirms; if it was already sent, the list says so |
+| Send now | "Preparing to send", then "Sending…" until the server sent it |
+
+`TestBrowserHeldScheduleLive` runs a laptop and a phone of one person over a real
+relay with both off at the due time. `TestBrowserHeldSchedule` (also on real
+IndexedDB) covers lost answers, races and devices off; the dialog checks and
+`TestComicOutboxRendered` cover the wording; `TestScheduleLiveRendered` clicks
+create, edit and history through to the recipient.
+
 ## Calm chats (owner, December 25, 2026)
 
 Owner, on v0.11.41: "lots of technical useless stuff". Contrast numbers had

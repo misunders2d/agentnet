@@ -1184,7 +1184,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
     : "Ask " + target.name;
   const scheduleWhy = scheduleReason({supported:overview?.schedules,conv,ordinary:!!dm && target.kind === "conversation",
     frozen:!!closed,visitor,newTopic:!!draft.newTopic,missing:missingReply || missingTopic,
-    fileReason:files.length && store.host.platform === "android" ? "File scheduling is unavailable in this mobile interface. Remove the files to schedule text." : limit});
+    fileReason:limit});
   const showSchedule = (pane: SchedulePane) => { if (pane === "list") { setSchedulePane(null); store.showTab("outbox", "scheduled"); } else setSchedulePane(pane); };
   const scheduleDialogs = <ScheduleDialogs key={conv} pane={schedulePane} onPane={showSchedule} conv={conv} dm={dm} reason={scheduleWhy}
     capture={() => {const current=latest();return {draft:{...current,files:[...(current.files || [])]},body:withQuote(current,sentText(readDraft(current.text)),dm)};}} />;

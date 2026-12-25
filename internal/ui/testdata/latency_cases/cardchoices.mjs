@@ -36,6 +36,7 @@ host.api=async(path,body)=>{
  }
  const write=path==='/api/act'&&cardWrites.get(body?.do);
  if(!write)return cardAPI(path,body);
+ body=JSON.parse(JSON.stringify(body)); // what is sent: an unset field is not
  assert(Object.keys(body).length===2&&body.id===write.id&&!write.done,'exact card decision and authorization target');
  await pause(90);
  if(!write.refused){write.refused=true;throw Error('Fixture card decision refused: '+body.do);}

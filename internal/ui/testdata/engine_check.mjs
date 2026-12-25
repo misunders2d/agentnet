@@ -737,6 +737,11 @@ async function handle(req) {
     }
     return { v: await engine.api("/api/dm/send", { conv: req.conv, body: req.body || "", files, preview_file }) };
   }
+  case "schedule": { // a schedule action, with files as the page gives them
+    const body = { ...req.body };
+    if (body.files) body.files = body.files.map((f) => { const bytes = new Uint8Array(Buffer.from(f.b64, "base64")); return { name: f.name, size: bytes.length, bytes }; });
+    return { v: await engine.api("/api/schedule/" + req.do, body) };
+  }
   case "requestFollowup": { // a reply to an agent's answer (a correction), with files as the page gives them
     const files = (req.files || []).map((f) => { const bytes = new Uint8Array(Buffer.from(f.b64, "base64")); return { name: f.name, size: bytes.length, bytes }; });
     return { v: await engine.api("/api/request/followup", { conv: req.conv, ref: req.ref, id: req.id, body: req.body || "", files }) };

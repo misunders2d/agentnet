@@ -279,6 +279,11 @@ func (a *Agent) streamOnce(ctx context.Context) (healthy bool, err error) {
 		}
 	}()
 	defer func() { cancel(); <-workerDone }()
+	if a.held.connected(resp.Header) {
+		schedulesDone := make(chan struct{})
+		go func() { defer close(schedulesDone); a.scheduleLoop(ctx) }()
+		defer func() { cancel(); <-schedulesDone }()
+	}
 	a.kickMu.Lock()
 	a.kick = func() {
 		a.postFreshReads()
@@ -495,6 +500,8 @@ func (a *Agent) dispatch(ctx context.Context, event, data string) error {
 		a.onTeams([]byte(data)) // the Hub's team directory (teams.go): references queued, verified by the sync worker
 	case "groups":
 		a.onGroupHeads([]byte(data)) // the caller's group journal heads (convgroup.go): noted, fetched by the sync worker
+	case "schedules":
+		a.onSchedules([]byte(data)) // what the relay holds for this person (heldschedule.go)
 	case "link":
 		a.onLinkEvent([]byte(data)) // a device asks to join this person (link.go)
 	case "ping":
@@ -1051,6 +1058,7 @@ func (a *Agent) startWorker(ctx context.Context) (func(), error) {
 			a.store.continuityDirty.Store(true)
 			a.freshReads.due.Store(true) // another process may have marked messages read
 			work |= convRetry            // a local participation record shares its public scope with guests now
+			a.held.wake()                // or scheduled, changed or cancelled one
 		}
 		a.convWork.due(work)
 		// A responder or named agent was set or removed: say so.

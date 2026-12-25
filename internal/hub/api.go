@@ -42,6 +42,10 @@ func (h *Hub) routes() http.Handler {
 	mux.HandleFunc("GET /v1/persons/{id}/chain", h.handleChain)
 	mux.HandleFunc("PUT /v1/caps", h.handlePutCaps)
 	mux.HandleFunc("POST /v1/messages", h.handlePostMessage)
+	mux.HandleFunc("POST /v1/schedules/{id}/copies", h.handleScheduleCopies) // schedule.go: messages held until their due time
+	mux.HandleFunc("PUT /v1/schedules/{id}", h.handleScheduleCommit)
+	mux.HandleFunc("GET /v1/schedules/{id}", h.handleScheduleGet)
+	mux.HandleFunc("DELETE /v1/schedules/{id}", h.handleScheduleCancel)
 	mux.HandleFunc("POST /v1/signal", h.handleSignal)
 	mux.HandleFunc("PUT /v1/agent-catalog", h.handleAgentCatalogPut)
 	mux.HandleFunc("GET /v1/agents/{label}/{agent}/agent-catalog", h.handleAgentCatalogGet)

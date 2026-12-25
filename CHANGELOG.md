@@ -6,6 +6,13 @@ This record starts with v0.8.1; earlier releases remain on the
 
 ## Unreleased
 
+- A scheduled message shows on all your devices, where you can change, cancel
+  or send it now. The server sends it on time even when all of them are off.
+  It holds the message encrypted and cannot read it. Files can be scheduled on
+  Android too. Messages that tag an agent or open a new topic still cannot be
+  scheduled.
+- On Windows, opening a file at the moment its download finishes no longer
+  fails.
 - Agents and people joining, invited or leaving one after another are one
   short line in the chat. Press it for who invited or dismissed whom, devices,
   times and what each agent saw.
