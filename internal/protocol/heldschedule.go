@@ -52,9 +52,61 @@ type ScheduleCopy struct {
 	View     bool            `json:"view,omitempty"`
 }
 
+// ScheduleView is that description: what the person's other devices show and
+// seal again. Body is left out (BodyInCopy) when only the ordinary copy for
+// the same device has room for it.
+type ScheduleView struct {
+	V          int            `json:"v"`
+	ID         string         `json:"id"`
+	Conv       string         `json:"conv"`
+	Topic      string         `json:"topic,omitempty"`
+	Body       string         `json:"body,omitempty"`
+	BodyInCopy bool           `json:"body_in_copy,omitempty"`
+	ReplyTo    string         `json:"reply_to,omitempty"`
+	Quote      string         `json:"quote,omitempty"`
+	Due        int64          `json:"due"` // unix seconds
+	Timezone   string         `json:"timezone"`
+	Persons    []string       `json:"persons"` // the approved audience
+	PIDs       []string       `json:"pids"`
+	AuthorPID  string         `json:"author_pid,omitempty"`
+	Files      []ScheduleFile `json:"files,omitempty"`
+}
+
+// ScheduleFile names one attached file by its plain content.
+type ScheduleFile struct {
+	SHA256 string `json:"sha256"`
+	Size   int64  `json:"size"`
+	Name   string `json:"name"`
+}
+
+// ParseScheduleView checks a view's shape. What it says still comes only from
+// a current human device of the same person.
+func ParseScheduleView(data []byte) (ScheduleView, error) {
+	var v ScheduleView
+	bad := errors.New("schedule: invalid view")
+	if len(data) > MaxBody || decodeStrictJSON(data, &v) != nil || v.V != 1 || !ValidID(v.ID) || !ValidHash(v.Conv) ||
+		v.Topic != "" && !ValidID(v.Topic) || v.ReplyTo != "" && !ValidID(v.ReplyTo) || v.Quote != "" && !ValidID(v.Quote) ||
+		v.Due <= 0 || v.Due > MaxTopicTitleRevision || len(v.Timezone) > 64 || v.BodyInCopy && v.Body != "" || v.AuthorPID != "" && !ValidID(v.AuthorPID) {
+		return v, bad
+	}
+	for _, id := range append(append([]string(nil), v.Persons...), v.PIDs...) {
+		if !ValidID(id) {
+			return v, bad
+		}
+	}
+	for _, f := range v.Files {
+		if !ValidHash(f.SHA256) || f.Size < 0 || f.Name == "" {
+			return v, bad
+		}
+	}
+	return v, nil
+}
+
 // ScheduleCopies stages copies for one revision (POST
-// /v1/schedules/{id}/copies?rev=N); several requests may add to it. Nothing
-// staged is ever sent before ScheduleCommit.
+// /v1/schedules/{id}/copies?rev=N); several requests may add to it. The first
+// one (&first=1) drops what this device staged for that revision before, so a
+// message sealed again starts clean. Nothing staged is ever sent before
+// ScheduleCommit.
 type ScheduleCopies struct {
 	Copies []ScheduleCopy `json:"copies"`
 }

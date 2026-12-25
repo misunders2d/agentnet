@@ -60,6 +60,9 @@ func (a *Agent) Cleanup(saved bool) (CleanupResult, error) {
 		keep[id] = true
 	}
 	rows.Close()
+	if err = a.store.heldSpooled(keep); err != nil { // a schedule's copies not on the relay yet
+		return res, err
+	}
 	spool := filepath.Join(a.home, "spool")
 	entries, _ := os.ReadDir(spool)
 	for _, e := range entries {

@@ -685,6 +685,8 @@ func addConvOutboxTx(tx *sql.Tx, copies []outCopy, local envelope.Inner, claim f
 		return e
 	} else if !admission.accepted.IsZero() {
 		now = admission.accepted
+	} else if i := slices.IndexFunc(copies, func(c outCopy) bool { return c.state == protocol.StateCustody }); i >= 0 {
+		now = time.Unix(copies[i].in.TS, 0) // the relay sent these at their scheduled time (closeSchedule)
 	}
 	at := now
 	for i, c := range copies {

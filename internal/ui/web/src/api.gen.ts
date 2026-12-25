@@ -1355,6 +1355,7 @@ export interface ScheduledSend {
   audience: ScheduledAudience;
   files: ScheduledFile[] | null;
   detail?: string;
+  sync?: string;
 }
 
 export interface SearchHit {

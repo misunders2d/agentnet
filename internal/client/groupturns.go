@@ -427,7 +427,7 @@ func (a *Agent) sendGroupTurn(ctx context.Context, conv string, m ConvOutgoing, 
 			if person.roster.Person != me.roster.Person {
 				fan = append(fan, envelope.Fan{Person: person.roster.Person, Roster: person.roster.Hash()})
 			}
-			in := envelope.Inner{V: envelope.Version2, ID: protocol.NewID(), LID: lid, From: a.Address, To: device.Address, TS: time.Now().Unix(), Kind: envelope.KindMessage, Conv: conv, Root: raw, Body: m.Body, ReplyTo: reply, Quote: quote, Topic: m.Topic, TopicEvent: m.TopicEvent, TopicDone: m.TopicDone, Origin: m.Origin, Emotion: m.Emotion, Replica: person.roster.Person == me.roster.Person, Fan: fan}
+			in := envelope.Inner{V: envelope.Version2, ID: protocol.NewID(), LID: lid, From: a.Address, To: device.Address, TS: sendTS(ctx), Kind: envelope.KindMessage, Conv: conv, Root: raw, Body: m.Body, ReplyTo: reply, Quote: quote, Topic: m.Topic, TopicEvent: m.TopicEvent, TopicDone: m.TopicDone, Origin: m.Origin, Emotion: m.Emotion, Replica: person.roster.Person == me.roster.Person, Fan: fan}
 			if m.TopicEvent == nil && ownGroupEditReader(me, a.Self(), key) && a.requireParticipationCaps(ctx, key, protocol.CapControlV2) == nil {
 				if editReaders == nil {
 					editReaders = groupEditReaders(members)
@@ -452,7 +452,7 @@ func (a *Agent) sendGroupTurn(ctx context.Context, conv string, m ConvOutgoing, 
 			return ConvSent{}, e
 		}
 		fan := []envelope.Fan{{Person: me.roster.Person, Roster: me.roster.Hash()}}
-		in := envelope.Inner{V: envelope.Version2, ID: protocol.NewID(), LID: lid, From: a.Address, To: a.Address, TS: time.Now().Unix(), Kind: envelope.KindMessage, Conv: conv, Root: raw, Body: m.Body, ReplyTo: reply, Quote: quote, Topic: m.Topic, TopicEvent: m.TopicEvent, TopicDone: m.TopicDone, Origin: m.Origin, Emotion: m.Emotion, Replica: true, Fan: fan}
+		in := envelope.Inner{V: envelope.Version2, ID: protocol.NewID(), LID: lid, From: a.Address, To: a.Address, TS: sendTS(ctx), Kind: envelope.KindMessage, Conv: conv, Root: raw, Body: m.Body, ReplyTo: reply, Quote: quote, Topic: m.Topic, TopicEvent: m.TopicEvent, TopicDone: m.TopicDone, Origin: m.Origin, Emotion: m.Emotion, Replica: true, Fan: fan}
 		copies = append(copies, outCopy{in: in, state: protocol.StateDelivered, required: protocol.CapGroup, recipientFP: a.Self().Fingerprint(), groupAdmission: admission.Hash()})
 		seals = append(seals, sealing{recipient: recipient})
 	}

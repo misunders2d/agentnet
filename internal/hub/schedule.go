@@ -95,7 +95,7 @@ type stagedCopy struct {
 	view      bool
 }
 
-func (s *store) stageSchedule(caller, id string, rev int64, copies []stagedCopy, now time.Time) error {
+func (s *store) stageSchedule(caller, id string, rev int64, first bool, copies []stagedCopy, now time.Time) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -117,6 +117,11 @@ func (s *store) stageSchedule(caller, id string, rev int64, copies []stagedCopy,
 	}
 	if _, err := tx.Exec(`DELETE FROM held_copies WHERE staged_at<? AND NOT EXISTS(SELECT 1 FROM held_sets h WHERE h.id=held_copies.set_id AND h.rev=held_copies.rev AND h.author=held_copies.author)`, now.Add(-stagedTTL).Unix()); err != nil {
 		return err
+	}
+	if first { // rev is not committed yet (checked above), so only unfinished copies go
+		if _, err := tx.Exec(`DELETE FROM held_copies WHERE set_id=? AND rev=? AND author=?`, id, rev, caller); err != nil {
+			return err
+		}
 	}
 	for _, c := range copies {
 		var set, author string
@@ -729,7 +734,7 @@ func (h *Hub) handleScheduleCopies(w http.ResponseWriter, r *http.Request) {
 		s.canonical, _ = json.Marshal(s.env)
 		copies = append(copies, s)
 	}
-	if err := h.store.stageSchedule(caller, id, rev, copies, time.Now()); err != nil {
+	if err := h.store.stageSchedule(caller, id, rev, r.URL.Query().Get("first") == "1", copies, time.Now()); err != nil {
 		h.writeScheduleError(w, err)
 		return
 	}

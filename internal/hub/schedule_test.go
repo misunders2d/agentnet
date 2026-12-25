@@ -535,3 +535,29 @@ func TestScheduleSurvivesARestart(t *testing.T) {
 	}
 	want(t, "bob", w.delivered(t, w.bob), []string{"late but sent"})
 }
+
+// Copies sealed again for a change not committed yet replace what the same
+// device sent for it before; the other device's stay.
+func TestScheduleStagedAgainFromTheStart(t *testing.T) {
+	w := newScheduleWorld(t)
+	id, due := protocol.NewID(), w.now.Add(time.Hour).Unix()
+	if c, b := w.stage(t, w.laptop, id, 1, held(sealFor(t, w.laptop, w.bob, due, "the other device's"), false)); c != http.StatusNoContent {
+		t.Fatalf("stage: %d %s", c, b)
+	}
+	for _, body := range []string{"sealed first", "sealed again"} {
+		path := fmt.Sprintf("/v1/schedules/%s/copies?rev=1&first=1", id)
+		if c, b := w.phone.call(t, w.h, "POST", path, protocol.ScheduleCopies{Copies: []protocol.ScheduleCopy{held(sealFor(t, w.phone, w.bob, due, body), false)}}); c != http.StatusNoContent {
+			t.Fatalf("stage %q: %d %s", body, c, b)
+		}
+	}
+	var n int
+	if err := w.h.store.db.QueryRow(`SELECT count(*) FROM held_copies WHERE set_id=?`, id).Scan(&n); err != nil || n != 2 {
+		t.Fatalf("%d copies wait, want one of each device: %v", n, err)
+	}
+	if c, s := w.commit(t, w.phone, id, protocol.ScheduleCommit{Due: due, Copies: 1}); c != http.StatusOK {
+		t.Fatalf("commit: %d %+v", c, s)
+	}
+	w.now = w.now.Add(time.Hour)
+	w.round(t)
+	want(t, "bob", w.delivered(t, w.bob), []string{"sealed again"})
+}

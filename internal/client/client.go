@@ -91,6 +91,7 @@ type Agent struct {
 	store             *store
 	teams             teamRuntime   // the relay's team directory as last seen (teams.go)
 	typing            typingRuntime // live typing signals, memory only (typing.go)
+	held              heldWork      // schedules the relay holds (heldschedule.go)
 	groupWork         groupWork     // group journal upkeep due on the next sync (convgroup.go)
 	hub               *hubConn
 	networkWake       chan struct{} // a platform network change interrupts reconnect backoff
