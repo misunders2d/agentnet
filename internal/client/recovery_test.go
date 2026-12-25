@@ -150,7 +150,7 @@ func mustJoin(t *testing.T, home, code, name string) *Agent {
 
 func runAgent(t *testing.T, a *Agent) func() {
 	t.Helper()
-	a.Logf = t.Logf
+	startLog(t, a, t.Logf)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { a.Run(ctx, RunOptions{}); close(done) }()

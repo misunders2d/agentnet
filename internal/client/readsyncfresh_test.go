@@ -269,16 +269,8 @@ type readerAsk struct{}
 // stream's member list names the pinned roster; without that list it asks.
 func TestReadMarkAdmissionTrustsCurrentMemberList(t *testing.T) {
 	w := newWorld(t, "")
-	stop := runAgent(t, w.alice)
-	runAgent(t, w.bob)
-	persons(t, w.alice, w.bob)
-	phone := linked(t, w.alice)
 	a := w.alice
-	me, _, err := a.store.selfPerson(a.Address)
-	if err != nil {
-		t.Fatal(err)
-	}
-	eventually(t, "a current member list", func() bool { return a.listedPerson(me.info.Person) })
+	// Before it runs: the daemon uses its transport from then on.
 	base := a.hub.http.Transport
 	var asked atomic.Int64
 	a.hub.http.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
@@ -287,6 +279,15 @@ func TestReadMarkAdmissionTrustsCurrentMemberList(t *testing.T) {
 		}
 		return base.RoundTrip(r)
 	})
+	stop := runAgent(t, w.alice)
+	runAgent(t, w.bob)
+	persons(t, w.alice, w.bob)
+	phone := linked(t, w.alice)
+	me, _, err := a.store.selfPerson(a.Address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "a current member list", func() bool { return a.listedPerson(me.info.Person) })
 	admit := func() {
 		t.Helper()
 		lid := protocol.NewID()
