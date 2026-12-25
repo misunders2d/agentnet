@@ -23,14 +23,53 @@ type hostLog struct {
 
 func watchLog(a *Agent) *hostLog {
 	l := &hostLog{}
-	logf := a.Logf
-	a.Logf = func(format string, args ...any) {
+	onLog(a, func(format string, args ...any) {
 		l.mu.Lock()
 		l.lines = append(l.lines, fmt.Sprintf(format, args...))
 		l.mu.Unlock()
+	})
+	return l
+}
+
+// logTap lets a test listen to an agent that is already running: its Logf is
+// read by every goroutine of the daemon, so it is set once, before Run.
+type logTap struct {
+	mu  sync.Mutex
+	fns []func(format string, args ...any)
+}
+
+var logTaps sync.Map // *Agent to *logTap
+
+// startLog gives an agent about to run its log.
+func startLog(t *testing.T, a *Agent, logf func(format string, args ...any)) {
+	tap := &logTap{}
+	logTaps.Store(a, tap)
+	t.Cleanup(func() { logTaps.Delete(a) })
+	a.Logf = func(format string, args ...any) {
+		tap.mu.Lock()
+		fns := tap.fns
+		tap.mu.Unlock()
+		for _, fn := range fns {
+			fn(format, args...)
+		}
 		logf(format, args...)
 	}
-	return l
+}
+
+// onLog also calls fn with every line an agent logs, before or while it runs.
+func onLog(a *Agent, fn func(format string, args ...any)) {
+	if v, ok := logTaps.Load(a); ok {
+		tap := v.(*logTap)
+		tap.mu.Lock()
+		tap.fns = append(tap.fns[:len(tap.fns):len(tap.fns)], fn)
+		tap.mu.Unlock()
+		return
+	}
+	logf := a.Logf
+	a.Logf = func(format string, args ...any) {
+		fn(format, args...)
+		logf(format, args...)
+	}
 }
 
 func (l *hostLog) has(part string) bool {

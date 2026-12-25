@@ -30,7 +30,7 @@ func fakeProgram(t *testing.T, v string) string {
 // runUntilStop runs a's daemon; res receives Run's result and stop ends it.
 func runUntilStop(t *testing.T, a *Agent, opts RunOptions) (res <-chan error, stop func()) {
 	t.Helper()
-	a.Logf = t.Logf
+	startLog(t, a, t.Logf)
 	ctx, cancel := context.WithCancel(context.Background())
 	out := make(chan error, 1)
 	finished := make(chan struct{})
