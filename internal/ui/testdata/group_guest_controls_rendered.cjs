@@ -1310,19 +1310,15 @@ if(process.env.AGENTNET_EMOJI_LAYOUT==='1'){
    await close();
    // A double click on More reactions: its second click lands on the grid that
    // opened under the pointer, and must not react. The next click must.
-   // Which message's button that is depends on the layout, so try a few places.
+   // Where the grid opens depends on fonts and layout, so the pointer goes to an
+   // emoji first; what makes it a second click is the event's own count.
+   await page.setViewportSize({width:1366,height:650});await settle(page);
    const reacts=()=>page.evaluate(()=>fixture.requests.filter(r=>r.path==='/api/message/react').length),before=await reacts();
-   await page.setViewportSize({width:1366,height:650});await settle(page);let under=false;
-   for(const block of ['end','center','start']){
-    await row('earlier-16').evaluate((e,block)=>e.scrollIntoView({block}),block);await settle(page);
-    await row('earlier-16').hover();await row('earlier-16').getByLabel(/^(Add a reaction|React)$/).first().click();
-    const more=await page.getByRole('button',{name:'More reactions',exact:true}).boundingBox(),x=more.x+more.width/2,y=more.y+more.height/2;
-    await page.mouse.click(x,y);await cells.first().waitFor();await settle(page);
-    under=await page.evaluate(([x,y])=>!!document.querySelector('#skin').shadowRoot.elementFromPoint(x,y).closest('[frimousse-emoji]'),[x,y]);
-    if(under)break;await close();
-   }
-   assert(under,'The grid opened under the pointer, so this checks the second click');
+   await openReaction('earlier-16');
+   const cell=await cells.filter({hasText:'😆'}).first().boundingBox();await page.mouse.move(cell.x+cell.width/2,cell.y+cell.height/2);
+   await page.evaluate(()=>{window.pressed=null;document.addEventListener('click',e=>{window.pressed=[e.detail,!!e.composedPath()[0].closest('[frimousse-emoji]')];},{capture:true,once:true});});
    await page.mouse.down({clickCount:2});await page.mouse.up({clickCount:2});await settle(page);
+   assert.deepEqual(await page.evaluate(()=>window.pressed),[2,true],'A second click landed on an emoji');
    assert(await root.isVisible()&&await reacts()===before,'The second click of a double click chooses nothing');
    await cells.filter({hasText:'😆'}).click();await root.waitFor({state:'detached'});
    await page.waitForFunction(n=>fixture.requests.filter(r=>r.path==='/api/message/react').length>n,before);assert.equal((await lastReact()).emoji,'😆');
