@@ -228,6 +228,7 @@ func (h *Hub) handleStream(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(protocol.MembersHeader, "1")
 		w.Header().Set(protocol.TeamsHeader, "1") // the team directory rides on the members generation (teams.go)
 		w.Header().Set(protocol.SignalsHeader, "1")
+		w.Header().Set(protocol.SchedulesHeader, "1")
 		if h.cfg.KlipyClientKey != "" {
 			w.Header().Set(protocol.KlipyHeader, h.cfg.KlipyClientKey)
 		}
@@ -309,6 +310,7 @@ func (h *Hub) handleStream(w http.ResponseWriter, r *http.Request) {
 	var sentMembersSum, sentTeamsSum [sha256.Size]byte
 	sentLinks := int64(-1) // and the devices waiting for this one's approval
 	linked := map[string]bool{}
+	sentSchedules := ""  // the person's waiting scheduled messages, sent when they change (schedule.go)
 	sentGroupHeads := "" // the caller's group journal heads, sent when they change (groups.go)
 	for {
 		if _, required := h.updateRequired(version); required { // on connect, or its grace ended meanwhile
@@ -364,6 +366,14 @@ func (h *Hub) handleStream(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			sentMembers, sentAgain = gen, again
+		}
+		if open, err := h.store.openSchedules(caller); err != nil {
+			return
+		} else if data, _ := json.Marshal(protocol.Schedules{Schedules: open}); string(data) != sentSchedules {
+			if !write("event: schedules\ndata: %s\n\n", data) {
+				return
+			}
+			sentSchedules = string(data)
 		}
 		if heads, err := h.store.groupHeads(caller); err != nil {
 			return

@@ -72,7 +72,7 @@ func TestBrowserOriginsExposesStreamCapabilitiesWithoutOpeningAuthority(t *testi
 			http.Error(w, "signature required", http.StatusUnauthorized)
 			return
 		}
-		for _, header := range []string{protocol.MembersHeader, protocol.TeamsHeader, protocol.SignalsHeader} {
+		for _, header := range []string{protocol.MembersHeader, protocol.TeamsHeader, protocol.SignalsHeader, protocol.SchedulesHeader} {
 			w.Header().Set(header, "1")
 		}
 		w.WriteHeader(http.StatusOK)
@@ -110,11 +110,11 @@ func TestBrowserOriginsExposesStreamCapabilitiesWithoutOpeningAuthority(t *testi
 			}
 			continue
 		}
-		want := "Content-Length, Content-Range, " + protocol.MembersHeader + ", " + protocol.TeamsHeader + ", " + protocol.SignalsHeader + ", " + protocol.KlipyHeader
+		want := "Content-Length, Content-Range, " + protocol.MembersHeader + ", " + protocol.TeamsHeader + ", " + protocol.SignalsHeader + ", " + protocol.SchedulesHeader + ", " + protocol.KlipyHeader
 		if exposed != want || rec.Header().Get("Access-Control-Allow-Origin") != c.origin {
 			t.Fatalf("exposure=%q", exposed)
 		}
-		for _, header := range []string{protocol.MembersHeader, protocol.TeamsHeader, protocol.SignalsHeader} {
+		for _, header := range []string{protocol.MembersHeader, protocol.TeamsHeader, protocol.SignalsHeader, protocol.SchedulesHeader} {
 			value := rec.Header().Get(header)
 			if c.authenticated && value != "1" {
 				t.Fatalf("missing declared %s", header)

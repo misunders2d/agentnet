@@ -59,8 +59,11 @@ type Usage struct {
 	Undelivered, Delivered, Unattached, Uploading Amount
 	// Kept: delivered attachments their recipient asked the Hub to keep
 	// until it fetches them (keptattachments.go); Cleanup spares them.
-	Kept  Amount `json:"kept"`
-	Quota int64  `json:"-"`
+	Kept Amount `json:"kept"`
+	// Scheduled: files of messages waiting for their due time (schedule.go);
+	// Cleanup spares them.
+	Scheduled Amount `json:"scheduled"`
+	Quota     int64  `json:"-"`
 }
 
 // Amount is a count of files and their total size.
@@ -89,7 +92,8 @@ func (m *Maintenance) Usage() (Usage, error) {
 		{&u.Undelivered, `b.state = ? AND m.state = ?`, []any{protocol.BlobStored, protocol.StateCustody}},
 		{&u.Delivered, `b.state = ? AND m.state IN (?, ?, ?) AND NOT ` + keptForReader, []any{protocol.BlobStored, protocol.StateDelivered, protocol.StateQuarantined, protocol.StateExpired}},
 		{&u.Kept, `b.state = ? AND m.state IN (?, ?, ?) AND ` + keptForReader, []any{protocol.BlobStored, protocol.StateDelivered, protocol.StateQuarantined, protocol.StateExpired}},
-		{&u.Unattached, `b.state = ? AND b.message_id IS NULL`, []any{protocol.BlobStored}},
+		{&u.Unattached, `b.state = ? AND b.message_id IS NULL AND b.held IS NULL`, []any{protocol.BlobStored}},
+		{&u.Scheduled, `b.state = ? AND b.held IS NOT NULL`, []any{protocol.BlobStored}},
 		{&u.Uploading, `b.state != ?`, []any{protocol.BlobStored}},
 	}
 	for _, s := range sets {
@@ -110,7 +114,7 @@ func (m *Maintenance) Cleanup(delivered, unattached, uploadTTL time.Duration) (A
 	now := time.Now()
 	rows, err := m.store.db.Query(`SELECT b.id, b.size FROM blobs b LEFT JOIN messages m ON m.id = b.message_id
 		WHERE (b.state = ? AND m.state IN (?, ?, ?) AND coalesce(m.delivered_at, m.created_at) < ? AND NOT `+keptForReader+`)
-		   OR (b.state = ? AND b.message_id IS NULL AND b.updated_at < ?)
+		   OR (b.state = ? AND b.message_id IS NULL AND b.held IS NULL AND b.updated_at < ?)
 		   OR (b.state != ? AND b.updated_at < ?)`,
 		protocol.BlobStored, protocol.StateDelivered, protocol.StateQuarantined, protocol.StateExpired, now.Add(-delivered).Unix(),
 		protocol.BlobStored, now.Add(-unattached).Unix(),

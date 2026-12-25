@@ -18,6 +18,8 @@
 //     ciphertext storage, quotas and Google Drive attachment storage;
 //     keptattachments.go: history pages a reader asked the Hub to keep
 //     past delivery until it releases them.
+//   - schedule.go: scheduled messages, held sealed and released as ordinary
+//     messages at their due time.
 //   - release.go, update.go: the admin's release recommendation and the
 //     latest-only policy that suspends outdated devices after grace (HTTP
 //     426 update_required).

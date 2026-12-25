@@ -239,7 +239,8 @@ func writeBlobStorageError(w http.ResponseWriter, err error) {
 }
 
 // handleBlobData serves stored ciphertext, with Range support, only to the
-// recipient of a message that carries it.
+// recipient of a message that carries it, or to the person's own device for
+// a message still scheduled (schedule.go).
 func (h *Hub) handleBlobData(w http.ResponseWriter, r *http.Request) {
 	caller, ok := h.authenticate(w, r)
 	if !ok {
@@ -247,6 +248,9 @@ func (h *Hub) handleBlobData(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	b, err := h.store.blob(id)
+	if err == nil && !b.Attached {
+		b.Attached, err = h.store.ownHeldBlob(id, caller)
+	}
 	if err != nil || b.Recipient != caller || b.State != protocol.BlobStored || !b.Attached {
 		writeError(w, http.StatusNotFound, "", "unknown attachment")
 		return

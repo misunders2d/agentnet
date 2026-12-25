@@ -223,6 +223,9 @@ func (s *store) putPersonStep(caller identity.Public, raw []byte, r protocol.Per
 			if _, err := tx.Exec(`UPDATE agents SET person_id = NULL WHERE address = ? AND person_id = ?`, d.Address, r.Person); err != nil {
 				return res, err
 			}
+			if err := settleHeld(tx, d.Address, now); err != nil { // an invited device leaves its person without being revoked
+				return res, err
+			}
 			rev, err := tx.Exec(`UPDATE agents SET revoked_at = ?, revoked_reason = 'removed' WHERE address = ? AND linked = 1 AND revoked_at IS NULL`, now.Unix(), d.Address)
 			if err != nil {
 				return res, err

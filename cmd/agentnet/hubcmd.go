@@ -111,7 +111,7 @@ func runHub(ctx context.Context, args []string) error {
 		for _, row := range []struct {
 			name string
 			a    hub.Amount
-		}{{"undelivered (kept)", u.Undelivered}, {"kept for reader", u.Kept}, {"delivered", u.Delivered}, {"never attached", u.Unattached}, {"unfinished uploads", u.Uploading}} {
+		}{{"undelivered (kept)", u.Undelivered}, {"kept for reader", u.Kept}, {"delivered", u.Delivered}, {"scheduled (kept)", u.Scheduled}, {"never attached", u.Unattached}, {"unfinished uploads", u.Uploading}} {
 			fmt.Printf("%-20s %6d files %12d bytes\n", row.name, row.a.Files, row.a.Bytes)
 		}
 		return nil

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/misunders2d/agentnet/internal/identity"
 	"github.com/misunders2d/agentnet/internal/protocol"
@@ -171,6 +172,9 @@ func (s *store) putGroupCommit(caller identity.Public, c protocol.GroupCommit, r
 		_, err = tx.Exec("INSERT INTO group_heads(conv,bootstrap,realm,seq,hash,admins)VALUES(?,?,?,?,?,?)", c.Conv, c.Bootstrap, c.Realm, c.Seq, c.Hash, string(admins))
 	}
 	if err != nil {
+		return result, err
+	}
+	if err = staleHeld(tx, protocol.ScheduleStaleGroup, time.Now(), `conv=? AND bootstrap=?`, c.Conv, c.Bootstrap); err != nil {
 		return result, err
 	}
 	if _, err = tx.Exec("INSERT INTO group_journal(conv,bootstrap,seq,hash,record,invitation)VALUES(?,?,?,?,?,?)", c.Conv, c.Bootstrap, c.Seq, c.Hash, raw, invitation); err != nil {

@@ -116,6 +116,7 @@ type Hub struct {
 	linksGen   atomic.Int64  // changes when a device joins to be linked (persons.go)
 	push       pushKeys      // VAPID key pair (push.go)
 	notifier   *notifier     // sends due notification alerts (notify.go)
+	scheduler  *scheduler    // releases due scheduled messages (schedule.go)
 	signals    signalRuntime // live typing signals, memory only (signals.go)
 	waiters    waiters
 	stats      Stats
@@ -253,6 +254,7 @@ func Open(cfg Config) (*Hub, error) {
 		return nil, err
 	}
 	h.notifier = newNotifier(h)
+	h.scheduler = newScheduler(h)
 	h.notifier.send = webPusher(h.push, cfg.PublicURL, newPushClient())
 	if err := h.serveRelease(); err != nil { // after the notifier: a grace period's end wakes the member list
 		h.Close()
@@ -344,6 +346,9 @@ func (h *Hub) Serve(ctx context.Context, ln net.Listener) error {
 	notifyDone := make(chan struct{})
 	go func() { defer close(notifyDone); h.notifier.run(notifyCtx) }()
 	defer func() { stopNotify(); <-notifyDone }()
+	scheduleDone := make(chan struct{})
+	go func() { defer close(scheduleDone); h.scheduler.run(notifyCtx) }()
+	defer func() { stopNotify(); <-scheduleDone }()
 	errc := make(chan error, 1)
 	go func() {
 		if h.cfg.PlatformTLS {

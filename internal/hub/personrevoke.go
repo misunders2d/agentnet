@@ -160,6 +160,9 @@ func settleRevokedDevice(tx *sql.Tx, address string) error {
 	if _, err := expireCustody(tx, "(recipient=? OR (sender=? AND "+revokedSenderWorkSQL+"))", address, address); err != nil {
 		return err
 	}
+	if err := settleHeld(tx, address, time.Now()); err != nil {
+		return err
+	}
 	_, err := tx.Exec(`UPDATE invites SET expires_at=0 WHERE created_by=? AND used_by IS NULL`, address)
 	return err
 }
