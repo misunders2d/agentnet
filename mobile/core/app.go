@@ -50,6 +50,7 @@ type App struct {
 	unreadDirty       bool
 	unreadFlushing    bool
 	unreadLast        unreadDelivery
+	opens             openMarks
 }
 
 // OpenApp binds exactly preferredPort, or chooses a port when it is zero.
@@ -118,6 +119,10 @@ func (a *App) serve(w http.ResponseWriter, r *http.Request) {
 	a.requests.Add(1)
 	a.mu.Unlock()
 	defer a.requests.Done()
+	if view := openRequest(r.URL.Path); view != "" {
+		a.opens.note(view+" asked", 0)
+		defer a.opens.note(view+" answered", 0)
+	}
 	h.ServeHTTP(w, r)
 }
 func (a *App) Start() error {
@@ -150,6 +155,7 @@ func (a *App) NetworkChanged() {
 	}
 	sessions := a.activeSessions()
 	a.mu.Unlock()
+	a.opens.note("network renewed", 0)
 	for _, s := range sessions {
 		s.NetworkChanged()
 	}

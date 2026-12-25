@@ -255,6 +255,7 @@ func (a *Agent) streamOnce(ctx context.Context) (healthy bool, err error) {
 	a.typingConnected(resp.Header)
 	defer a.typingDisconnected()
 	a.convWork.due(convPublish | convRetry | convRelease | convHistory | convServe | convFetch) // a new connection: publish, then look again
+	a.freshReads.due.Store(true)                                                                // read marks made while offline
 	a.wakeStatus()                                                                              // statuses that could not reach the Hub before
 	a.groupWork.recover.Store(true)                                                             // and replay group journal records not yet published (groups.go)
 
@@ -280,6 +281,7 @@ func (a *Agent) streamOnce(ctx context.Context) (healthy bool, err error) {
 	defer func() { cancel(); <-workerDone }()
 	a.kickMu.Lock()
 	a.kick = func() {
+		a.postFreshReads()
 		a.postOutboxBackground() // ACKs/live turns progress while bulk upkeep is blocked
 		a.postArchiveBackground(ctx)
 		select {
@@ -1047,7 +1049,8 @@ func (a *Agent) startWorker(ctx context.Context) (func(), error) {
 		} else {
 			a.changes.bump()
 			a.store.continuityDirty.Store(true)
-			work |= convRetry // a local participation record shares its public scope with guests now
+			a.freshReads.due.Store(true) // another process may have marked messages read
+			work |= convRetry            // a local participation record shares its public scope with guests now
 		}
 		a.convWork.due(work)
 		// A responder or named agent was set or removed: say so.

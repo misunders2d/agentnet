@@ -254,7 +254,7 @@ func (a *Agent) stopBackgroundPosts() {
 	a.sendRetry.closed = true
 	a.sendRetry.disarm()
 	a.sendRetry.Unlock()
-	for _, p := range []*backgroundPosts{&a.posting, &a.receipting} {
+	for _, p := range []*backgroundPosts{&a.freshReads.posts, &a.posting, &a.receipting} {
 		p.Lock()
 		p.closed = true
 		done, cancel := p.done, p.cancel

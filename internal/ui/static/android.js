@@ -37,6 +37,18 @@
       throw error;
     }
   };
+  // Timing only (mobile/core/openmarks.go): when the list and the chat loaded
+  // after opening were drawn. Step names alone cross, for one minute.
+  let openedAt = performance.now();
+  const openStep = step => { request('open:step', { step }).catch(() => {}); };
+  if (typeof PerformanceObserver === 'function') new PerformanceObserver(list => {
+    if (performance.now() - openedAt > 60000) return;
+    for (const entry of list.getEntries()) {
+      const path = new URL(entry.name).pathname;
+      const step = path.endsWith('/api/overview') ? 'list drawn' : /\/api\/(dm|thread)$/.test(path) ? 'chat drawn' : '';
+      if (step) requestAnimationFrame(() => requestAnimationFrame(() => openStep(step)));
+    }
+  }).observe({ type: 'resource' });
   window.__agentnetPlatform = 'android';
   // The shell alone chooses release, URL and installer file. This hook
   // replaces the desktop-only HTTP route used by the shared loader.
@@ -81,6 +93,7 @@
   window.agentnetNativeBack = () => back ? !!back() : false;
   window.agentnetNativeVisibility = visible => {
     nativeVisible = !!visible;
+    if (nativeVisible) { openedAt = performance.now(); openStep('page visible'); }
     for (const fn of [...visibility]) { try { fn(nativeVisible); } catch (_) { /* the skin's own */ } }
   };
 

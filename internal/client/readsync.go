@@ -104,35 +104,56 @@ func ownSyncAuthority(q dbq, r protocol.ReadSync, from, fromFP, to, toFP string,
 // marks come back here without any extra bookkeeping. Carrier IDs are unique.
 // Unary + keeps SQLite from turning the state filter into multiple seeks
 // for the same ID. The covering index supplies the state after one seek.
-const readMarksPending = `SELECT m.conv AS conv,m.fingerprint AS fingerprint,m.lid AS lid,m.state,m.revision,m.writer,0 AS priority FROM attention_marks m WHERE m.owner=? AND NOT ? AND NOT EXISTS(SELECT 1 FROM attention_mark_copies c JOIN outbox o INDEXED BY outbox_carrier_state ON o.id=c.carrier WHERE c.owner=m.owner AND c.recipient_fp=? AND c.conv=m.conv AND c.fingerprint=m.fingerprint AND c.lid=m.lid AND c.revision=m.revision AND c.writer=m.writer AND +o.state IN ('queued','waiting','custody','delivered','quarantined'))
- UNION ALL SELECT r.conv,r.fingerprint,r.lid,'',0,'',1 FROM read_marks r WHERE r.owner=? AND NOT EXISTS(SELECT 1 FROM read_mark_copies c JOIN outbox o INDEXED BY outbox_carrier_state ON o.id=c.carrier WHERE c.owner=r.owner AND c.recipient_fp=? AND c.conv=r.conv AND c.fingerprint=r.fingerprint AND c.lid=r.lid AND +o.state IN ('queued','waiting','custody','delivered','quarantined')) ORDER BY priority,conv,fingerprint,lid LIMIT ?`
+const readMarksPending = attentionMarksPending + `
+ UNION ALL ` + plainReadsPending + readMarksOrder
 
-func (a *Agent) syncReadMarks() (bool, error) {
+const readMarksOrder = ` ORDER BY priority,conv,fingerprint,lid LIMIT ?`
+const attentionMarksPending = `SELECT m.conv AS conv,m.fingerprint AS fingerprint,m.lid AS lid,m.state,m.revision,m.writer,0 AS priority FROM attention_marks m WHERE m.owner=? AND NOT ? AND NOT EXISTS(SELECT 1 FROM attention_mark_copies c JOIN outbox o INDEXED BY outbox_carrier_state ON o.id=c.carrier WHERE c.owner=m.owner AND c.recipient_fp=? AND c.conv=m.conv AND c.fingerprint=m.fingerprint AND c.lid=m.lid AND c.revision=m.revision AND c.writer=m.writer AND +o.state IN ('queued','waiting','custody','delivered','quarantined'))`
+const plainReadsPending = `SELECT r.conv,r.fingerprint,r.lid,'',0,'',1 FROM read_marks r WHERE r.owner=? AND NOT EXISTS(SELECT 1 FROM read_mark_copies c JOIN outbox o INDEXED BY outbox_carrier_state ON o.id=c.carrier WHERE c.owner=r.owner AND c.recipient_fp=? AND c.conv=r.conv AND c.fingerprint=r.fingerprint AND c.lid=r.lid AND +o.state IN ('queued','waiting','custody','delivered','quarantined'))`
+
+// syncReadMarks copies every mark some own device lacks, on the background
+// lane. Marks just made here go ahead of it (syncFreshReadMarks).
+func (a *Agent) syncReadMarks() (more bool, err error) {
+	_, more, err = a.sealReadMarks(nil)
+	return more, err
+}
+
+// sealReadMarks queues the next batch for each own human device: any mark, or
+// only those of fresh, for the live lane. It returns how many carriers it
+// queued and whether more wait.
+func (a *Agent) sealReadMarks(fresh *freshReadRows) (queued int, more bool, err error) {
 	release, err := lockfile.Wait(a.spoolLockPath())
 	if err != nil {
-		return false, err
+		return 0, false, err
 	}
 	defer release()
 	me, ok, err := a.store.selfPerson(a.Address)
 	if err != nil || !ok {
-		return false, err
+		return 0, false, err
 	}
 	if !me.has(a.Address, a.Self().Fingerprint()) || !me.roster.Human(a.Self().Fingerprint()) {
-		return false, nil
+		return 0, false, nil
 	}
 	var copies []outCopy
 	for _, dev := range me.roster.Devices {
 		if dev.Address == a.Address || !me.roster.Human(dev.Fingerprint()) {
 			continue
 		}
-		if full, e := syncStateWindowFull(a.store.db, dev); e != nil {
-			return false, e
+		if fresh != nil {
+			if full, e := freshReadWindowFull(a.store.db, dev); e != nil {
+				return 0, false, e
+			} else if full {
+				a.convWork.due(convHistory) // upkeep sends them on its own lane
+				continue
+			}
+		} else if full, e := syncStateWindowFull(a.store.db, dev); e != nil {
+			return 0, false, e
 		} else if full {
 			continue
 		}
 		key, pending, found, e := a.store.peer(dev.Address)
 		if e != nil {
-			return false, e
+			return 0, false, e
 		}
 		if pending != nil || found && key.Fingerprint() != dev.Fingerprint() {
 			continue
@@ -141,15 +162,19 @@ func (a *Agent) syncReadMarks() (bool, error) {
 		// accept it. Later generations stay canonical; V1 refs still flow.
 		var attentionPending bool
 		if e = a.store.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM outbox WHERE recipient=? AND recipient_fp=? AND sub=? AND required_cap=? AND state IN ('queued','waiting'))`, dev.Address, dev.Fingerprint(), envelope.SubReadSync, protocol.CapReadSyncV2).Scan(&attentionPending); e != nil {
-			return false, e
+			return 0, false, e
 		}
 		// Batch up to 64 exact references; indexed copy mappings point to existing outbox rows
 		// are the reconciliation marker. Quarantine retains that exact encrypted
 		// carrier for receiver recovery; resealing the same full batch would
 		// make convSync immediately schedule it forever.
-		rows, e := a.store.db.Query(readMarksPending, me.info.Person, attentionPending, dev.Fingerprint(), me.info.Person, dev.Fingerprint(), protocol.MaxReadRefs)
+		query, args := readMarksPending, []any{me.info.Person, attentionPending, dev.Fingerprint(), me.info.Person, dev.Fingerprint(), protocol.MaxReadRefs}
+		if fresh != nil {
+			query, args = freshReadMarksPending, []any{me.info.Person, attentionPending, dev.Fingerprint(), a.Self().Fingerprint(), me.info.Person, dev.Fingerprint(), fresh.after, fresh.received, protocol.MaxReadRefs}
+		}
+		rows, e := a.store.db.Query(query, args...)
 		if e != nil {
-			return false, e
+			return 0, false, e
 		}
 		var refs []protocol.ReadRef
 		var marks []protocol.AttentionMark
@@ -168,10 +193,10 @@ func (a *Agent) syncReadMarks() (bool, error) {
 		rowErr := rows.Err()
 		rows.Close()
 		if e != nil {
-			return false, e
+			return 0, false, e
 		}
 		if rowErr != nil {
-			return false, rowErr
+			return 0, false, rowErr
 		}
 		if len(refs) == 0 && len(marks) == 0 {
 			continue
@@ -190,39 +215,38 @@ func (a *Agent) syncReadMarks() (bool, error) {
 		raw, _ := json.Marshal(r)
 		recipient, e := dev.Recipient()
 		if e != nil {
-			return false, e
+			return 0, false, e
 		}
 		in := envelope.Inner{V: envelope.Version2, ID: protocol.NewID(), From: a.Address, To: dev.Address, TS: time.Now().Unix(), Kind: envelope.KindMessage, Sub: envelope.SubReadSync, Replica: true, Body: string(raw)}
 		env, e := envelope.Seal(in, a.id.Sign, recipient)
 		if e != nil {
-			return false, e
+			return 0, false, e
 		}
-		copies = append(copies, outCopy{env: env, in: in, state: stateQueued, required: required, recipientFP: dev.Fingerprint()})
+		copies = append(copies, outCopy{env: env, in: in, state: stateQueued, live: fresh != nil, required: required, recipientFP: dev.Fingerprint()})
 		if len(copies) == historyPage {
 			break
 		}
 	}
 	if len(copies) == 0 {
-		return false, nil
+		return 0, false, nil
 	}
 	tx, err := a.store.db.Begin()
 	if err != nil {
-		return false, err
+		return 0, false, err
 	}
 	defer tx.Rollback()
 	for _, c := range copies {
 		r, e := protocol.ParseReadSync([]byte(c.in.Body))
 		if e != nil {
-			return false, e
+			return 0, false, e
 		}
 		if e = readSyncAuthority(tx, r, a.Address, a.Self().Fingerprint(), c.in.To, c.recipientFP); e != nil {
-			return false, e
+			return 0, false, e
 		}
 	}
 	if err = insertCopies(tx, copies); err != nil {
-		return false, err
+		return 0, false, err
 	}
-	more := false
 	for _, c := range copies {
 		r, _ := protocol.ParseReadSync([]byte(c.in.Body))
 		if len(r.Refs) == protocol.MaxReadRefs || len(r.Marks) > 0 {
@@ -230,18 +254,18 @@ func (a *Agent) syncReadMarks() (bool, error) {
 		}
 		for _, ref := range r.Refs {
 			if _, err = tx.Exec(`INSERT OR REPLACE INTO read_mark_copies(owner,recipient_fp,conv,fingerprint,lid,carrier) VALUES(?,?,?,?,?,?)`, r.Person, c.recipientFP, ref.Conv, ref.Fingerprint, ref.LID, c.env.ID); err != nil {
-				return false, err
+				return 0, false, err
 			}
 		}
 		for _, m := range r.Marks {
 			if _, err = tx.Exec(`INSERT INTO attention_mark_copies(owner,recipient_fp,conv,fingerprint,lid,revision,writer,carrier) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(owner,recipient_fp,conv,fingerprint,lid) DO UPDATE SET revision=excluded.revision,writer=excluded.writer,carrier=excluded.carrier`, r.Person, c.recipientFP, m.Conv, m.Fingerprint, m.LID, m.Rev, m.Writer, c.env.ID); err != nil {
-				return false, err
+				return 0, false, err
 			}
 		}
 
 	}
 	err = a.store.done(tx.Commit())
-	return more || len(copies) == historyPage, err
+	return len(copies), more || len(copies) == historyPage, err
 }
 
 func (a *Agent) admitReadSync(ctx context.Context, env envelope.Envelope, in envelope.Inner, sender identity.Public, held bool, hold func(string, string) error) error {
@@ -256,8 +280,13 @@ func (a *Agent) admitReadSync(ctx context.Context, env envelope.Envelope, in env
 	if !ok || r.Person != me.info.Person {
 		return hold(reasonInvalid, "read sync belongs to another person")
 	}
-	if err = a.refreshRecipientPerson(ctx, env.From, map[string]error{}); err != nil {
-		return err
+	// The connected stream's member list already names this person's newest
+	// roster; asking the relay again for each carrier held up every message
+	// behind it. Anything the pinned roster does not prove still asks.
+	if !a.listedPerson(r.Person) || readSyncAuthority(a.store.db, r, env.From, sender.Fingerprint(), a.Address, a.Self().Fingerprint()) != nil {
+		if err = a.refreshRecipientPerson(ctx, env.From, map[string]error{}); err != nil {
+			return err
+		}
 	}
 	tx, err := a.store.db.Begin()
 	if err != nil {
@@ -269,8 +298,18 @@ func (a *Agent) admitReadSync(ctx context.Context, env envelope.Envelope, in env
 		return hold(reasonInvalid, err.Error())
 	}
 	for _, ref := range r.Refs {
-		if _, err = tx.Exec(`INSERT OR IGNORE INTO read_marks(owner,conv,fingerprint,lid) VALUES(?,?,?,?)`, r.Person, ref.Conv, ref.Fingerprint, ref.LID); err != nil {
+		res, err := tx.Exec(`INSERT OR IGNORE INTO read_marks(owner,conv,fingerprint,lid) VALUES(?,?,?,?)`, r.Person, ref.Conv, ref.Fingerprint, ref.LID)
+		if err != nil {
 			return err
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			return err
+		} else if n == 1 {
+			row, err := res.LastInsertId()
+			if err != nil {
+				return err
+			}
+			a.freshReads.wasReceived(row)
 		}
 	}
 	if err = saveAttentionMarks(tx, r.Person, r.Marks); err != nil {
@@ -757,6 +796,7 @@ func (a *Agent) MarkUnread(anchor string, ids []string) error {
 		}
 	}
 	if err = a.store.done(tx.Commit()); err == nil {
+		a.wakeFreshReads()
 		a.topicTitlesChanged()
 	}
 	return err
@@ -996,9 +1036,11 @@ func (a *Agent) markReadAfterAttention(ids []string, attentionErr error, span *r
 		return err
 	}
 	// The daemon copies the marks to this person's other devices (historyTurn
-	// syncReadMarks). Served in this process, its wake is its own: the store
-	// already told the page which chat moved, and a foreign wake would make
-	// that change unscoped and drop every kept chat (ui chatMessages).
+	// syncReadMarks), these ahead of everything else (postFreshReads). Served
+	// in this process, its wake is its own: the store already told the page
+	// which chat moved, and a foreign wake would make that change unscoped
+	// and drop every kept chat (ui chatMessages).
+	a.wakeFreshReads()
 	a.notifyOwnWork()
 	return nil
 }

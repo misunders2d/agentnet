@@ -17,14 +17,15 @@ const syncStateSubs = `('read-sync','root-sync','topic-sync','topic-state-sync',
 // flight are bounded by protocol.HistoryArchiveWindow when packing, and
 // their children by the part bound; they hold no page capacity, so a part's
 // round trip never stops production (the stop-and-wait of 50-message chunks
-// copied 30 messages a minute to a new phone, owner, 2026-11-27).
-const syncWindowQuery = `SELECT (SELECT count(*) FROM outbox o WHERE o.state IN ('queued','waiting','custody','archive_uploading') AND o.recipient=? AND o.recipient_fp=? AND o.sub IN ` + syncSubs + ` AND o.sub<>'history-archive'), (SELECT count(*) FROM outbox o WHERE state='archive_staged' AND recipient=? AND recipient_fp=? AND NOT EXISTS(SELECT 1 FROM history_archive_entries e WHERE e.child=o.id))`
+// copied 30 messages a minute to a new phone, owner, 2026-11-27). Read marks
+// on the live lane have their own bound (freshReadWindow).
+const syncWindowQuery = `SELECT (SELECT count(*) FROM outbox o WHERE o.state IN ('queued','waiting','custody','archive_uploading') AND o.recipient=? AND o.recipient_fp=? AND o.sub IN ` + syncSubs + ` AND o.sub<>'history-archive' AND NOT (o.sub='read-sync' AND o.replication_live=1)), (SELECT count(*) FROM outbox o WHERE state='archive_staged' AND recipient=? AND recipient_fp=? AND NOT EXISTS(SELECT 1 FROM history_archive_entries e WHERE e.child=o.id))`
 
 // historyArchiveStage is how many unpacked archive children one device may
 // have staged: exactly one full part.
 const historyArchiveStage = protocol.MaxHistoryArchiveEntries
 
-const syncStateWindowQuery = `SELECT count(*) FROM outbox WHERE state IN ('queued','waiting','custody') AND recipient=? AND recipient_fp=? AND sub IN ` + syncStateSubs
+const syncStateWindowQuery = `SELECT count(*) FROM outbox WHERE state IN ('queued','waiting','custody') AND recipient=? AND recipient_fp=? AND sub IN ` + syncStateSubs + ` AND NOT (sub='read-sync' AND replication_live=1)`
 
 // Cold production leaves a separate page of capacity for small state updates.
 // Preserve each source page's atomic cursor/dependency expansion; the page

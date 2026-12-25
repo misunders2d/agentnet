@@ -10,12 +10,13 @@ const fs = require('node:fs');
       const errors=[], appHTTP=[];page.on('pageerror',e=>errors.push(String(e)));
       page.on('request',request=>{if(new URL(request.url()).pathname.startsWith('/api/app/'))appHTTP.push(request.url());});
       await page.addInitScript(() => {
-        window.androidAppCalls=[];window.androidNotificationGranted=true;window.androidNotificationCalls=[];
+        window.androidAppCalls=[];window.androidOpenSteps=[];window.androidNotificationGranted=true;window.androidNotificationCalls=[];
         window.androidNotificationChannel={importance:3,sound:true,vibration:true};
         window.androidUpdateResult='';window.androidConnectionBadging=true;window.androidConnectionCalls=[];
         let updateCalls=0;
         window.AgentNetAndroid = { postMessage(raw) {
           const request=JSON.parse(raw);
+          if(request.type==='open:step')window.androidOpenSteps.push(request.step);
           if(request.type.startsWith('connection:')) {
             window.androidConnectionCalls.push(request.type);
             queueMicrotask(()=>this.onmessage?.({data:JSON.stringify({id:request.id,ok:true,...(request.type==='connection:settings'?{opened:true}:{enabled:true,badging:window.androidConnectionBadging})})}));return;
@@ -74,6 +75,10 @@ const fs = require('node:fs');
       const composer=page.getByRole('form',{name:'Write a message'});
       await composer.waitFor();
       await snap('conversation'); await fits('conversation');
+      // Opening the app is timed by step names alone (mobile/core/openmarks.go).
+      await page.waitForFunction(()=>window.androidOpenSteps.includes('list drawn')&&window.androidOpenSteps.includes('chat drawn'));
+      await page.evaluate(()=>{window.androidOpenSteps=[];window.agentnetNativeVisibility(true);});
+      await page.waitForFunction(()=>window.androidOpenSteps.includes('page visible'));
       const field=composer.locator('textarea');
       await field.fill('@');
       const mentions=page.locator('[id^="mentions-"][id$="-label"]');

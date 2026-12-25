@@ -917,7 +917,13 @@ func (a *Agent) archiveImportStep(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	// Every failure of this part is recorded. An unrecorded one left a started
+	// part first in line on each wake, so no later part was ever fetched or
+	// acknowledged. Only a canceled run is no failure of the part.
 	failed := func(err error) (bool, error) {
+		if ctx.Err() != nil {
+			return false, err
+		}
 		if _, persistErr := a.store.db.Exec(`UPDATE history_archive_jobs SET error=? WHERE id=?`, err.Error(), id); persistErr != nil {
 			return false, persistErr
 		}
@@ -1034,7 +1040,7 @@ func (a *Agent) archiveImportStep(ctx context.Context) (bool, error) {
 		}
 		if len(batch.rows) >= archiveImportBatchSize || len(batch.rows) > 0 && time.Since(batch.start) >= archiveImportBatchAge {
 			if err := batch.flush(ctx); err != nil {
-				return false, err
+				return failed(err)
 			}
 		}
 		if err := batch.authority(a.store.db); err != nil {
@@ -1054,25 +1060,25 @@ func (a *Agent) archiveImportStep(ctx context.Context) (bool, error) {
 		}
 		admission.hash, e = archiveChildHash(child)
 		if e != nil {
-			return false, e
+			return failed(e)
 		}
 		openedCtx := context.WithValue(ctx, openedKey{}, opened{child.ID, source, inner})
 		var item HistoryItem
 		if inner.Sub == envelope.SubHistory && json.Unmarshal([]byte(inner.Body), &item) == nil && archiveBatchable(inner, item) {
 			if batch.names[item.ID] || batch.names[item.LID] || batch.names[item.ReplyTo] {
 				if err := batch.flush(ctx); err != nil {
-					return false, err
+					return failed(err)
 				}
 			}
 			seen, e := a.store.seen(child.ID)
 			if e != nil {
-				return false, e
+				return failed(e)
 			}
 			if !seen {
 				admission.stage = true
 				stageCtx := context.WithValue(openedCtx, archiveImportEntryKey{}, &admission)
 				if e = a.verifyAndStore(stageCtx, child); e != nil && !errors.Is(e, errArchiveSerial) {
-					return false, e
+					return failed(e)
 				}
 			}
 			if seen || admission.write != nil {
@@ -1083,7 +1089,7 @@ func (a *Agent) archiveImportStep(ctx context.Context) (bool, error) {
 			admission.stage = false
 		}
 		if err := batch.flush(ctx); err != nil {
-			return false, err
+			return failed(err)
 		}
 		for _, blob := range entry.Blobs {
 			if e = secfile.EnsureDir(filepath.Dir(a.downloadPath(blob.ID))); e != nil {
@@ -1095,12 +1101,12 @@ func (a *Agent) archiveImportStep(ctx context.Context) (bool, error) {
 		}
 		seen, e := a.store.seen(child.ID)
 		if e != nil {
-			return false, e
+			return failed(e)
 		}
 		if !seen {
 			entryCtx := context.WithValue(openedCtx, archiveImportEntryKey{}, &admission)
 			if e = a.verifyAndStore(entryCtx, child); e != nil && !errors.Is(e, errArchiveAlreadySeen) {
-				return false, e
+				return failed(e)
 			}
 		}
 		pos++
@@ -1109,11 +1115,11 @@ func (a *Agent) archiveImportStep(ctx context.Context) (bool, error) {
 		}
 	}
 	if err := batch.flush(ctx); err != nil {
-		return false, err
+		return failed(err)
 	}
 	_, err = a.store.db.Exec(`UPDATE history_archive_jobs SET pos=?,done=?,error='' WHERE id=?`, pos, pos == len(chunk.Entries), id)
 	if err != nil {
-		return false, err
+		return true, err // the import itself is complete
 	}
 	if conv != "" && pos == len(chunk.Entries) {
 		a.postReceiptsBackground() // its release, queued with done (historyPageKeepSchema)

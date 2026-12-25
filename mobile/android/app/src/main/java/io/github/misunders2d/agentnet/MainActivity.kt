@@ -437,6 +437,7 @@ class MainActivity : Activity() {
                     getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("AgentNet", text))
                     reply()
                 }
+                "open:step" -> { host.openStep(request.getString("step")); reply() }
                 "connection:get" -> {
                     // Upgraded installs retain their registered channel's choices.
                     // A newly constructed channel does not report those choices.
