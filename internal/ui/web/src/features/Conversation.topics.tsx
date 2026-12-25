@@ -5,7 +5,7 @@
 // fit, and last "All topics (N)", which lists every topic. The open topic's
 // chip is its menu: rename, mark done, reopen. A done or archived topic says
 // so at the end of its messages.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Menu } from "@base-ui/react/menu";
 import {
   IconAlertCircle, IconArchive, IconChevronDown, IconCircleCheck, IconClock, IconClockQuestion, IconListSearch, IconPencil, IconPlus, IconRotateClockwise,
@@ -108,6 +108,32 @@ export const topicLabel = (t: Topic) =>
  *  the extra above and below (inside any 1.5px stroke) taken from the bar's padding (MEL-887). */
 export const phoneChip = "relative min-h-9 before:absolute before:inset-x-0 before:-inset-y-1.5 ";
 
+/** useBarRoom: how many topic chips fit beside a topic bar's fixed controls
+ *  (never fewer than min, at most barMax less the reserved All topics). */
+export function useBarRoom(nav: RefObject<HTMLElement | null>, fixedRefs: RefObject<HTMLButtonElement | null>[], min: number, reserved: number, deps: unknown[]) {
+  const [room, setRoom] = useState<number>(TOPICS.barMax - 1);
+  const [menuFits, setMenuFits] = useState(false);
+  useLayoutEffect(() => {
+    const el = nav.current;
+    if (!el) return;
+    const fit = () => {
+      const cs = getComputedStyle(el), gap = parseFloat(cs.columnGap) || 8;
+      // Each fixed control contributes its actual width and one gap around the
+      // spacer/chips. Keep fractional widths so a compact menu fits exactly.
+      const fixed = fixedRefs.reduce((width, { current }) => width + (current ? current.getBoundingClientRect().width + gap : 0), 0);
+      const free = el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - fixed;
+      setRoom(Math.max(min, Math.min(TOPICS.barMax - reserved, Math.floor(free / (TOPICS.chipMinWidth + gap)))));
+      setMenuFits(free >= 44 + gap);
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    for (const { current } of fixedRefs) if (current) ro.observe(current);
+    return () => ro.disconnect();
+  }, deps);
+  return { room, menuFits };
+}
+
 export function TopicBar({ thread,dm }: { thread?: T.Thread;dm?:T.DMThread }) {
   const store = useApp();
   const wide = useWide();
@@ -120,7 +146,7 @@ export function TopicBar({ thread,dm }: { thread?: T.Thread;dm?:T.DMThread }) {
   const item = dm ? undefined : chatList(overview, names).find((i) => i.open.kind === "thread" && (thread?.topic?i.key==="agent:"+directChatKey(thread.topic):i.peer===thread?.peer));
   const current=dm?.topics?.find(t=>t.id===topic);
   const open = dm ? current?topicOf(current):null : thread?.topic ? topicOf(thread.topic) : null;
-  const topics = dm ? (dm.topics||[]).filter(t=>t.state!=="archived").map(topicOf) : item?.topics || [];
+  const topics = dm ? (dm.topics||[]).filter(t=>t.state!=="archived"||t.unread>0).map(topicOf) : item?.topics || [];
   const total = dm ? dm.topics?.length||0 : item?.topicTotal ?? topics.length;
   const listed = !!overview?.topic_list;
   const agent = dm ? dm.title||dm.peer.label : item?.title || "this agent";
@@ -128,27 +154,7 @@ export function TopicBar({ thread,dm }: { thread?: T.Thread;dm?:T.DMThread }) {
 
   // As many chips as fit: the rest are under All topics, never in a scroll.
   const nav = useRef<HTMLElement>(null), mainRef = useRef<HTMLButtonElement>(null), allRef = useRef<HTMLButtonElement>(null), newRef = useRef<HTMLButtonElement>(null);
-  const [room, setRoom] = useState<number>(TOPICS.barMax - 1);
-  const [menuFits, setMenuFits] = useState(false);
-  useLayoutEffect(() => {
-    const el = nav.current;
-    if (!el) return;
-    const fit = () => {
-      const cs = getComputedStyle(el), gap = parseFloat(cs.columnGap) || 8;
-      // Each fixed control contributes its actual width and one gap around the
-      // spacer/chips. Keep fractional widths so a compact menu fits exactly.
-      const controls = [mainRef.current, allRef.current, newRef.current];
-      const fixed = controls.reduce((width, control) => width + (control ? control.getBoundingClientRect().width + gap : 0), 0);
-      const free = el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - fixed;
-      setRoom(Math.max(dm?0:1, Math.min(TOPICS.barMax - (listed ? 1 : 0), Math.floor(free / (TOPICS.chipMinWidth + gap)))));
-      setMenuFits(free >= 44 + gap);
-    };
-    fit();
-    const ro = new ResizeObserver(fit);
-    ro.observe(el);
-    for (const control of [mainRef.current, allRef.current, newRef.current]) if (control) ro.observe(control);
-    return () => ro.disconnect();
-  }, [total, listed, wide, !!dm, canStartTopic]);
+  const { room, menuFits } = useBarRoom(nav, [mainRef, allRef, newRef], dm ? 0 : 1, listed ? 1 : 0, [total, listed, wide, !!dm, canStartTopic]);
 
   // The topic being opened (its messages are on their way): its chip lights up at once.
   const pending = useStore(store, (s) => s.pending);

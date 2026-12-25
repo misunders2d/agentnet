@@ -1,6 +1,6 @@
 // Flat presentation only. A persisted workspace preference chooses one existing
 // Main root; message activity and matching names never change its audience.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Menu } from "@base-ui/react/menu";
 import { IconAlertCircle, IconListSearch } from "@tabler/icons-react";
 import type { T } from "../api";
@@ -11,7 +11,7 @@ import { personRoots, personTopicEntries, type PersonTopicEntry } from "../perso
 import { firstLine, personName, topicMark, topicOf, TOPICS, type Topic } from "../model";
 import { Button } from "../ui/Button";
 import { AllTopics } from "./Conversation.alltopics";
-import { TopicMark, TopicMenu, TopicNeedsBar, phoneChip, topicLabel } from "./Conversation.topics";
+import { TopicMark, TopicMenu, TopicNeedsBar, phoneChip, steadyBar, topicLabel, useBarRoom } from "./Conversation.topics";
 
 export function PersonTopics({ dm, main, onMain }: { dm: T.DMThread; main: string; onMain: () => void }) {
  const store=useApp();
@@ -84,7 +84,25 @@ export function PersonTopics({ dm, main, onMain }: { dm: T.DMThread; main: strin
  const mainUnread=mainView?.main_topic?.unread||0;
  const mainTopic=mainView?.main_topic?{...topicOf({...mainView.main_topic,conv:main}),root:true}:null;
  const mainMark=mainTopic?topicMark(mainTopic):null;
- const hiddenNeeds=flatTopics.filter(t=>t.id!==current?.key&&t.needsYou>0).length;
+ // Active topics keep their tabs while Main or another topic is open, as in
+ // the agent topic bar (steadyBar). Unread topics take a tab even when
+ // archived. The open one keeps its tab on any width.
+ const nav=useRef<HTMLElement>(null),mainRef=useRef<HTMLButtonElement>(null),allRef=useRef<HTMLButtonElement>(null),newRef=useRef<HTMLButtonElement>(null);
+ const barHidden=selectedMain&&!(dm.topics?.length)&&roots.length<=1;
+ const {room}=useBarRoom(nav,[mainRef,allRef,newRef],0,1,[entries.length,wide,barHidden]);
+ const openTab=flatTopics.find(t=>t.id===current?.key)||null,openKey=openTab?.id||"";
+ const bar=useRef<{ids:string[];open:string;left:string}>({ids:[],open:openKey,left:""});
+ if(openKey!==bar.current.open)bar.current={...bar.current,open:openKey,left:bar.current.open};
+ const tabs=steadyBar(bar.current.ids,flatTopics.filter(t=>t.unread>0||t.needsYou>0||t.state!=="archived"&&t.count>0),openTab,bar.current.left,Math.max(room,openTab?1:0));
+ bar.current.ids=tabs.map(t=>t.id);
+ // A clicked tab becomes the open topic's menu button: focus stays on it.
+ const refocus=useRef("");
+ useLayoutEffect(()=>{
+  if(!openKey||refocus.current!==openKey)return;
+  refocus.current="";
+  nav.current?.querySelector<HTMLElement>("[data-topic=\""+CSS.escape(openKey)+"\"]")?.focus({preventScroll:true});
+ },[openKey]);
+ const hiddenNeeds=flatTopics.filter(t=>!tabs.some(p=>p.id===t.id)&&t.needsYou>0).length;
  const openNeedsTopic=selectedMain?mainTopic:selectedTopic;
  // On a phone only the width clips, so the chip's 44px tap area (phoneChip) is not cut off.
  const chip=(wide?"min-h-11 min-w-0 truncate ":phoneChip+"min-w-11 overflow-x-clip text-ellipsis whitespace-nowrap ")+"rounded-full px-3 text-[14px] font-semibold stroke ";
@@ -93,14 +111,21 @@ export function PersonTopics({ dm, main, onMain }: { dm: T.DMThread; main: strin
  const width={maxWidth:wide?TOPICS.chipMaxWidth:undefined};
  // Same rule as the agent topic bar: a person chat with only its main topic
  // shows no bar. New topic is in the chat's ⋮ menu (Conversation.header).
- if(selectedMain&&!(dm.topics?.length)&&roots.length<=1)return <TopicNeedsBar topic={mainTopic} dm={dm} />;
+ if(barHidden)return <TopicNeedsBar topic={mainTopic} dm={dm} />;
  return <>
-  <nav aria-label="Topics" data-part="topic-bar" className={"flex min-w-0 items-center gap-2 border-b border-hairline bg-canvas "+(wide?"px-4 py-2":"px-3")}>
-   <button type="button" aria-pressed={selectedMain} aria-label={["Main",mainMark?.word,mainUnread?mainUnread+" unread":""].filter(Boolean).join(", ")} onClick={onMain} className={chip+"inline-flex shrink-0 items-center gap-1.5 "+(selectedMain?"bg-ink text-canvas":"bg-surface")}>{mainTopic&&<TopicMark t={mainTopic} compact onInk={selectedMain} />}Main{mainUnread>0&&<span aria-hidden="true" className="grid h-5 min-w-5 place-items-center rounded-full bg-danger px-1 text-[13px] font-bold text-on-danger tnum">{mainUnread}</span>}</button>
-   {selectedTopic ? <TopicMenu topic={selectedTopic} onAll={()=>setOpen(true)} trigger={<Menu.Trigger style={width} className={chip+"inline-flex items-center gap-1.5 bg-ink text-canvas"} aria-label={topicLabel(selectedTopic)+", open topic, menu"}><TopicMark t={selectedTopic} compact onInk /><span className="min-w-0 truncate">{firstLine(selectedTopic.title,30,selectedTopic.renamed)}</span>{selectedTopic.unread>0&&<span aria-hidden="true" className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-danger px-1 text-[13px] font-bold text-on-danger tnum">{selectedTopic.unread}</span>}</Menu.Trigger>}/> : current&&<button type="button" aria-current="true" onClick={()=>setOpen(true)} style={width} className={chip+"bg-ink text-canvas"}>{firstLine(current.title,30)}</button>}
+  <nav ref={nav} aria-label="Topics" data-part="topic-bar" className={"flex min-w-0 items-center gap-2 border-b border-hairline bg-canvas "+(wide?"px-4 py-2":"px-3")}>
+   <button ref={mainRef} type="button" aria-pressed={selectedMain} aria-label={["Main",mainMark?.word,mainUnread?mainUnread+" unread":""].filter(Boolean).join(", ")} onClick={onMain} className={chip+"inline-flex shrink-0 items-center gap-1.5 "+(selectedMain?"bg-ink text-canvas":"bg-surface")}>{mainTopic&&<TopicMark t={mainTopic} compact onInk={selectedMain} />}Main{mainUnread>0&&<span aria-hidden="true" className="grid h-5 min-w-5 place-items-center rounded-full bg-danger px-1 text-[13px] font-bold text-on-danger tnum">{mainUnread}</span>}</button>
+   {tabs.map(t=>{
+    const lit=t.id===openKey;
+    const body=(topic:Topic)=><><TopicMark t={topic} compact onInk={lit} /><span className="min-w-0 truncate">{firstLine(topic.title,30,topic.renamed)}</span>{topic.unread>0&&<span aria-hidden="true" className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-danger px-1 text-[13px] font-bold text-on-danger tnum">{topic.unread}</span>}</>;
+    const tab=chip+"inline-flex items-center gap-1.5 "+(lit?"bg-ink text-canvas":"bg-surface text-ink hover:bg-sunken");
+    if(lit&&selectedTopic)return <TopicMenu key={t.id} topic={selectedTopic} onAll={()=>setOpen(true)} trigger={<Menu.Trigger data-topic={t.id} aria-current="true" style={width} className={tab} aria-label={topicLabel(selectedTopic)+", open topic, menu"}>{body(selectedTopic)}</Menu.Trigger>}/>;
+    return <button key={t.id} type="button" data-topic={t.id} aria-current={lit?"true":undefined} aria-label={topicLabel(t)} title={t.title} style={width} className={tab}
+     onClick={()=>{if(lit){setOpen(true);return;}const e=entries.find(e=>e.key===t.id);if(e){refocus.current=t.id;choose(e);}}}>{body(t)}</button>;
+   })}
    <span aria-hidden="true" className="ml-auto" />
-   <Button size="sm" variant="outline" className={phoneButton+"shrink-0"+(wide?"":" max-[359px]:text-[0px]")} onClick={()=>setOpen(true)} aria-label={"All topics"+(knownCount?" ("+entries.length+")":"")+(hiddenNeeds?", "+hiddenNeeds+(hiddenNeeds===1?" needs you":" need you"):"")}>{hiddenNeeds>0&&<span aria-hidden="true" className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-act px-1 text-[13px] font-bold text-act-ink tnum">{wide?(hiddenNeeds>99?"99+":hiddenNeeds):<IconAlertCircle size={14} stroke={2.6} />}</span>}{wide?"All topics"+(knownCount?" ("+entries.length+")":""):<>{hiddenNeeds===0&&<IconListSearch size={18} aria-hidden="true" className="min-[360px]:hidden" />}{"All"+(knownCount?" "+entries.length:"")}</>}</Button>
-   <Button size="sm" variant="ghost" className={phoneButton+"shrink-0"} aria-label="New topic" aria-pressed={!!draft?.newTopic} onClick={()=>store.setDraft(dm.id,{...store.draft(dm.id),topic:undefined,newTopic:!draft?.newTopic,replyTo:undefined})}>{wide?"New topic":"+"}</Button>
+   <Button ref={allRef} size="sm" variant="outline" className={phoneButton+"shrink-0"+(wide?"":" max-[359px]:text-[0px]")} onClick={()=>setOpen(true)} aria-label={"All topics"+(knownCount?" ("+entries.length+")":"")+(hiddenNeeds?", "+hiddenNeeds+(hiddenNeeds===1?" needs you":" need you"):"")}>{hiddenNeeds>0&&<span aria-hidden="true" className="grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-act px-1 text-[13px] font-bold text-act-ink tnum">{wide?(hiddenNeeds>99?"99+":hiddenNeeds):<IconAlertCircle size={14} stroke={2.6} />}</span>}{wide?"All topics"+(knownCount?" ("+entries.length+")":""):<>{hiddenNeeds===0&&<IconListSearch size={18} aria-hidden="true" className="min-[360px]:hidden" />}{"All"+(knownCount?" "+entries.length:"")}</>}</Button>
+   <Button ref={newRef} size="sm" variant="ghost" className={phoneButton+"shrink-0"} aria-label="New topic" aria-pressed={!!draft?.newTopic} onClick={()=>store.setDraft(dm.id,{...store.draft(dm.id),topic:undefined,newTopic:!draft?.newTopic,replyTo:undefined})}>{wide?"New topic":"+"}</Button>
   </nav>
   <TopicNeedsBar topic={openNeedsTopic} dm={selectedMain?mainView:dm} />
   <AllTopics open={open} onOpenChange={setOpen} peer="" conv={dm.id} agent={personName(dm.peer)} current={current?.key} flat={{topics:flatTopics,loading,failed,canSelect:id=>!!entries.find(e=>e.key===id&&(e.native||e.main)),detail:id=>{const e=entries.find(e=>e.key===id)!;return e.count+" "+(e.count===1?"message":"messages")+(e.guests?" · "+e.guests+(e.guests===1?" guest":" guests"):"");},choose:id=>{const e=entries.find(e=>e.key===id);if(e)choose(e);},change}}/>
