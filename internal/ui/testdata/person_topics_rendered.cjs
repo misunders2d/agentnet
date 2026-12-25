@@ -653,6 +653,19 @@ const server=http.createServer((req,res)=>{
    await edit('Other root draft stays');await choose(/Invoice review/);
    await shown('Invoice message').waitFor();
    {const open=page.getByRole('button',{name:/Invoice review.*open topic, menu/});await open.waitFor();const w=await open.evaluate(e=>e.getBoundingClientRect().width);if(width>=1024)assert(w<=16*16+0.5,'wide open topic chip keeps the 16rem cap: '+w);}
+   {// An active topic keeps its tab while Main is open, and one click returns to it.
+    const nav=page.getByRole('navigation',{name:'Topics',exact:true}),tab=nav.getByRole('button',{name:/^Invoice review/});
+    await nav.getByRole('button',{name:'Main',exact:true}).click();await shown('Main planning').waitFor();
+    assert.equal(await tab.count(),1,'active topic keeps its tab on Main');assert.equal(await tab.getAttribute('aria-current'),null,'its tab is not marked open on Main');
+    assert.equal(await nav.getByRole('button',{name:/Empty topic/}).count(),0,'an empty topic takes no tab');
+    if(width>1000){// Unread is important: an archived topic keeps a tab until it is read (owner, 2026-12-25).
+     const old=nav.getByRole('button',{name:/^Archived details, Archived, 1 unread/});assert.equal(await old.count(),1,'unread archived topic takes a tab');
+     await page.evaluate(()=>{fixture.views[fixture.ids.other].topics[0].unread=0;fixture.overview.dms.find(d=>d.id===fixture.ids.other).last_at='2026-10-07T12:00:01Z';fixture.tick();});
+     await all().click();await old.waitFor({state:'detached'});await page.keyboard.press('Escape');await list().waitFor({state:'hidden'});
+    }
+    assert(await nav.evaluate(n=>n.scrollWidth<=n.clientWidth),'the bar does not overflow');await shot('main-keeps-topic-tab');
+    await tab.click();await shown('Invoice message').waitFor();await page.getByRole('button',{name:/Invoice review.*open topic, menu/}).waitFor();
+   }
    if(width<1024){// MEL-834: a long topic name shrinks its own chip; All and New keep one line.
     await page.evaluate(()=>{fixture.views[fixture.ids.main].topics.find(t=>t.id==='3'.repeat(32)).title='Invoice review for the whole quarter';fixture.tick();});
     await page.getByRole('button',{name:/Invoice review for the whole quarter.*open topic, menu/}).waitFor();
