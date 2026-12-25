@@ -47,7 +47,7 @@ func TestUnchangedCapsKeepMembers(t *testing.T) {
 // presence changes still arrive, and a newly published capability record
 // sends the list again even unchanged, so senders waiting for it look again.
 func TestStreamSkipsUnchangedMemberList(t *testing.T) {
-	h, err := Open(Config{DataDir: filepath.Join(t.TempDir(), "hub"), PublicURL: "https://127.0.0.1:1", Logf: t.Logf, Heartbeat: 300 * time.Millisecond, SessionGrace: time.Hour})
+	h, err := Open(Config{DataDir: filepath.Join(t.TempDir(), "hub"), PublicURL: "https://127.0.0.1:1", Logf: t.Logf, Heartbeat: time.Minute, SessionGrace: time.Hour})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,15 +103,13 @@ func TestStreamSkipsUnchangedMemberList(t *testing.T) {
 // outlives the older one, whose end lets what waited for the update go.
 // Every stream sends the list again then, so senders look again.
 func TestSessionStartAndEndSendMembersAgain(t *testing.T) {
-	h, err := Open(Config{DataDir: filepath.Join(t.TempDir(), "hub"), PublicURL: "https://127.0.0.1:1", Logf: t.Logf, Heartbeat: 300 * time.Millisecond, SessionGrace: time.Hour})
+	h, err := Open(Config{DataDir: filepath.Join(t.TempDir(), "hub"), PublicURL: "https://127.0.0.1:1", Logf: t.Logf, Heartbeat: time.Minute, SessionGrace: time.Hour})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { h.Close() })
 	alice, bob := enroll(t, h, "alice"), enroll(t, h, "bob")
-	// Pings come every 300 ms with a 600 ms lease: acknowledge them as they
-	// arrive, not only while the test waits for its next event.
-	events := ackingPings(t, h, bob, "", pushStream(t, h, bob))
+	events := pushStream(t, h, bob)
 	next := func() pushEvent {
 		t.Helper()
 		return nextEvent(t, h, bob, "", events)
