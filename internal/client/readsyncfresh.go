@@ -45,14 +45,15 @@ type freshReads struct {
 
 // freshReadRows are the read_marks rows one pass looks at.
 type freshReadRows struct {
-	after    int64
-	received string // JSON array of the rows to leave out
+	after, top int64  // rows after the one, up to the other
+	received   string // JSON array of the rows to leave out
+	left       bool   // some marks stay for upkeep: too many, or a full window
 }
 
 // The rowid range is the whole search: +owner keeps SQLite off the primary
 // key, which would read every mark of this person on each read.
 var freshReadMarksPending = attentionMarksPending + ` AND m.writer=?
- UNION ALL ` + strings.Replace(plainReadsPending, "r.owner=?", "+r.owner=?", 1) + ` AND r.rowid>? AND r.rowid NOT IN (SELECT value FROM json_each(?))` + readMarksOrder
+ UNION ALL ` + strings.Replace(plainReadsPending, "r.owner=?", "+r.owner=?", 1) + ` AND r.rowid>? AND r.rowid<=? AND r.rowid NOT IN (SELECT value FROM json_each(?))` + readMarksOrder
 
 const freshReadWindowQuery = `SELECT count(*) FROM outbox WHERE state IN ('queued','waiting','custody') AND recipient=? AND recipient_fp=? AND sub='read-sync' AND replication_live=1`
 
@@ -65,22 +66,34 @@ func freshReadWindowFull(q dbq, dev identity.Public) (bool, error) {
 	return n >= freshReadWindow, err
 }
 
-// wasReceived notes a row before its transaction commits, so no pass can see
-// the row without the note.
-func (f *freshReads) wasReceived(row int64) {
+// wasReceived notes rows before their transaction commits, so no pass can see
+// a row without its note. notReceived takes the notes back when it did not
+// commit: SQLite then gives the same rowid to the next mark, maybe made here.
+func (f *freshReads) wasReceived(rows []int64) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.received == nil {
 		f.received = map[int64]bool{}
 	}
-	f.received[row] = true
+	for _, row := range rows {
+		f.received[row] = true
+	}
+}
+
+func (f *freshReads) notReceived(rows []int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, row := range rows {
+		delete(f.received, row)
+	}
 }
 
 // rows returns what a pass up to top looks at.
 func (f *freshReads) rows(top int64) (freshReadRows, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if !f.placed || top-f.after > freshReadLimit {
+	left := top-f.after > freshReadLimit
+	if !f.placed || left {
 		f.placed, f.after = true, max(top-freshReadLimit, 0)
 	}
 	skip := []int64{}
@@ -90,7 +103,7 @@ func (f *freshReads) rows(top int64) (freshReadRows, error) {
 		}
 	}
 	raw, err := json.Marshal(skip)
-	return freshReadRows{f.after, string(raw)}, err
+	return freshReadRows{after: f.after, top: top, received: string(raw), left: left}, err
 }
 
 func (f *freshReads) done(top int64) {
@@ -105,35 +118,35 @@ func (f *freshReads) done(top int64) {
 }
 
 // syncFreshReadMarks queues the marks just made here for every own human
-// device, and reports whether it queued any.
-func (a *Agent) syncFreshReadMarks() (sealed bool, err error) {
+// device, and reports whether it queued any and whether it left some to upkeep.
+func (a *Agent) syncFreshReadMarks() (sealed, left bool, err error) {
 	f := &a.freshReads
 	f.pass.Lock()
 	defer f.pass.Unlock()
 	f.passes.Add(1)
 	var top int64
 	if err := a.store.db.QueryRow(`SELECT coalesce(max(rowid),0) FROM read_marks`).Scan(&top); err != nil {
-		return false, err
+		return false, false, err
 	}
 	rows, err := f.rows(top)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	for more := true; more; {
 		var n int
 		if n, more, err = a.sealReadMarks(&rows); err != nil {
-			return sealed, err
+			return sealed, rows.left, err
 		}
 		sealed = sealed || n > 0
 	}
 	f.done(top)
-	return sealed, nil
+	return sealed, rows.left, nil
 }
 
 // syncAllReadMarks is upkeep's turn: marks just made here first, so they
 // never take the background lane.
 func (a *Agent) syncAllReadMarks() (bool, error) {
-	sealed, err := a.syncFreshReadMarks()
+	sealed, _, err := a.syncFreshReadMarks()
 	if sealed {
 		a.postOutboxBackground()
 	}
@@ -157,13 +170,17 @@ func (a *Agent) postFreshReads() {
 		return
 	}
 	a.runPosts(&a.freshReads.posts, func(ctx context.Context) {
-		sealed, err := a.syncFreshReadMarks()
+		sealed, left, err := a.syncFreshReadMarks()
 		if err != nil && ctx.Err() == nil {
 			a.Logf("sending read state: %v", err)
 			a.freshReads.due.Store(true) // the next wake
 		}
 		if sealed {
 			a.postOutboxBackground()
+		}
+		if left {
+			a.convWork.due(convHistory)
+			a.kickNow()
 		}
 	})
 }

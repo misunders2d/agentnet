@@ -1119,7 +1119,7 @@ func (a *Agent) archiveImportStep(ctx context.Context) (bool, error) {
 	}
 	_, err = a.store.db.Exec(`UPDATE history_archive_jobs SET pos=?,done=?,error='' WHERE id=?`, pos, pos == len(chunk.Entries), id)
 	if err != nil {
-		return true, err // the import itself is complete
+		return failed(err)
 	}
 	if conv != "" && pos == len(chunk.Entries) {
 		a.postReceiptsBackground() // its release, queued with done (historyPageKeepSchema)
@@ -1135,7 +1135,7 @@ func (a *Agent) archiveImportStep(ctx context.Context) (bool, error) {
 	// Final admissions and cursor are durable. The small completed descriptor
 	// remains for idempotent duplicate ACKs; the duplicate chunk can be released.
 	if err = os.Remove(a.downloadPath(f.BlobID)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return false, err
+		return true, err // the import itself is complete
 	}
 	return true, nil
 }

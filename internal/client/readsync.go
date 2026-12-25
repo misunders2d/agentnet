@@ -143,7 +143,7 @@ func (a *Agent) sealReadMarks(fresh *freshReadRows) (queued int, more bool, err 
 			if full, e := freshReadWindowFull(a.store.db, dev); e != nil {
 				return 0, false, e
 			} else if full {
-				a.convWork.due(convHistory) // upkeep sends them on its own lane
+				fresh.left = true
 				continue
 			}
 		} else if full, e := syncStateWindowFull(a.store.db, dev); e != nil {
@@ -170,7 +170,7 @@ func (a *Agent) sealReadMarks(fresh *freshReadRows) (queued int, more bool, err 
 		// make convSync immediately schedule it forever.
 		query, args := readMarksPending, []any{me.info.Person, attentionPending, dev.Fingerprint(), me.info.Person, dev.Fingerprint(), protocol.MaxReadRefs}
 		if fresh != nil {
-			query, args = freshReadMarksPending, []any{me.info.Person, attentionPending, dev.Fingerprint(), a.Self().Fingerprint(), me.info.Person, dev.Fingerprint(), fresh.after, fresh.received, protocol.MaxReadRefs}
+			query, args = freshReadMarksPending, []any{me.info.Person, attentionPending, dev.Fingerprint(), a.Self().Fingerprint(), me.info.Person, dev.Fingerprint(), fresh.after, fresh.top, fresh.received, protocol.MaxReadRefs}
 		}
 		rows, e := a.store.db.Query(query, args...)
 		if e != nil {
@@ -297,6 +297,7 @@ func (a *Agent) admitReadSync(ctx context.Context, env envelope.Envelope, in env
 		tx.Rollback()
 		return hold(reasonInvalid, err.Error())
 	}
+	var received []int64
 	for _, ref := range r.Refs {
 		res, err := tx.Exec(`INSERT OR IGNORE INTO read_marks(owner,conv,fingerprint,lid) VALUES(?,?,?,?)`, r.Person, ref.Conv, ref.Fingerprint, ref.LID)
 		if err != nil {
@@ -309,7 +310,7 @@ func (a *Agent) admitReadSync(ctx context.Context, env envelope.Envelope, in env
 			if err != nil {
 				return err
 			}
-			a.freshReads.wasReceived(row)
+			received = append(received, row)
 		}
 	}
 	if err = saveAttentionMarks(tx, r.Person, r.Marks); err != nil {
@@ -328,7 +329,9 @@ func (a *Agent) admitReadSync(ctx context.Context, env envelope.Envelope, in env
 	if err = receiptCarrier(tx, env.ID); err != nil {
 		return err
 	}
+	a.freshReads.wasReceived(received)
 	if err = a.store.done(tx.Commit()); err != nil {
+		a.freshReads.notReceived(received)
 		return err
 	}
 	a.convWork.due(convHistory)

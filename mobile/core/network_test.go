@@ -119,4 +119,11 @@ func TestAppNetworkChangedReconnectsWithoutReplacingHost(t *testing.T) {
 	if app.URL() != url || app.session.a.Self().Fingerprint() != fp {
 		t.Fatal("restart changed local identity/origin")
 	}
+	app.Close()
+	app.Opened(0)
+	app.opens.mu.Lock()
+	defer app.opens.mu.Unlock()
+	if !app.opens.at.IsZero() || len(opened) != 1 {
+		t.Fatalf("a closed app still times an opening: %q", opened)
+	}
 }

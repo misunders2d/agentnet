@@ -133,6 +133,14 @@ const ref=a.attentionRef(m),fact=a.attentionKey(a.me.person,ref);
 await a.store.write([{s:'kv',k:fact,v:{key:fact,owner:a.me.person,ref,state:'unread',rev:1,writer:a.fp}}]);a.sendFreshReads([fact]);await a.freshReadRun; // as markUnread
 rows=(await added()).filter(r=>r.required_cap===wire.CapReadSyncV2);
 check(rows.length===1&&rows[0].fresh_live&&wire.parseReadSync(rows[0].body).marks[0].state==='unread','a mark made unread again is as fast');
+// One attention carrier waits at a time; another device's own state never goes back to it.
+await a.store.write([{s:'outbox',k:rows[0].id,v:{...rows[0],state:'waiting'}},{s:'kv',k:fact,v:{key:fact,owner:a.me.person,ref,state:'read',rev:2,writer:a.fp}}]);a.sendFreshReads([fact]);await a.freshReadRun;
+check((await added()).length===2,'a later generation waits behind the pending attention carrier');
+await a.store.write([{s:'outbox',k:rows[0].id,v:rows[0]},{s:'kv',k:fact,v:{key:fact,owner:a.me.person,ref,state:'unread',rev:1,writer:a.fp}}]);
+const theirs={...ref,lid:wire.newID()},theirKey=a.attentionKey(a.me.person,theirs);
+await a.store.write([{s:'kv',k:theirKey,v:{key:theirKey,owner:a.me.person,ref:theirs,state:'unread',rev:2,writer:p.fp}}]);a.sendFreshReads([theirKey]);await a.freshReadRun;
+check((await added()).length===2,'attention written by another device is not sent back live');
+await a.store.write([{s:'kv',k:theirKey,v:undefined}]);
 release();await blocked;await a.readSyncRun;
 check((await added()).length===2,'neither mark is sent a second time in the background');
 await a.dispatch('receipt',JSON.stringify({id:rows[0].id,state:'delivered',seq:1e6}));await a.readSyncRun;
