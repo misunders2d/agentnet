@@ -3282,7 +3282,7 @@ with `office.theme` dark (opens built-in Office dark, rewritten to `office`),
 a saved gallery skin that is missing (opens Comic, choice kept), `?skin=comic`
 on a new profile (recorded), and a catalog without Office (Comic, nothing
 recorded); Office's message column equals its pane at 1280 and 390, is
-1040 px centred at 1920, Comic's stays 800 px. `TestSkinChoiceAndTrust`
+1040 px centred at 1920, Comic's stays 880 px (800 before v0.11.42). `TestSkinChoiceAndTrust`
 covers the same choices in node; `skin_gallery_check.mjs` an older catalog
 listing Office and a lookalike name; `TestBuiltinSkinCatalog` and
 `TestBuiltinSkinServedBytesMatchBuild` the embedded Office. Screenshots of
