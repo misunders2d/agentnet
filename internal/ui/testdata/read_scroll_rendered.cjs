@@ -23,6 +23,9 @@ const js=require(path.join(web,'node_modules/esbuild')).buildSync({stdin:{conten
 const server=http.createServer((q,r)=>{if(q.url==='/entry.mjs'){r.setHeader('Content-Type','text/javascript');return r.end(js);}if(q.url==='/style.css'){r.setHeader('Content-Type','text/css');return r.end(css);}r.setHeader('Content-Type','text/html');r.end('<!doctype html><title>Read and scroll regression</title><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><link rel="stylesheet" href="/style.css"><style>body{margin:0}#root,#app{height:100vh}nav{padding:12px}nav button{min-height:44px;margin-right:20px}</style><div id="root" class="an-root"><div id="app" class="an-app"></div><div id="portals"></div></div><script type="module" src="/entry.mjs"></script>');});
 (async()=>{let browser;try{await new Promise(r=>server.listen(0,'127.0.0.1',r));browser=await browserType.launch(engineName==='chromium'?{headless:true,executablePath:process.env.AGENTNET_CHROMIUM}:{headless:true});
  const base='http://127.0.0.1:'+server.address().port;
+ // A page whose script never arrived only shows as a missing button: say which request failed.
+ const newPage=browser.newPage.bind(browser);
+ browser.newPage=async options=>{const page=await newPage(options);page.on('requestfailed',r=>console.error('request failed: '+r.url()+' '+r.failure()?.errorText));return page;};
  // Back retains the outgoing phone card through its animation. Resetting
  // the scroll position of that inert card must not queue another Hub page.
  {
