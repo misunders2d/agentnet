@@ -332,8 +332,9 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
   useLayoutEffect(() => { setZone(form.current?.parentElement ?? null); }, [conv, !!closed]);
 
   // On a wide screen, opening a conversation puts the cursor here (not on a
-  // touch screen: that would open its keyboard).
-  useEffect(() => { if (wide && conv && !coarse()) field.current?.focus({ preventScroll: true }); }, [conv]);
+  // touch screen: that would open its keyboard). A reminder that did not open
+  // gives the cursor back to its row in Outbox; the chat beside it leaves it there.
+  useEffect(() => { if (wide && conv && !coarse() && !store.get().messageLanding?.returned) field.current?.focus({ preventScroll: true }); }, [conv]);
 
   // A reply chosen here (from a message, an approval card) puts the cursor
   // here, on a phone too. Reply replaces an armed New topic and keeps the
