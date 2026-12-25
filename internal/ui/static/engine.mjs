@@ -2661,9 +2661,11 @@ export class Engine {
         }
         recovery.push({s:"kv",k:recoveryKey,v:{done:true}});await this.store.write(recovery,recoveryChecks);
       }
-      // What sendFreshReads is still sending is left out: it is on its way.
+      // What sendFreshReads is still sending is left out: it is on its way. In
+      // this order a mark read here is either still held or its carrier is saved.
+      const allMarks=await this.store.prefix("kv","read-mark/"+own.person+"/"),allFacts=await this.store.prefix("kv","attention/"+own.person+"/");
       const held=new Set([...this.freshReads,...this.freshReadsSending]);
-      const marks=(await this.store.prefix("kv","read-mark/"+own.person+"/")).filter(m=>!held.has(this.readMarkKey(own.person,m.ref))),saved=await this.store.outboxSub(wire.SubReadSync),ops=[],checks=[];let more=false;
+      const marks=allMarks.filter(m=>!held.has(this.readMarkKey(own.person,m.ref))),latest=allFacts.filter(f=>!held.has(f.key)),saved=await this.store.outboxSub(wire.SubReadSync),ops=[],checks=[];let more=false;
       // A single O(mark count + outbox references) pass, never one scan per mark.
       // Quarantine retains the same ciphertext for recovery, not another batch.
       const present=new Set();for(const o of saved)if(o.sub===wire.SubReadSync&&o.read_owner===own.person&&["queued","waiting","custody","delivered","quarantined"].includes(o.state))for(const key of o.read_refs||[])present.add(o.recipient_fp+"|"+key);
@@ -2678,7 +2680,7 @@ export class Engine {
         ops.push({s:"outbox",k:row.id,v:row});
         if(refs.length===64)more=true;if(ops.length===historyPage)break;
       }
-      const attention=await this.attentionSyncOps(own,checks,saved,held);ops.push(...attention.ops);more ||= attention.more;
+      const attention=await this.attentionSyncOps(own,checks,saved,latest);ops.push(...attention.ops);more ||= attention.more;
       if(!ops.length)return;
       await this.store.write(ops,checks);this.changed();if(this.connected)this.queueOutbox();
       if(!more && ops.length<historyPage)return;
@@ -2752,8 +2754,8 @@ export class Engine {
     if(mark)return mark.state==="unread"?{unread:true,attention:{rev:mark.rev,writer:mark.writer}}:{unread:false};
     return {unread:!out&&!m.read};
   }
-  async attentionSyncOps(own,checks,saved,held) {
-    const latest=(await this.store.prefix("kv","attention/"+own.person+"/")).filter(f=>!held.has(f.key)),ops=[],checked=new Set(checks.filter(c=>c.s==="kv").map(c=>c.k));let more=false;
+  async attentionSyncOps(own,checks,saved,latest) {
+    const ops=[],checked=new Set(checks.filter(c=>c.s==="kv").map(c=>c.k));let more=false;
     if(!latest.length)return {ops,more};
     await this.groupRead(checks,"kv","person");
     for(const dev of own.devices){
