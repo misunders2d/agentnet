@@ -55,7 +55,7 @@ export function GoogleMembers() {
   }
   if (!r.data?.can_admin) return null;
   const busy = offline;
-  const input = "min-w-0 w-full rounded-xl border border-outline bg-surface px-3 py-2";
+  const input = "min-w-0 w-full rounded-xl stroke bg-surface px-3 py-2";
   return <Card className="mt-5 space-y-4 p-4">
     <h2 className="font-display text-xl font-bold">Invite people</h2>
     {!r.data.enabled && <Hint>Google sign-in is not set up for this workspace yet. Ask your workspace admin.</Hint>}

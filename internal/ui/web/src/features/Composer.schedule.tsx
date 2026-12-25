@@ -18,7 +18,7 @@ import { captureSchedule, localScheduleTime, scheduleDue, scheduleEdit, schedule
 
 export type SchedulePane = "create" | "list" | null;
 type Snapshot = {draft: Draft; body: string};
-const input = "mt-1 block min-h-11 w-full min-w-0 rounded-xl font-normal border border-outline bg-surface p-3 text-[16px] outline-none focus-visible:outline-3 focus-visible:outline-agent-ink";
+const input = "mt-1 block min-h-11 w-full min-w-0 rounded-xl font-normal stroke bg-surface p-3 text-[16px] outline-none focus-visible:outline-3 focus-visible:outline-agent-ink";
 const states: Record<string,string> = {pending:"Pending",dispatching:"Preparing to send",sent:"Queued to send",cancelled:"Cancelled",needs_review:"Needs review"};
 // The device's own safe words for why it stopped (MEL-908); older rows have none.
 const reviewReason = (row: T.ScheduledSend) => row.detail || "The chat, audience or attachments need review before sending.";
@@ -225,14 +225,14 @@ export function ScheduleDialogs({pane,onPane:setPane,conv,dm,capture,reason,page
       <MediaDraft items={bodyMedia} disabled={busy} onRemove={at=>setBody(joinMedia(typedBody,bodyMedia.filter((_,i)=>i!==at)))}/>
       <label className="block text-sm font-semibold">Message<textarea aria-label="Scheduled message text" className={input} value={typedBody} onChange={e=>{if(editError)setEditError("");setBody(joinMedia(e.target.value,bodyMedia));}} disabled={busy}/></label>
       <fieldset className="min-w-0"><legend className="text-sm font-semibold">Change send time</legend>
-        <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-3">
           <label className="min-w-0 text-sm">Reschedule date<input aria-label="Reschedule date" type="date" className={input} value={editTime.split("T")[0]} onChange={e=>{if(editError)setEditError("");setEditTime(e.target.value+"T"+(editTime.split("T")[1] || ""));}} disabled={busy}/></label>
           <label className="min-w-0 text-sm">Reschedule time<input aria-label="Reschedule time" type="time" className={input} value={editTime.split("T")[1] || ""} onChange={e=>{if(editError)setEditError("");setEditTime(editTime.split("T")[0]+"T"+e.target.value);}} disabled={busy}/></label>
         </div>
         <p className="mt-2 text-sm text-text-2">{scheduleSummary(editTime)}</p>
       </fieldset>
       {!!row.files?.length&&<label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={removeFiles} onChange={e=>{if(editError)setEditError("");setRemoveFiles(e.target.checked);}} disabled={busy}/>Remove all attachments</label>}
-      <p className="text-sm text-text-2">{approved?"New audience explicitly confirmed: "+audienceText(approved):"Editing text or time keeps the saved audience ceiling and attachments unless explicitly removed."}</p>
+      <p className="text-sm text-text-2">{approved?"New audience explicitly confirmed: "+audienceText(approved):"Changing the text or time keeps the same recipients and attachments."}</p>
       <Button size="sm" disabled={busy||review==="checking"} onClick={()=>void reviewAudience(row)}>{review==="checking"?"Checking audience…":"Review audience"}</Button>
       {review&&review!=="checking"&&<div className="rounded-xl bg-sunken p-3 text-sm"><p>{audienceText(review)}</p><Button size="sm" disabled={busy} onClick={()=>{setApproved(review);setReview(null);}}>Confirm reviewed audience</Button></div>}
       {editError&&<p ref={revealEditError} role="alert" className="rounded-xl bg-sunken p-3 text-sm">{editError}</p>}
@@ -266,13 +266,13 @@ export function ScheduleDialogs({pane,onPane:setPane,conv,dm,capture,reason,page
       {reason && <p role="alert" className="text-sm text-danger">{reason}</p>}
       <div className="rounded-xl bg-surface p-3 stroke"><p className="whitespace-pre-wrap break-words text-sm">{maskSpoilers(mediaWords(shownWithoutMarker(snapshot?.body || ""))) || "Attachment message"}</p>{snapshot?.draft.files?.map(f=><p key={f.key} className="mt-1 break-all text-sm text-text-2">{f.name}</p>)}</div>
       <fieldset className="min-w-0"><legend className="text-sm font-semibold">When to send</legend>
-        <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-3">
           <label className="min-w-0 text-sm">Send date<input aria-label="Send date" type="date" value={due.split("T")[0]} onChange={e=>setDue(e.target.value+"T"+(due.split("T")[1] || ""))} className={input} disabled={busy}/></label>
           <label className="min-w-0 text-sm">Send time<input aria-label="Send time" type="time" value={due.split("T")[1] || ""} onChange={e=>setDue(due.split("T")[0]+"T"+e.target.value)} className={input} disabled={busy}/></label>
         </div>
         <p className="mt-2 text-sm text-text-2">Local timezone: {timezone()}<span className="block">{scheduleSummary(due)}</span></p>
       </fieldset>
-      <div className="text-sm"><p className="font-semibold">Approved audience</p><p>{loading?"Verifying current audience…":audience?audienceText(audience):"Audience unavailable"}</p><p className="mt-1 text-text-2">This exact preview is saved as the audience ceiling. Membership and keys are checked again before sending.</p></div>
+      <div className="text-sm"><p className="font-semibold">Approved audience</p><p>{loading?"Verifying current audience…":audience?audienceText(audience):"Audience unavailable"}</p><p className="mt-1 text-text-2">Only the people listed here can get it. The chat is checked again before sending.</p></div>
       <Button variant="act" disabled={busy||loading||!audience||!!reason||same||blocked} onClick={start}>{slot?"Save changed schedule":"Save schedule"}</Button>
       {slot && <p className="text-sm text-text-2">A changed save starts a separate schedule after the prior refusal.</p>}
     </div>}

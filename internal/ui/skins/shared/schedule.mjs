@@ -237,7 +237,7 @@ export function mountSchedule({root,host,owner,context,capture,getDraft,setDraft
     if(!snapshot)return;
     const form=node('form'),why=eligibility();form.onsubmit=e=>{e.preventDefault();start();};
     form.append(para(snapshot.body||'Attachment message'));for(const f of snapshot.draft.files||[])form.append(para(f.name));
-    form.append(timeFields('Send',due,v=>{due=v;}),para('Approved audience'),para(loading?'Verifying current audience…':audience?audienceText(audience,conv):'Audience unavailable'),para('This exact preview is saved as the audience ceiling. Membership and keys are checked again before sending.'));
+    form.append(timeFields('Send',due,v=>{due=v;}),para('Approved audience'),para(loading?'Verifying current audience…':audience?audienceText(audience,conv):'Audience unavailable'),para('Only the people listed here can get it. The chat is checked again before sending.'));
     if(why)form.append(para(why,'alert'));
     form.append(button(s?'Save changed schedule':'Save schedule',start,busy||loading||!audience||!!why));content.append(form);
   }
@@ -245,7 +245,7 @@ export function mountSchedule({root,host,owner,context,capture,getDraft,setDraft
     const waiting=checking?.row===row;
     article.append(field('Scheduled message text','textarea',editBody,v=>{editBody=v;}),timeFields('Reschedule',editTime,v=>{editTime=v;}));
     if(row.files?.length){const label=node('label','Remove all attachments'),check=node('input','',{type:'checkbox',checked:removeFiles,disabled:busy});check.setAttribute('aria-label','Remove all attachments');check.onchange=()=>{removeFiles=check.checked;};label.append(check);article.append(label);}
-    article.append(para(approved?'New audience explicitly confirmed: '+audienceText(approved,row.conv):'Editing text or time keeps the saved audience ceiling and attachments unless explicitly removed.'),button(waiting?'Checking audience…':'Review audience',()=>void reviewAudience(row),busy||waiting));
+    article.append(para(approved?'New audience explicitly confirmed: '+audienceText(approved,row.conv):'Changing the text or time keeps the same recipients and attachments.'),button(waiting?'Checking audience…':'Review audience',()=>void reviewAudience(row),busy||waiting));
     if(review)article.append(para(audienceText(review,row.conv)),button('Confirm reviewed audience',()=>{approved=review;review=null;paint();},busy));
     article.append(button('Save schedule changes',()=>{
       try{const change=scheduleEdit(row,editBody,scheduleDue(editTime),zone(),removeFiles,approved);void action(row,'Saving changes…',()=>host.api('/api/schedule/edit',change));}
