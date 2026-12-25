@@ -1820,3 +1820,18 @@ For v0.11.39 the same happened to `macos-client (1)` and `native
 (macos-latest)` on a5e8495c. They were covered on that commit by
 [run 51429277472](https://github.com/misunders2d/agentnet/actions/runs/51429277472)
 and by job 158953154393 of run 51439585254 on a `macos-26` machine.
+
+For v0.11.40, `macos-26` machines covered the missing Mac jobs: the desktop app
+(run 51651230380 on afc6b339; later changes were tests only), native
+(51652517774) and native-rendered with `internal/ui` (51660762103) on 48c17472.
+
+For v0.11.41, `macos-client (1)` never got a machine on b5a76c37. The whole
+`internal/client` package passed on that commit on `macos-26`
+([run 51825518097](https://github.com/misunders2d/agentnet/actions/runs/51825518097)).
+An earlier `macos-15` run of it had failed one test,
+`TestCLIDecisionStatusOutlivesItsProcess`. The test read a flag before the
+answering device had cleared it: a 150 ms delay there failed it 3 of 3 times,
+and it is corrected after the release.
+
+Use `macos-26`, not `macos-15`, as the replacement: WebKit on `macos-15` hangs
+in `TestVideoPosterRendered`, on v0.11.39 too (run 51660765277).
