@@ -18,6 +18,7 @@ class Element extends Events {
  remove(){if(this.parentNode){this.parentNode.children=this.parentNode.children.filter(n=>n!==this);this.parentNode=null;}}
  setAttribute(k,v){this.attributes.set(k,String(v));}
  getAttribute(k){return this.attributes.get(k)??null;}
+ querySelector(s){return all(this).find(n=>n.getAttribute?.(s.slice(1,-1))!=null)||null;}
  click(){if(!this.disabled)this.fire('click');}
  showModal(){assert(this.isConnected);this.open=true;this.modalCalls=(this.modalCalls||0)+1;}
  close(){this.open=false;this.fire('close');}
@@ -287,6 +288,18 @@ try{
   if(outbox){await g.controller.openOutbox();all(visibleArticles(g)[0]).find(n=>n.tagName==='BUTTON').click();await tick();}else await g.controller.openList();
   await g.click('Cancel schedule');await tick();
   assert(all(g.root).some(n=>n.getAttribute('role')==='status'&&n.textContent===q.detail),'a cancel too late before the first refresh is said');g.stop();checks++;
+  // One failed question does not lose that answer: the next list asks again.
+  const lost=row('pending','6'.repeat(32));lost.sync='cancelling';const h=fixture({rows:new Map([[lost.id,lost]]),...(outbox&&{outbox})}),ask=h.host.api;let down=true;
+  h.host.api=async(path,body)=>{if(down&&path.startsWith('/api/schedules?id='))throw Error('offline');return ask(path,body);};
+  if(outbox)await h.controller.openOutbox();else await h.controller.openList();
+  Object.assign(lost,{state:'sent',detail:'It went out before the cancel reached the server.'});delete lost.sync;const said=()=>all(h.root).some(n=>n.getAttribute('role')==='status'&&n.textContent===lost.detail);
+  h.push();await tick();assert(!said());down=false;h.push();await tick();assert(said(),'a late cancel is said once its answer can be read');
+  const asked=count(h,'/api/schedules?id=');h.push();await tick();assert.equal(count(h,'/api/schedules?id='),asked,'and is not asked for again');h.stop();checks++;
+  if(outbox){ // Open details follow the message: once it is saved, the advice for an unsaved one goes.
+   const r=row('pending','7'.repeat(32));r.sync='saving';const d=fixture({rows:new Map([[r.id,r]]),outbox});await d.controller.openOutbox();all(visibleArticles(d)[0]).find(n=>n.tagName==='BUTTON').click();await tick();
+   const note=()=>d.root.querySelector('[data-schedule-note]');
+   assert(note().textContent.includes('An earlier version can still be sent'));r.sync='server';d.push();await tick();assert(!words(d.root).includes('An earlier version can still be sent'),'old advice goes');assert(note().textContent.includes('even if your devices are off'));d.stop();checks++;
+  }
  }
  // Saved timezone is progressive only when different; the list names local time once.
  {

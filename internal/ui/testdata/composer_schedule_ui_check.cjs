@@ -15,7 +15,7 @@ const drain=async()=>{for(let i=0;i<8;i++)await new Promise(r=>setImmediate(r));
  const file=new File(['actual'],'draft.txt');let draft={text:'Captured exact encoded body',files:[{key:'f1',file,name:file.name,size:file.size,type:''}]};
  const api={stage:async f=>{assert(f instanceof File);stages++;return 'handle-'+stages;},discard:async()=>{},scheduleAudience:async()=>{calls.push(['audience']);return structuredClone(audience);},
   createSchedule:async d=>{calls.push(['create',structuredClone(d)]);if(!rows.some(r=>r.id===d.id))rows.push({...d,rev:1,state:'pending',files:[{name:file.name,size:file.size,sha256:'verified'}]});if(lose){lose=false;throw Error('lost response');}return structuredClone(rows.find(r=>r.id===d.id));},
-  schedule:async id=>{calls.push(['lookup',id]);const row=rows.find(r=>r.id===id);if(!row)throw Error('Not found');return {...row,files:[{name:file.name,size:file.size,sha256:'not-proof'}]};},schedules:async(c,all)=>{calls.push(['list',c,all]);return structuredClone(rows.filter(r=>all||r.sync==='cancelling'||!['sent','cancelled'].includes(r.state)));},
+  schedule:async id=>{calls.push(['lookup',id]);const row=rows.find(r=>r.id===id);if(!row)throw Object.assign(Error('Not found'),{status:404});return {...row,files:[{name:file.name,size:file.size,sha256:'not-proof'}]};},schedules:async(c,all)=>{calls.push(['list',c,all]);return structuredClone(rows.filter(r=>all||r.sync==='cancelling'||!['sent','cancelled'].includes(r.state)));},
   editSchedule:async d=>{calls.push(['edit',structuredClone(d)]);const row=rows.find(r=>r.id===d.id);assert.equal(d.rev,row.rev);Object.assign(row,d,{rev:row.rev+1});return row;},
   cancelSchedule:async(id,rev)=>{calls.push(['cancel',{id,rev}]);const row=rows.find(r=>r.id===id);assert.equal(row.rev,rev);if(conflict){conflict=false;row.rev++;throw Object.assign(Error('Revision changed'),{code:'scheduled_stale'});}row.rev++;row.state='cancelled';return row;},
   sendScheduleNow:async(id,rev)=>{calls.push(['now',{id,rev}]);const row=rows.find(r=>r.id===id);assert.equal(row.rev,rev);row.rev++;row.state='sent';return row;}};
@@ -65,6 +65,13 @@ const drain=async()=>{for(let i=0;i<8;i++)await new Promise(r=>setImmediate(r));
   api.cancelSchedule=async()=>{Object.assign(quick,{state:'sent',sync:undefined,detail:'It went out before the cancel reached the server.'});return{...quick,state:'cancelled',sync:'cancelling',detail:''};};
   nodes(at('server')).find(n=>n.tag==='Button'&&/schedule$|details$/.test(n.props['aria-label']||'')).props.onClick();await drain();nodes(at('server')).find(n=>n.tag==='Button'&&words(n)==='Cancel schedule').props.onClick();await drain();
   assert(nodes(h.get()).some(n=>n.props.role==='status'&&words(n).includes(quick.detail)),'a cancel too late before the first refresh is said');api.cancelSchedule=cancel;
+  // The lookup that explains it failed once: the next list asks again, and an answered one is not asked twice.
+  const lost={...rows[0],id:'at-lost',sync:'cancelling',state:'cancelled',body:'at lost',due:new Date(Date.UTC(2036,0,9)).toISOString()};rows.push(lost);revision++;h.render();await drain();assert(at('lost'));
+  const lookup=api.schedule;let asked=0;api.schedule=async id=>{if(id!=='at-lost')return lookup(id);if(!asked++)throw Error('offline');return lookup(id);};
+  Object.assign(lost,{state:'sent',sync:undefined,detail:'It was sent while the lookup was offline.'});revision++;h.render();await drain();
+  const said=()=>nodes(h.get()).some(n=>n.props.role==='status'&&words(n).includes(lost.detail));
+  assert.equal(asked,1);assert(!said());revision++;h.render();await drain();assert(said(),'a failed lookup does not lose the late cancel');
+  revision++;h.render();await drain();assert.equal(asked,2,'an answered lookup is not repeated');api.schedule=lookup;
   rows.splice(before);revision++;h.render();await drain();assert.equal(articles().length,1);
  }
  props.reason='Sending is paused in this chat.';h.render();await drain();assert(find('Button','Schedule message').props.disabled);assert(!find('Button','Scheduled messages').props.disabled);props.reason='';h.render();await drain();

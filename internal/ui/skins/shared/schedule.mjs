@@ -6,6 +6,8 @@ import {scheduleSaves} from './schedule-saves.mjs';
 const states=Object.freeze({pending:'Pending',dispatching:'Preparing to send',sent:'Queued to send',cancelled:'Cancelled',needs_review:'Needs review'});
 const mutable=row=>row.state==='pending'||row.state==='needs_review';
 const statusOf=row=>scheduleStanding(row).label||states[row.state]||'Unavailable';
+// The words under a schedule's status; a review reason is the status itself.
+const explain=(p,row)=>{if(!p)return;p.textContent=row&&row.state!=='needs_review'?noteOf(row):'';p.hidden=!p.textContent;};
 const noteOf=row=>row.state==='needs_review'?reviewReason(row):scheduleStanding(row).detail||row.state==='sent'&&row.detail||'';
 // The host's own safe words for why it stopped (MEL-908); older rows have none.
 const reviewReason=row=>typeof row.detail==='string'&&row.detail?row.detail:'The chat, audience or attachments need review before sending.';
@@ -118,11 +120,14 @@ export function mountSchedule({root,host,owner,context,capture,getDraft,setDraft
     }
   }
   // A change that came too late leaves the list like one that was made: say so.
+  // Its answer is asked for again with the next list until it is here.
   function late(list,version){
-    for(const id of unsaved)if(!list.some(row=>row.id===id&&scheduleWaiting(row)))host.api('/api/schedules?'+new URLSearchParams({id})).then(row=>{
-      if(viewing(version)&&row.state==='sent'&&row.detail){notice=row.detail;if(!selected)paint();}
-    },()=>{});
-    unsaved=new Set(list.filter(row=>row.sync==='saving'||row.sync==='cancelling').map(row=>row.id));
+    const gone=[...unsaved].filter(id=>!list.some(row=>row.id===id&&scheduleWaiting(row)));
+    unsaved=new Set([...gone,...list.filter(row=>row.sync==='saving'||row.sync==='cancelling').map(row=>row.id)]);
+    for(const id of gone)host.api('/api/schedules?'+new URLSearchParams({id})).then(row=>{
+      if(!viewing(version)||!unsaved.delete(id))return;
+      if(row.state==='sent'&&row.detail){notice=row.detail;if(!selected)paint();}
+    },e=>{if(e?.status===404)unsaved.delete(id);});
   }
   async function refresh(){
     if(!viewing()||pane!=='list')return;
@@ -134,6 +139,7 @@ export function mountSchedule({root,host,owner,context,capture,getDraft,setDraft
         const status=content.querySelector('[data-schedule-current]');
         const latest=(result||[]).find(row=>row.id===selected.id);
         if(status&&changing?.id!==selected.id)status.textContent=latest?(latest.state==='needs_review'?reviewReason(latest):statusOf(latest)):'This schedule changed. Reopen Scheduled to see its status.';
+        if(changing?.id!==selected.id)explain(content.querySelector('[data-schedule-note]'),latest);
       }
     }}
     catch{if(viewing(version)&&request===listRequest)listFailed=true;}
@@ -337,7 +343,7 @@ export function mountSchedule({root,host,owner,context,capture,getDraft,setDraft
       if(original.timezone&&original.timezone!==zone())detail.append(para('Saved timezone: '+original.timezone));
       const status=para(changing?.id===row.id?changing.label:row.state==='needs_review'?reviewReason(row):statusOf(row),'status');
       status.setAttribute('data-schedule-current','');detail.append(status);
-      if(row.state!=='needs_review'&&changing?.id!==row.id&&noteOf(row))detail.append(para(noteOf(row)));
+      const why=para('');why.setAttribute('data-schedule-note','');explain(why,changing?.id===row.id?null:row);detail.append(why);
       if(mutable(original)){
         if(editing)paintEdit(original,detail);
         else detail.append(button('Edit schedule',()=>{editing=true;editBody=original.body;editTime=localScheduleTime(new Date(original.due));removeFiles=false;review=null;approved=undefined;paint();},busy),button('Send now',()=>void action(original,'Preparing to send…',()=>host.api('/api/schedule/send_now',{id:original.id,rev:original.rev})),busy),button('Cancel schedule',()=>void action(original,'Cancelling…',()=>host.api('/api/schedule/cancel',{id:original.id,rev:original.rev})),busy));

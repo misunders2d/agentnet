@@ -78,11 +78,13 @@ export function ScheduleDialogs({pane,onPane:setPane,conv,dm,capture,reason,page
   // A change that came too late leaves the list like one that was made: say so.
   const unsaved = useRef(new Set<string>());
   function show(list:T.ScheduledSend[] | null) {
-    const next = new Set((list || []).filter(r=>r.sync==="saving"||r.sync==="cancelling").map(r=>r.id));
-    for (const id of unsaved.current) if (!(list || []).some(r=>r.id===id&&scheduleWaiting(r))) void store.api.schedule(id).then(r=>{
-      if(mounted.current&&store.isActive()&&r.state==="sent"&&r.detail)setNotice(r.detail);
-    },()=>{});
-    unsaved.current = next;
+    // Asked again with every list until it is answered: one failed lookup must not lose the warning.
+    const gone = [...unsaved.current].filter(id=>!(list || []).some(r=>r.id===id&&scheduleWaiting(r)));
+    unsaved.current = new Set([...gone,...(list || []).filter(r=>r.sync==="saving"||r.sync==="cancelling").map(r=>r.id)]);
+    for (const id of gone) void store.api.schedule(id).then(r=>{
+      if(!mounted.current||!store.isActive()||!unsaved.current.delete(id))return;
+      if(r.state==="sent"&&r.detail)setNotice(r.detail);
+    },(e:unknown)=>{if((e as {status?:number} | null)?.status===404)unsaved.current.delete(id);});
     setRows(list || []);setListed(historyOpen?"all":"active");setListError(false);
   }
 
