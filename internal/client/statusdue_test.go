@@ -112,7 +112,6 @@ func TestCLIDecisionStatusOutlivesItsProcess(t *testing.T) {
 	cli(t, w.bobHome, "resolve", q.ID)
 	waitState(t, w.bob, q.ID, stateResolved)
 	eventually(t, "alice told it was resolved", func() bool { e := execOf(t, w.alice, q.ID); return e != nil && e.State == "resolved" })
-	if n := inboxCount(t, w.bob, `id = ? AND status_due > 0`, q.ID); n != 0 {
-		t.Fatalf("a told status is still due (%d)", n)
-	}
+	// Bob clears it once his send returns, which is after alice has stored it.
+	eventually(t, "a told status is no longer due", func() bool { return inboxCount(t, w.bob, `id = ? AND status_due > 0`, q.ID) == 0 })
 }
