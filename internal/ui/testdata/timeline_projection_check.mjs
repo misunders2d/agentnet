@@ -10,8 +10,8 @@ const body=stripTypeScriptTypes(source.slice(source.indexOf('function build('),s
 const NativeDate=Date,zone=process.env.TZ;
 let parses=0;
 const CountingDate=new Proxy(NativeDate,{construct(target,args){parses++;return Reflect.construct(target,args);}});
-const build=Function('groupedSends','ev','whoWrote','isRequest','dayLabel','RUN','Date',body+';return build;')(
- groupedSends,m=>!!m.event,m=>({key:m.from,mine:m.dir==='out'}),m=>['question','task'].includes(m.kind),s=>s,300000,CountingDate);
+const build=Function('groupedSends','ev','foldable','whoWrote','isRequest','dayLabel','RUN','Date',body+';return build;')(
+ groupedSends,m=>!!m.event,m=>!!m.event&&!!m.pid,m=>({key:m.from,mine:m.dir==='out'}),m=>['question','task'].includes(m.kind),s=>s,300000,CountingDate);
 try{
  for(const tz of ['UTC','Europe/Kyiv','America/New_York','Asia/Kathmandu']){
   process.env.TZ=tz;
@@ -30,6 +30,12 @@ try{
   assert.equal(rows[5].first,true,'invalid timestamps never merge author runs');
   assert.equal(result.filter(r=>r.type==='new').length,1);
  }
+ // Records of people and agents coming and going fold into the last one: never
+ // over a message, a day, the start of what is unread, or a record of another kind.
+ process.env.TZ='UTC';
+ const rec=(id,at,more)=>({id,at:'2026-03-0'+at+'Z',kind:'event',event:'x',pid:'p',from:'self',dir:'out',...more});
+ const run=build([rec('a','8T10:00:00'),rec('b','8T12:00:00'),{id:'m',at:'2026-03-08T13:00:00Z',kind:'message',from:'self',dir:'out'},rec('c','8T14:00:00'),rec('d','8T15:00:00'),rec('e','8T16:00:00'),rec('f','8T17:00:00',{pid:undefined}),rec('g','8T18:00:00'),rec('h','9T10:00:00'),rec('i','9T11:00:00')],{},'d');
+ assert.deepEqual(run.map(r=>r.type==='msg'?(r.events||[r.m]).map(m=>m.id).join('')+'>'+r.key:r.type),['day','ab>b','m>m','c>c','new','de>e','f>f','g>g','day','hi>i']);
  const messages=Array.from({length:10000},(_,i)=>({id:String(i),at:'2026-10-26T12:00:00Z',from:'self',dir:'out',kind:'message'}));
  parses=0;assert.equal(build(messages,{}).filter(r=>r.type==='msg').length,10000);assert.equal(parses,10000);
  console.log('timeline local-day/DST/unread boundaries and linear timestamp conversion PASS');

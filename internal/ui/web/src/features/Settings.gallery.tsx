@@ -11,7 +11,7 @@ import { Button, IconButton } from "../ui/Button";
 import { Tag } from "../ui/Tag";
 import { Card, Failed, GroupLabel, Hint, Skeleton } from "./Settings.parts";
 
-export function SkinGallery({ gallery, onInstalled, onUse }: { gallery: Gallery; onInstalled: (id: string) => void; onUse: (id: string) => void }) {
+export function SkinGallery({ gallery, isHere, onInstalled, onUse }: { gallery: Gallery; isHere: (id: string) => boolean; onInstalled: (id: string) => void; onUse: (id: string) => void }) {
   const [shown, setShown] = useState<{ error?: string; skins?: GallerySkin[] }>({});
   const generation = useRef(0);
   const load = useCallback((fresh: boolean) => {
@@ -36,7 +36,7 @@ export function SkinGallery({ gallery, onInstalled, onUse }: { gallery: Gallery;
         : !shown.skins ? <Skeleton lines={3} />
         : !shown.skins.length ? <Card className="p-4"><p className="text-[15px]">No skins are published yet.</p></Card>
         : <div className="grid gap-3 sm:grid-cols-2">
-            {shown.skins.map((s) => <GalleryCard key={s.id} gallery={gallery} skin={s} onUse={onUse}
+            {shown.skins.map((s) => <GalleryCard key={s.id} gallery={gallery} skin={s} using={!!s.installed && isHere(s.installed)} onUse={onUse}
               onInstalled={(local) => installed(s.id, local)} />)}
           </div>}
       <Hint className="mt-2.5 px-1">Skins from AgentNet’s skin collection. AgentNet checks every file before storing a skin in this browser. A skin can read your chats and act as you, so you’re asked to trust it when you choose it.</Hint>
@@ -44,7 +44,7 @@ export function SkinGallery({ gallery, onInstalled, onUse }: { gallery: Gallery;
   );
 }
 
-function GalleryCard({ gallery, skin, onInstalled, onUse }: { gallery: Gallery; skin: GallerySkin; onInstalled: (id: string) => void; onUse: (id: string) => void }) {
+function GalleryCard({ gallery, skin, using, onInstalled, onUse }: { gallery: Gallery; skin: GallerySkin; using: boolean; onInstalled: (id: string) => void; onUse: (id: string) => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const install = async () => {
@@ -56,7 +56,7 @@ function GalleryCard({ gallery, skin, onInstalled, onUse }: { gallery: Gallery; 
   const action = skin.state === "incompatible"
     ? <Button size="sm" disabled>{skin.agentnet ? "Needs AgentNet " + skin.agentnet : "Needs a newer AgentNet"}</Button>
     : skin.state === "installed"
-      ? <Button size="sm" onClick={() => onUse(skin.installed)} aria-label={"Use " + skin.name}>Use</Button>
+      ? using ? null : <Button size="sm" onClick={() => onUse(skin.installed)} aria-label={"Use " + skin.name}>Use</Button>
       : <Button size="sm" variant="act" disabled={busy} onClick={() => void install()} aria-label={(skin.state === "update" ? "Update " : "Install ") + skin.name}>
           {busy ? (skin.state === "update" ? "Updating…" : "Installing…") : skin.state === "update" ? "Update" : "Install"}
         </Button>;
@@ -65,11 +65,11 @@ function GalleryCard({ gallery, skin, onInstalled, onUse }: { gallery: Gallery; 
       <Previews gallery={gallery} skin={skin} />
       <div className="flex flex-1 flex-col gap-2 p-4">
         <p className="flex flex-wrap items-center gap-2 font-semibold">{skin.name}<Tag>{skin.version}</Tag>
-          {skin.state === "installed" && <Tag tone="ok">In this browser</Tag>}{skin.state === "update" && <Tag tone="act">Update available</Tag>}</p>
+          {using ? <Tag tone="ok">In use</Tag> : skin.state === "installed" && <Tag>Installed</Tag>}{skin.state === "update" && <Tag tone="act">Update available</Tag>}</p>
         {skin.description && <Hint>{skin.description}</Hint>}
         {skin.state === "incompatible" && <Hint>Update AgentNet to use this skin.</Hint>}
         {error && <p role="alert" className="text-[14px] font-semibold text-danger">{error}</p>}
-        <div className="mt-auto flex justify-end pt-1">{action}</div>
+        {action && <div className="mt-auto flex justify-end pt-1">{action}</div>}
       </div>
     </Card>
   );

@@ -14,7 +14,7 @@ const skins = list(2, ['office', 'comic', ...extra]), themes = list(3, ['light',
 const only = process.env.AGENTNET_THEME_ONLY && new RegExp(process.env.AGENTNET_THEME_ONLY), shots = process.env.AGENTNET_THEME_SHOTS;
 // [where to start, what to press to get there]
 const places = [
-  ['list'], ['group'], ['dm'], ['empty'], ['list', 'Agents'], ['list', 'Requests'], ['list', 'Settings'],
+  ['list'], ['group'], ['dm'], ['empty'], ['visits'], ['list', 'Agents'], ['list', 'Requests'], ['list', 'Settings'],
   ...['Appearance', 'Notifications', 'Permissions', 'Your devices', 'Coding agents', 'Workspaces', 'Storage', 'People lists', 'About'].map(s => ['list', 'Settings', s]),
 ];
 // A screen has settled when nothing in it changed for a moment: a busy machine

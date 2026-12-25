@@ -123,7 +123,7 @@ out keeps Comic's look:
 
 - `--an-sidebar` (default `--an-canvas`): the desktop list column's
   background (Office draws it a shade darker than the conversation).
-- `--an-timeline-max` (default `800px`): the widest the message column
+- `--an-timeline-max` (default `880px`): the widest the message column
   grows before it is centred with space on both sides.
 - `--an-bubble-max` (default `40rem`, from `lg`): the widest a message's
   text is. Keep a readable line (at most about 80 characters at 16px). A

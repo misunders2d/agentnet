@@ -6,6 +6,13 @@ This record starts with v0.8.1; earlier releases remain on the
 
 ## Unreleased
 
+- Agents and people joining, invited or leaving one after another are one
+  short line in the chat. Press it for who invited or dismissed whom, devices,
+  times and what each agent saw.
+- The bar with React, Reply and More sits beside a message and no longer
+  covers its words.
+- Your own reaction has the accent colour, so a yellow emoji stays visible.
+- The skin gallery marks the skin you are using.
 - Only an agent's own person says who may use it, in DMs, topics and groups
   alike. Anyone else's question waits in Requests, as tasks already did,
   until that person allows it once or for good. Names that someone else put

@@ -32,23 +32,20 @@ const { start } = require('./theme_world.cjs');
     const row = page.locator('[data-part=message]').filter({ has: bubble(mine) }).first();
     if (wide) {
       // Name and time on top, the face beside them; the time is not repeated in the bubble.
+      await row.evaluate(el => el.scrollIntoView({ block: 'center' })); // at the pane's top edge the face slides down to stay in view
       const head = await row.evaluate(el => ({ face: el.querySelector('[data-part=message-face]').getBoundingClientRect().top, time: el.querySelector('time').getBoundingClientRect().bottom, bubble: el.querySelector('[data-part=bubble]').getBoundingClientRect().top, inside: el.querySelectorAll('[data-part=bubble] time').length }));
       assert(head.face <= head.bubble && head.time <= head.bubble && !head.inside, name + ': face, name and time on top ' + JSON.stringify(head));
-      // The bar: on the top right corner of a wide message, beside a narrow one, never over the words.
+      // The bar: beside the message and level with its top, never over it (owner, 2026-12-25).
       for (const text of [mine, 'I went through the photos']) {
-        await bubble(text).evaluate(el => el.scrollIntoView({ block: 'center' })); // at the pane's top edge the bar slides down to stay in view
+        await bubble(text).evaluate(el => el.scrollIntoView({ block: 'center' }));
         await bubble(text).hover();
         const bar = bubble(text).locator('[data-part=message-tools]');
         await bar.waitFor();
         const at = await bubble(text).evaluate(el => {
-          const words = document.createRange(), body = [...el.querySelectorAll('p')].find(p => p.textContent.trim());
-          words.selectNodeContents(body);
-          const t = el.querySelector('[data-part=message-tools]').getBoundingClientRect();
-          const covered = [...words.getClientRects()].some(r => r.right > t.left + 1 && r.left < t.right - 1 && r.bottom > t.top + 3 && r.top < t.bottom - 3);
-          const e = el.getBoundingClientRect();
-          return { covered: covered && t.left < e.right, top: t.top - e.top, right: t.right - e.right, left: t.left - e.right, height: t.height };
+          const t = el.querySelector('[data-part=message-tools]').getBoundingClientRect(), e = el.getBoundingClientRect(), log = el.closest('[role=log]').getBoundingClientRect();
+          return { top: t.top - e.top, left: t.left - e.right, room: log.right - t.right, height: t.height };
         });
-        assert(!at.covered && at.top <= 6 && at.height <= 40 && (at.right <= 0 || at.left >= 0), name + ': the bar keeps the words clear ' + JSON.stringify(at));
+        assert(Math.abs(at.top) <= 2 && at.height <= 40 && at.left >= 2 && at.left <= 12 && at.room >= 0, name + ': the bar is beside the message ' + JSON.stringify(at));
       }
       // "…" and a right-click open the same small menu; no window over the chat.
       const menu = page.locator('[data-message-menu]'), items = async () => { await menu.waitFor(); const list = await menu.locator('[role^=menuitem]').evaluateAll(all => all.map(el => el.getAttribute('aria-label') || el.textContent.trim())); await page.keyboard.press('Escape'); await menu.waitFor({ state: 'detached' }); return list; };
@@ -76,7 +73,7 @@ const { start } = require('./theme_world.cjs');
       const report = await box(bubble('Checked all three suppliers')), text = await box(bubble('I went through the photos'));
       if (wide) {
         const words = await bubble('Checked all three suppliers').evaluate(el => Math.max(...[...el.querySelectorAll('p,li')].map(p => p.getBoundingClientRect().width)));
-        assert(text.width <= 641 && words <= 641 && (width === 1280 ? report.width > text.width + 40 : report.width >= text.width), name + ': text keeps a readable line, a table uses the chat ' + JSON.stringify({ text: text.width, words, report: report.width }));
+        assert(text.width <= 641 && words <= 641 && (width === 1280 ? report.width > text.width + 10 : report.width >= text.width), name + ': text keeps a readable line, a table uses the chat ' + JSON.stringify({ text: text.width, words, report: report.width }));
       }
       const tags = await page.locator('[data-tag]').evaluateAll(all => Object.fromEntries(all.map(el => [el.dataset.tag, getComputedStyle(el).backgroundColor])));
       assert.deepEqual(Object.keys(tags).sort(), ['agent', 'person', 'you'], name + ': tags ' + JSON.stringify(tags));

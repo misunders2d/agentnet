@@ -118,10 +118,11 @@ function AgentReactionChip({ emoji, agents, ctx }: { emoji: string; agents: T.Re
   </Popover.Root>;
 }
 
-// Chip: a 32px sticker inside a 44px-tall target.
+// Chip: a 32px sticker inside a 44px-tall target. Yours is filled with the
+// accent, as in Telegram; never yellow, where a yellow emoji disappears.
 function Chip({ children, mine, agent, disabled, label, onClick }: { children: ReactNode; mine?: boolean; agent?: boolean; disabled?: boolean; label: string; onClick?: () => void }) {
   const face = "inline-flex h-8 items-center gap-1 rounded-full border-[1.5px] px-2.5 text-[14px] font-bold transition-transform duration-200 ease-out-soft "
-    + (mine ? "border-outline bg-act text-act-ink" : agent ? "border-agent-ink/40 bg-agent text-agent-ink" : "border-outline/70 bg-surface text-ink");
+    + (mine ? "border-agent-fill bg-agent-fill text-on-agent-fill" : agent ? "border-agent-ink/40 bg-agent text-agent-ink" : "border-outline/70 bg-surface text-ink");
   if (disabled) return <span data-agent-reaction={agent ? "" : undefined} className="inline-flex h-11 items-center" title={label} aria-label={label} role="img"><span className={face}>{children}</span></span>;
   return (
     <button type="button" onClick={onClick} title={label} aria-label={label} aria-pressed={mine}

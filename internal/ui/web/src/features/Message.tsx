@@ -19,7 +19,7 @@ import { QuoteFragment } from "./Markdown";
 import { requestResultText } from "../requestResult";
 import { forwardName, parseForward, type ForwardItem } from "../forwarded.mjs";
 import {
-  IconArrowBackUp, IconBolt, IconMessageQuestion, IconCheck, IconChecks, IconClock, IconAlertTriangle, IconEye, IconCircleCheckFilled, IconCircle,
+  IconArrowBackUp, IconBolt, IconMessageQuestion, IconCheck, IconChecks, IconClock, IconAlertTriangle, IconCircleCheckFilled, IconCircle,
 } from "@tabler/icons-react";
 import { errorText, type T } from "../api";
 import { useApp, useHoverPointer, useWide } from "../context";
@@ -37,14 +37,13 @@ import { AssignMessage } from "./Message.assign";
 import { ReportSheet } from "./Report";
 import { MessageFiles, hasFiles } from "./Message.files";
 import { EmojiDialog, Reactions, ReactionTargets } from "./Message.reactions";
-import { ActionSheet, DeleteMessage, DetailsSheet, EditBox, MessageMenu, Toolbar, inside, useTouchGestures, discardEditDraft, type Acts, type Can } from "./Message.actions";
+import { ActionSheet, DeleteMessage, DetailsSheet, EditBox, MessageMenu, Toolbar, inside, toolRoom, useTouchGestures, discardEditDraft, type Acts, type Can } from "./Message.actions";
 import {
-  adjacentMessage, agentLabel, agentOf, agentReplied, answerTo, eventKind, ev, excerpt, guestOf, historicalTargetLabel, isReply, isRequest, isThreadMsg, joinedBefore, lower, problem, referenceParent, requestLabel, requestState, shownText, whoWrote, working,
+  adjacentMessage, agentLabel, agentOf, agentReplied, answerTo, ev, excerpt, historicalTargetLabel, isReply, isRequest, isThreadMsg, lower, problem, referenceParent, requestLabel, requestState, shownText, whoWrote, working,
   type AnyMsg, type Ctx, type Who,
 } from "./Message.model";
 import { RemindSheet, ReminderLine, ReminderChangeStatus } from "./Reminders";
-import { WhatTheySaw } from "./RoomPanel.cards";
-import { room } from "./RoomPanel.model";
+import { EventLine } from "./Message.events";
 import { copyText } from "./Settings.parts";
 import { copyLink, shownLinks } from "./Message.links";
 import { sendFailure } from "./Message.send-error";
@@ -74,7 +73,7 @@ export interface MessageProps {
 }
 
 export const MessageView = memo(function MessageView(p: MessageProps) {
-  if (ev(p.m)) return <EventDivider m={p.m as T.DMMessage} ctx={p.ctx} all={p.all} />;
+  if (ev(p.m)) return <EventLine events={(p.targets || [p.m]) as T.DMMessage[]} ctx={p.ctx} all={p.all} />;
   return <ReactionTargets.Provider value={p.targets}><Bubble {...p} /></ReactionTargets.Provider>;
 });
 
@@ -189,7 +188,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
     : (who.mine ? "rounded-[20px] bg-mine text-mine-ink" : "rounded-[20px] bg-theirs text-ink")
       + (roomy ? first ? " rounded-tl-md" : "" : !last ? "" : who.mine ? " rounded-br-md" : " rounded-bl-md");
   // Words keep a comfortable line; a table or code takes the chat's whole width.
-  const measure = !roomy ? "max-w-full " : "max-w-[min(100%,var(--an-bubble-max,40rem))] has-[table,pre]:max-w-full has-[table,pre]:[&_:is(p,ul,ol,blockquote)]:max-w-[var(--an-bubble-max,40rem)] ";
+  const measure = !roomy ? "max-w-full " : "max-w-[min(100%-var(--tools),var(--an-bubble-max,40rem))] has-[table,pre]:max-w-[calc(100%-var(--tools))] has-[table,pre]:[&_:is(p,ul,ol,blockquote)]:max-w-[var(--an-bubble-max,40rem)] ";
 
   // An agent's needs_human result, from its host's record here or its signed
   // owner report: shown as that agent's own chat message, never a card.
@@ -280,7 +279,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
           <span className="absolute left-4 top-1/2 grid size-9 -translate-y-1/2 place-items-center rounded-full bg-surface stroke" aria-hidden="true"
             style={{ opacity: Math.min(1, touch.dx / 64) }}><IconArrowBackUp size={18} /></span>
         )}
-        <div className={roomy ? "relative ml-10 flex min-w-0 max-w-[calc(100%-2.5rem)] flex-1 flex-col items-start" : "flex min-w-0 flex-col " + (who.mine ? "items-end " : "ml-10 items-start ") + (who.mine ? "max-w-[85%] " + (gutter ? "sm:max-w-[calc(100%-3rem)] " : "") + "lg:max-w-[var(--an-bubble-max,70%)]" : "max-w-[calc(100%-3rem)] " + (gutter ? "sm:max-w-[calc(100%-5.5rem)] " : "sm:max-w-[80%] ") + "lg:max-w-[var(--an-bubble-max,70%)]")}
+        <div className={roomy ? "relative ml-10 flex min-w-0 max-w-[calc(100%-2.5rem)] flex-1 flex-col items-start " + toolRoom : "flex min-w-0 flex-col " + (who.mine ? "items-end " : "ml-10 items-start ") + (who.mine ? "max-w-[85%] " + (gutter ? "sm:max-w-[calc(100%-3rem)] " : "") + "lg:max-w-[var(--an-bubble-max,70%)]" : "max-w-[calc(100%-3rem)] " + (gutter ? "sm:max-w-[calc(100%-5.5rem)] " : "sm:max-w-[80%] ") + "lg:max-w-[var(--an-bubble-max,70%)]")}
           style={touch.dx ? { transform: "translateX(" + touch.dx + "px)" } : undefined}>
           {/* The face stays in view while a long message scrolls, as Telegram's does. */}
           {roomy && first && !outcomeOnly && <span className="pointer-events-none absolute -left-10 inset-y-0"><span data-part="message-face" className="sticky top-2 block">{face}</span></span>}
@@ -682,84 +681,11 @@ function SendFailure({m,ctx,failure,onDetails}: {m:AnyMsg;ctx:Ctx;failure:NonNul
   </div>;
 }
 
-// ---- participation dividers ----------------------------------------------------------
-
-// The words for joining and leaving are the room panel's: "Ledger joined to
-// help · saw 10 messages · invited by you", "Ledger left · dismissed by you".
 function UndoTopicMove({m,conv}:{m:T.DMMessage;conv:string}){
 	const store=useApp(),id=useRef(sendID()),running=useRef(false),[busy,setBusy]=useState(false),[done,setDone]=useState(false);
 	const undo=async()=>{if(running.current||done)return;running.current=true;setBusy(true);try{const result=await store.run(a=>a.undoTopicOrganization({conv,lid:m.lid||m.id,author:m.send_group_author||m.claimed_key||"",id:id.current}));if(result){setDone(true);store.toast("Restored selected messages","ok");}}finally{running.current=false;setBusy(false);}};
 	return <button type="button" className="mt-2 min-h-11 rounded-lg px-2 text-[14px] underline" disabled={busy||done} onClick={()=>{void undo();}}>{done?"Topic move undone":busy?"Restoring…":"Undo topic move"}</button>;
 }
-
-function EventDivider({ m, ctx, all }: { m: T.DMMessage; ctx: Ctx; all: AnyMsg[] }) {
-  const [saw, setSaw] = useState<boolean | null>(null);
-  const text = m.event || "";
-  const k = eventKind(m);
-  const a = agentOf(ctx, m.pid);
-  const g = guestOf(ctx, m.pid);
-  const me = ctx.overview?.person;
-  const by = (w: string) => (w === "You" ? "you" : w);
-  const visit = useVisit(ctx, k && (a || g) ? m.pid : undefined);
-  let name = "", line: ReactNode = text, sub = "", divider = false;
-  if (k && (a || g) && visit) {
-    name = a ? agentLabel(a, ctx) : g!.host_here ? "You" : personName(g!.host);
-    const inviter = a ? a.inviter : g!.inviter;
-    const invitedBy = inviter && me && inviter.person === me.person ? "you" : personName(inviter);
-    const n = visit.shared.length + visit.missing;
-    if (k.kind === "joined") {
-      divider = true;
-      line = <><b>{name}</b> joined to help</>;
-      // "saw 17 messages" is itself the link to what it saw (below).
-      sub = (n ? "" : "saw nothing · ") + "invited by " + invitedBy;
-    } else if (k.kind === "invited") {
-      line = <><b>{k.by ? cap(by(k.by)) : "Someone"}</b> invited {lower(name)}</>;
-      sub = n ? n + " earlier " + (n === 1 ? "message" : "messages") + " to share" : "";
-    } else if (k.kind === "declined") {
-      line = <><b>{name}</b> won’t join</>;
-      sub = k.by ? "declined by " + by(k.by) : "";
-    } else if (joinedBefore(all, m.pid || "", all.indexOf(m)) === false) {
-      // Ended before it joined: an invitation taken back, not a departure.
-      line = <><b>{name}</b> won’t join</>;
-      sub = "invite cancelled" + (k.by ? " by " + by(k.by) : "");
-    } else {
-      divider = true;
-      line = <><b>{name}</b> left{k.by && " · dismissed by " + by(k.by)}</>;
-    }
-  }
-  // Every participation record is one quiet line, as messengers show service
-  // messages (Telegram: one small centered line, no card). Owner, 2026-11-27:
-  // the joined/left cards took the whole screen.
-  const joined = divider && k!.kind === "joined";
-  const seen = joined ? visit!.shared.length + visit!.missing : 0;
-  const sawText = "saw " + seen + (seen === 1 ? " message" : " messages");
-  return (<>
-    <p data-mid={m.id} role="note" data-event={divider ? k!.kind : undefined}
-      className={(joined && seen > 0 ? "my-2" : "my-1") + " mx-auto max-w-[min(94%,680px)] px-4 text-center text-[14px] leading-snug text-muted [overflow-wrap:anywhere]"}>
-      {line}{sub && <span> · {sub}</span>}<span className="whitespace-nowrap"> · {stampOf(m.at)}</span>
-      {joined && seen > 0 && <>{" · "}
-        <button type="button" data-event-action onClick={() => setSaw(true)} aria-label={name + " " + sawText + ", show them"}
-          className="relative inline-flex items-baseline gap-1 font-semibold text-agent-ink underline decoration-agent-ink/40 underline-offset-2 before:absolute before:-inset-x-1 before:top-1/2 before:h-6 before:-translate-y-1/2 before:content-[''] hover:decoration-agent-ink">
-          <IconEye size={14} className="self-center" aria-hidden="true" />{sawText}
-        </button></>}
-    </p>
-    {saw !== null && ctx.dm && <WhatTheySaw t={ctx.dm} g={visit!} open={saw} onOpenChange={setSaw} />}
-  </>);
-}
-
-/** useVisit: one participation as the room panel reads it (what it was shown,
- *  whose it is), so the divider and "In this chat" count the same messages. */
-function useVisit(ctx: Ctx, pid?: string) {
-  const t = ctx.dm;
-  return useMemo(() => {
-    if (!t || !pid) return null;
-    const one = { ...t, agents: (t.agents || []).filter((x) => x.pid === pid), guests: (t.guests || []).filter((x) => x.pid === pid) };
-    const r = room(one, ctx.overview, ctx.names);
-    return [...r.guests, ...r.invited, ...r.past][0] || null;
-  }, [t, pid, ctx.overview, ctx.names]);
-}
-
-const cap = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 
 // ---- the addressed agent ---------------------------------------------------------------
 

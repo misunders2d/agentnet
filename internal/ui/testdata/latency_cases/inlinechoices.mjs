@@ -177,7 +177,9 @@ await tap('inlinechoices.edit-discard',control('Discard edit',original()),
  ()=>!original().querySelector('[data-message-change]')&&original().textContent.includes(inlineOriginal.body)&&inlineEdits===2,
  'discard removes only the local failed edit');
 
-await tap('inlinechoices.joined-history',row(inlineJoined)?.querySelector('[data-event-action]'),
+await tap('inlinechoices.joined-details',row(inlineJoined)?.querySelector('[data-event-action]'),
+ ()=>onScreen(row(inlineJoined)?.querySelector('[data-event-details]')),'joined line opens its full record');
+await tap('inlinechoices.joined-history',row(inlineJoined)?.querySelector('[data-event-details] [data-event-action]'),
  ()=>[...scope().querySelectorAll('[role="dialog"] li')].some(li=>onScreen(li)&&li.textContent.endsWith(inlineOriginal.body)),
  'joined agent disclosure shows the exact earlier message shared with it');
 const historyTitle=[...scope().querySelectorAll('[role="dialog"] h2')].find(h=>/^What .* saw$/.test(h.textContent))?.textContent;

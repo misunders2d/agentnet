@@ -130,7 +130,7 @@ function digest(files) {
       await settings();
       await page.getByRole('button', { name: 'Use Pulp' }).first().waitFor({ timeout: 15000 });
       // The switcher's "Use Pulp" can appear before the gallery list has loaded again.
-      await page.getByText('In this browser', { exact: true }).first().waitFor({ timeout: 15000 })
+      await page.getByText('Installed', { exact: true }).first().waitFor({ timeout: 15000 })
         .catch(() => assert.fail(tag + ': installed skin marked'));
 
       // An update of the version the person trusted keeps that trust (owner
@@ -155,7 +155,7 @@ function digest(files) {
       await settings();
       const pulpCard = () => page.locator('section[aria-labelledby="appearance-gallery"]').locator('article,div').filter({ has: page.getByRole('button', { name: 'Use Pulp', exact: true }) }).first();
       await pulpCard().getByText('1.1.0', { exact: true }).waitFor({ timeout: 15000 });
-      await pulpCard().getByText('In this browser', { exact: true }).waitFor({ timeout: 15000 });
+      await pulpCard().getByText('Installed', { exact: true }).waitFor({ timeout: 15000 });
 
       // Automatically: the next open installs the newest version, keeping trust.
       published = 'v1.2.0';
@@ -163,7 +163,7 @@ function digest(files) {
       await until(async () => (await trustedDigest()) === digest(pulpAuto), tag + ': the open updated Pulp and kept trust');
       await settings();
       await pulpCard().getByText('1.2.0', { exact: true }).waitFor({ timeout: 15000 });
-      await pulpCard().getByText('In this browser', { exact: true }).waitFor({ timeout: 15000 });
+      await pulpCard().getByText('Installed', { exact: true }).waitFor({ timeout: 15000 });
       assert.equal(await page.getByRole('button', { name: 'Update Pulp', exact: true }).count(), 0, tag + ': nothing left to update');
       // Replaced versions are removed once a page opens without them.
       await page.reload();
