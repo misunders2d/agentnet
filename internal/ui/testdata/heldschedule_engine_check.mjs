@@ -2,7 +2,7 @@
 // relay that keeps protocol.ScheduleCommit's rules (hub schedule.go). The real
 // relay and a laptop: TestBrowserHeldScheduleLive.
 import {assert,fixtureAssertionCount,world,id,now} from './human_engine_check.mjs';
-import {openIDB} from '../static/engine.mjs';
+import {HubError,openIDB} from '../static/engine.mjs';
 import * as wire from '../static/wire.mjs';
 let passed=0;
 const fixtureStores=[];
@@ -22,17 +22,17 @@ async function setup(){
     if(what==='copies'){
       if(s?!['held','stale'].includes(s.state)||s.rev!==rev-1:rev!==1)return conflict();
       const k=sid+'/'+rev+'/'+caller;relay.staged??=new Map();if(u.searchParams.get('first')==='1')relay.staged.set(k,[]);
-      for(const c of JSON.parse(o.body).copies){const env=wire.parseEnvelope(c.envelope);await wire.verifyEnvelope(env,w.users.find(x=>x.address===caller).pub.sign_key);assert.ok(!c.view||personOf(env.to)===person);relay.staged.get(k).push({env,raw:JSON.stringify(c.envelope),view:!!c.view});}
+      for(const c of JSON.parse(o.body).copies){const env=wire.parseEnvelope(c.envelope);if(relay.revoked?.has(env.to))return reply({error:'removed',code:'recipient_revoked'},403);await wire.verifyEnvelope(env,w.users.find(x=>x.address===caller).pub.sign_key);assert.ok(!c.view||personOf(env.to)===person);relay.staged.get(k).push({env,raw:JSON.stringify(c.envelope),view:!!c.view});}
       return new Response(null,{status:204});
     }
     if(o.method==='PUT'){
       const c=JSON.parse(o.body);relay.puts++;
       if(s?!['held','stale'].includes(s.state)||s.rev!==c.base:c.base!==0)return s?.rev===c.base+1&&s.author===caller&&s.body===o.body?reply(shown(s)):conflict();
       const copies=relay.staged?.get(sid+'/'+(c.base+1)+'/'+caller)||[];
-      assert.equal(copies.length,c.copies);assert.ok(copies.every(x=>x.view||x.env.ts===c.due),'every copy names its due time');
+      assert.equal(copies.length,c.copies);assert.ok(copies.some(x=>!x.view),'a description alone is no message');assert.ok(copies.every(x=>x.view||x.env.ts===c.due),'every copy names its due time');
       for(const x of copies)for(const b of x.env.blobs)assert.equal(w.blobs.get(b.id)?.state,'stored','files come before the message');
       if(c.group)relay.group=c.group;
-      const next={id:sid,rev:c.base+1,state:'held',due:c.due,author:caller,person,copies,body:o.body};sets.set(sid,next);
+      const next={id:sid,rev:c.base+1,state:'held',due:c.now?Math.min(c.due,Math.floor((clock-(relay.behind||0))/1000)):c.due,author:caller,person,copies,body:o.body};sets.set(sid,next);
       return reply(shown(next));
     }
     if(!s)return reply({error:'not found',code:'not_found'},404);
@@ -43,7 +43,7 @@ async function setup(){
     return reply({...shown(s),copies:s.copies.filter(c=>c.env.to===caller).map(c=>({envelope:JSON.parse(c.raw),...(c.view?{view:true}:{})}))});
   };
   // release sends what is due, as the relay does with every device off.
-  relay.release=()=>{for(const s of sets.values())if(s.state==='held'&&s.due*1000<=clock){for(const c of s.copies)if(!c.view)w.posts.push(c.raw);Object.assign(s,{state:'sent',rev:s.rev+1,copies:[]});}};
+  relay.release=()=>{for(const s of sets.values())if(s.state==='held'&&s.due*1000<=clock-(relay.behind||0)){for(const c of s.copies)if(!c.view)w.posts.push(c.raw);Object.assign(s,{state:'sent',rev:s.rev+1,copies:[]});}};
   w.wire=async e=>{
     e.now=()=>clock;e.realm='f'.repeat(32);e.featureList=null;const f=e.fetch;
     e.fetch=async(url,o={})=>{
@@ -171,9 +171,9 @@ await test('the server lost it: only the person decides',async()=>{
 });
 await test('a private description delivered as a message is never one, and a broken one is not shown',async()=>{
  const w=await setup(),a=w.alice,b=await w.phone();await w.on(a);const s=await a.scheduleSend(input(w));await w.sync(a);
- const set=w.relay.sets.get(s.id),view=set.copies.find(c=>c.view);w.posts.push(view.raw);await w.drain(b).catch(()=>{});assert.equal((await b.store.byConv('inbox',w.conv)).filter(r=>r.id===view.env.id).length,0);assert.equal((await b.store.prefix('kv','schedule/')).length,0);
- set.due++;await w.on(b);assert.equal(await b.scheduledSend(s.id),null);set.due--;
- for(const bad of [{v:2},{due:0},{extra:1},{persons:['x']},{files:[{sha256:'x',size:1,name:'a'}]},{body:'x',body_in_copy:true}])assert.throws(()=>wire.parseScheduleView(JSON.stringify({v:1,id:s.id,conv:w.conv,due:5,timezone:'',persons:[],pids:[],...bad})));
+ const set=w.relay.sets.get(s.id),view=set.copies.find(c=>c.view);w.posts.push(view.raw);await w.drain(b);assert.equal((await b.store.get('held',view.env.id)).reason,'invalid');assert.equal((await b.store.byConv('inbox',w.conv)).filter(r=>r.id===view.env.id).length,0);assert.equal((await b.store.prefix('kv','schedule/')).length,0);
+ w.off(a);set.rev++;await w.on(b);assert.equal(await b.scheduledSend(s.id),null);set.rev--;
+ for(const bad of [{v:2},{rev:0},{due:0},{extra:1},{persons:['x']},{files:[{sha256:'x',size:1,name:'a'}]},{body:'x',body_in_copy:true}])assert.throws(()=>wire.parseScheduleView(JSON.stringify({v:1,id:s.id,rev:1,conv:w.conv,due:5,timezone:'',persons:[],pids:[],...bad})));
 });
 async function group(w){const {alice:a,bob:b}=w,conv=await a.createGroup('Held group'),inv=await a.inviteGroup({conv,person:b.me.person});await w.drain(b);await b.retryHeld();await b.decideGroup({id:inv.id,accept:true});await w.drain(a);if(a.recoveringGroups)await a.recoveringGroups;await a.recoverGroupIntents();await w.drain(b);await b.retryHeld();return conv;}
 await test('group, topic, reply and a person who is a guest',async()=>{
@@ -192,6 +192,65 @@ await test('one that fails holds back no other, and local changes do not become 
  let requests=0;w.relay.hook=p=>{requests++;return p.includes(bad.id)?reply({error:'no'},503):null;};await a.heldSchedules().wake();assert.equal((await shownOf(a,good)).sync,'server');assert.ok((await shownOf(a,bad)).sync!=='server');
  const before=requests;for(let i=0;i<20;i++)a.changed();await Promise.resolve();assert.equal(requests,before);assert.ok([...a.timers.values()].some(t=>t.ms<=45_000),'it is tried again');
  w.relay.hook=null;await w.sync(a);assert.equal((await shownOf(a,bad)).sync,'server');
+});
+const seals=e=>e.store.prefix('files','held/');
+const removedDevice=(e,d)=>e.store.write([{s:'kv',k:'revoked-device/'+d.address+'/'+d.fp,v:{address:d.address,fingerprint:d.fp}}]);
+await test('a removed device of either person gets nothing and stops nothing',async()=>{
+ const w=await setup(),a=w.alice,b=await w.phone();const old=await w.sibling(w.bob,'bob/old',true);await w.wire(old);
+ const known=await a.store.get('persons',old.me.person);await a.store.write([{s:'persons',k:old.me.person,v:{...known,...old.me,state:'pinned'}},{s:'pins',k:old.address,v:{address:old.address,json:wire.marshalPublic(old.pub),fingerprint:old.fp,pending:null}}]);
+ w.relay.revoked=new Set([b.address,old.address]);await removedDevice(a,b);await removedDevice(a,old);await w.on(a);
+ const s=await a.scheduleSend(input(w));await w.sync(a);assert.equal((await shownOf(a,s)).sync,'server',JSON.stringify(await a.scheduledSend(s.id)));
+ assert.deepEqual(w.relay.sets.get(s.id).copies.map(c=>c.env.to),[w.bob.address]);assert.ok(![...(a.timers||new Map()).values()].some(t=>t.ms<60_000),'nothing is repeated');
+});
+await test('nobody else can read it yet: this device sends it, and the server is not said to',async()=>{
+ const w=await setup(),a=w.alice,b=await w.phone();await w.on(a);await w.on(b);const first=await a.scheduleSend(input(w));await w.sync(a,b);
+ await w.caps(w.bob,[]);const s=await a.scheduleSend(input(w));await w.sync(a);assert.equal((await shownOf(a,s)).sync,'device');assert.ok(!w.relay.sets.has(s.id));
+ await a.editScheduledSend(first.id,(await a.scheduledSend(first.id)).rev,input(w,{body:'Changed'}));await w.sync(a);const told=await shownOf(a,first);assert.equal(told.state,'needs_review');assert.ok(/needs an update.*still goes out/.test(told.detail),told.detail);assert.equal(w.relay.sets.get(first.id).rev,1);
+ w.at(Date.parse(s.due));assert.equal((await a.dispatchScheduledSend(s.id)).state,'sent');assert.equal((await copies(a,s)).length,2);
+});
+await test('an older description is no answer for a newer revision',async()=>{
+ const w=await setup(),a=w.alice,b=await w.phone();await w.on(a);await w.on(b);const s=await a.scheduleSend(input(w,{body:'First words'}));await w.sync(a,b);
+ const old=w.relay.sets.get(s.id).copies;await a.editScheduledSend(s.id,(await a.scheduledSend(s.id)).rev,input(w,{body:'Second words'}));await w.sync(a,b);assert.equal((await b.scheduledSend(s.id)).body,'Second words');
+ w.off(a);Object.assign(w.relay.sets.get(s.id),{rev:3,copies:old});const puts=w.relay.puts;await w.sync(b);
+ const told=await shownOf(b,s);assert.equal(told.body,'Second words');assert.equal(told.state,'needs_review');assert.equal(w.relay.puts,puts,'nothing old is sealed again');
+});
+await test('a change on a device removed since is said, and saved over',async()=>{
+ const w=await setup(),a=w.alice,b=await w.phone();await w.on(a);await w.on(b);const s=await a.scheduleSend(input(w));await w.sync(a,b);w.off(a);
+ await b.editScheduledSend(s.id,(await b.scheduledSend(s.id)).rev,input(w,{body:'From the lost phone'}));await w.sync(b);w.off(b);
+ const me=await a.store.get('kv','person');await a.store.write([{s:'kv',k:'person',v:{...me,human_keys:me.human_keys.filter(k=>k!==b.fp)}}]);Object.assign(w.relay.sets.get(s.id),{state:'stale',why:'author'});
+ await w.on(a);const told=await shownOf(a,s);assert.equal(told.state,'needs_review');assert.ok(/no longer yours/.test(told.detail));assert.equal(told.body,'Later');let asked=0;w.relay.hook=()=>{asked++;return null;};await w.sync(a);assert.equal(asked,0,'it is the person\'s, not asked about again');
+ const audience=await a.scheduleAudience(w.conv);await a.editScheduledSend(s.id,told.rev,input(w,{body:'Saved again',audience}));await w.sync(a);assert.equal((await shownOf(a,s)).sync,'server',JSON.stringify(await a.scheduledSend(s.id)));assert.equal(w.relay.sets.get(s.id).rev,3);
+});
+await test('a file the server refuses is the person\'s to change; one lost here is encrypted again',async()=>{
+ const w=await setup(),a=w.alice,bytes=new TextEncoder().encode('PRIVATE FILE'),file={name:'plan.txt',size:bytes.length,bytes};await w.on(a);
+ const upload=a.uploadBlob.bind(a);let fail=()=>{throw Object.assign(new HubError(413,'file_too_large','too large'));};a.uploadBlob=(...x)=>fail(...x);
+ const big=await a.scheduleSend(input(w,{files:[file]}));await w.sync(a);assert.equal((await shownOf(a,big)).state,'needs_review');assert.equal((await seals(a)).length,0);
+ fail=()=>{throw new HubError(404,'','unknown or revoked recipient');};const s=await a.scheduleSend(input(w,{files:[file]}));await w.sync(a);assert.equal((await seals(a)).length,0,'the refused copies are not kept');
+ fail=upload;w.relay.hook=(p,o)=>o.method==='POST'?reply({error:'busy'},503):null;await w.sync(a);const kept=await seals(a);assert.equal(kept.length,1);await a.store.write([{s:'files',k:'held/'+s.id+'/1',v:{...kept[0],copies:kept[0].copies.map(c=>({...c,row:{...c.row,files:c.row.files.map(f=>({...f,ct:null}))}}))}}]);
+ w.relay.hook=null;w.blobs.clear();await w.sync(a);assert.equal((await shownOf(a,s)).sync,'server');
+});
+await test('changed before its file came here: the file follows and goes with it',async()=>{
+ const w=await setup(),a=w.alice,b=await w.phone(),bytes=new TextEncoder().encode('PRIVATE FILE'),file={name:'plan.txt',size:bytes.length,bytes};await w.on(a);await w.on(b);
+ const get=b.getBytes.bind(b);b.getBytes=async()=>{throw new HubError(0,'','cannot reach your server');};const s=await a.scheduleSend(input(w,{files:[file]}));await w.sync(a,b);
+ await b.editScheduledSend(s.id,(await b.scheduledSend(s.id)).rev,input(w,{body:'New words'}));b.getBytes=get;await w.sync(b);assert.equal((await shownOf(b,s)).sync,'server',JSON.stringify(await b.scheduledSend(s.id)));
+ w.at(at((await b.scheduledSend(s.id)).due));w.relay.release();await w.drain(w.bob);const m=(await got(w.bob,s))[0];assert.equal(m.body,'New words');assert.equal(m.attachments.length,1);
+});
+await test('ended here before the server had it: nothing sealed stays',async()=>{
+ const w=await setup(),a=w.alice;w.relay.hook=(p,o)=>o.method==='PUT'?reply({error:'too many'},429):null;await w.on(a);
+ const s=await a.scheduleSend(input(w)),t=await a.scheduleSend(input(w));await w.sync(a);assert.equal((await seals(a)).length,2);
+ await a.cancelScheduledSend(s.id,s.rev);w.at(Date.parse(t.due));assert.equal((await a.dispatchScheduledSend(t.id)).state,'sent');assert.equal((await seals(a)).length,0);
+});
+await test('a long text stays in the description when that device has no other copy',async()=>{
+ const w=await setup(),a=w.alice,b=await w.phone();await w.caps(b,[]);await w.on(a);await w.on(b);const body='x'.repeat(70<<10),s=await a.scheduleSend(input(w,{body}));await w.sync(a,b);
+ assert.deepEqual(w.relay.sets.get(s.id).copies.filter(c=>c.env.to===b.address).map(c=>c.view),[true]);assert.equal((await b.scheduledSend(s.id))?.body.length,body.length);
+ await w.caps(b,caps);const t=await a.scheduleSend(input(w,{body}));await w.sync(a,b);assert.equal(w.relay.sets.get(t.id).copies.filter(c=>c.env.to===b.address).length,2);assert.equal((await b.scheduledSend(t.id)).body.length,body.length);
+});
+await test('Send now goes out at once though this clock is ahead, and its end is never missed',async()=>{
+ const w=await setup(),a=w.alice;w.relay.behind=4*60_000;await w.on(a);const s=await a.scheduleSend(input(w));await w.sync(a);
+ // Sent, and told so, before the answer to the commit is here; then one lookup fails.
+ let failed=false;w.relay.hook=(p,o)=>{const x=w.relay.sets.get(s.id);if(o.method==='GET'&&x?.state==='sent'&&!failed){failed=true;throw new TypeError('Failed to fetch');}return null;};
+ const serve=a.fetch;a.fetch=async(url,o)=>{const r=await serve(url,o);if(o?.method==='PUT'){w.relay.release();a.heldSchedules().onList('{"schedules":[]}');}return r;};
+ await a.sendScheduledNow(s.id,(await a.scheduledSend(s.id)).rev);await a.heldSchedules().wake();await a.heldSchedules().wake();assert.ok(failed);assert.equal((await shownOf(a,s)).state,'sent');await w.drain(w.bob);assert.equal((await got(w.bob,s)).length,1);
 });
 console.log(JSON.stringify({ok:true,checks:passed}));
 if(typeof window!=='undefined'){for(const s of fixtureStores)s.close();window.heldScheduleResult={ok:true,storage:'IndexedDB',checks:passed,assertions:fixtureAssertionCount()};}

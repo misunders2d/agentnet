@@ -538,7 +538,7 @@ func TestHeldScheduleAudienceGrowth(t *testing.T) {
 func TestScheduleViewIsNeverAMessage(t *testing.T) {
 	w, conv, _ := heldWorld(t)
 	id := protocol.NewID()
-	raw, _ := json.Marshal(protocol.ScheduleView{V: 1, ID: id, Conv: conv, Body: "planted", Due: time.Now().Add(time.Hour).Unix(), Timezone: "UTC", Persons: []string{}, PIDs: []string{}})
+	raw, _ := json.Marshal(protocol.ScheduleView{V: 1, ID: id, Rev: 1, Conv: conv, Body: "planted", Due: time.Now().Add(time.Hour).Unix(), Timezone: "UTC", Persons: []string{}, PIDs: []string{}})
 	env := craft(t, w.bob, w.alice, envelope.Inner{Kind: envelope.KindMessage, Sub: envelope.SubScheduleView, Replica: true, Body: string(raw)})
 	if err := w.bob.hub.do(tctx(t), "POST", "/v1/messages", env, nil); err != nil {
 		t.Fatal(err)

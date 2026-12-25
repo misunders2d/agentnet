@@ -112,6 +112,17 @@ func (m *Maintenance) Usage() (Usage, error) {
 // retry. It returns what was removed.
 func (m *Maintenance) Cleanup(delivered, unattached, uploadTTL time.Duration) (Amount, error) {
 	now := time.Now()
+	tx, err := m.store.db.Begin()
+	if err != nil {
+		return Amount{}, err
+	}
+	if err = pruneSchedules(tx, now); err == nil {
+		err = tx.Commit()
+	}
+	tx.Rollback()
+	if err != nil {
+		return Amount{}, err
+	}
 	rows, err := m.store.db.Query(`SELECT b.id, b.size FROM blobs b LEFT JOIN messages m ON m.id = b.message_id
 		WHERE (b.state = ? AND m.state IN (?, ?, ?) AND coalesce(m.delivered_at, m.created_at) < ? AND NOT `+keptForReader+`)
 		   OR (b.state = ? AND b.message_id IS NULL AND b.held IS NULL AND b.updated_at < ?)

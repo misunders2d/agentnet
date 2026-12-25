@@ -561,3 +561,110 @@ func TestScheduleStagedAgainFromTheStart(t *testing.T) {
 	w.round(t)
 	want(t, "bob", w.delivered(t, w.bob), []string{"sealed again"})
 }
+
+// The private descriptions alone would be sent to nobody.
+func TestScheduleNeedsAMessage(t *testing.T) {
+	w := newScheduleWorld(t)
+	id, due := protocol.NewID(), w.now.Add(time.Hour).Unix()
+	if c, b := w.stage(t, w.phone, id, 1, held(sealFor(t, w.phone, w.laptop, due, `{"about":"it"}`), true)); c != http.StatusNoContent {
+		t.Fatalf("stage: %d %s", c, b)
+	}
+	if c, _ := w.commit(t, w.phone, id, protocol.ScheduleCommit{Due: due, Copies: 1}); c != http.StatusConflict {
+		t.Fatalf("a schedule without any message was taken: %d", c)
+	}
+}
+
+// Send now from a device whose clock is ahead goes out at once.
+func TestScheduleNowDespiteAClockAhead(t *testing.T) {
+	w := newScheduleWorld(t)
+	id, due := protocol.NewID(), w.now.Add(4*time.Minute).Unix()
+	if c, b := w.stage(t, w.phone, id, 1, held(sealFor(t, w.phone, w.bob, due, "now"), false)); c != http.StatusNoContent {
+		t.Fatalf("stage: %d %s", c, b)
+	}
+	if c, s := w.commit(t, w.phone, id, protocol.ScheduleCommit{Due: due, Copies: 1, Now: true}); c != http.StatusOK || s.Due >= due {
+		t.Fatalf("commit: %d %+v", c, s)
+	}
+	w.now = time.Now()
+	w.round(t)
+	want(t, "bob", w.delivered(t, w.bob), []string{"now"})
+}
+
+// A revision that could not go out says nothing about one committed since.
+func TestScheduleRefusalNamesItsRevision(t *testing.T) {
+	w := newScheduleWorld(t)
+	id, due := protocol.NewID(), w.now.Add(time.Hour).Unix()
+	w.schedule(t, w.phone, w.laptop, id, 0, due, "first")
+	w.schedule(t, w.laptop, w.phone, id, 1, due, "second")
+	if _, err := w.h.store.refuseRelease(id, 1, protocol.ScheduleStaleRecipients, w.now); err != nil {
+		t.Fatal(err)
+	}
+	want(t, "the second", w.state(t, w.phone, id).State, protocol.ScheduleHeld)
+	if _, err := w.h.store.refuseRelease(id, 2, protocol.ScheduleStaleRecipients, w.now); err != nil {
+		t.Fatal(err)
+	}
+	want(t, "refused", w.state(t, w.phone, id).State, protocol.ScheduleStale)
+	// Its author's device goes too: another device need not wait for it.
+	if c, e := put(t, w.h, w.phone, step(w.person, w.phone, nil, w.phone.id.Public(w.phone.addr))); c != http.StatusNoContent {
+		t.Fatalf("remove the laptop: %d %+v", c, e)
+	}
+	want(t, "why", w.state(t, w.phone, id).Why, protocol.ScheduleStaleAuthor)
+}
+
+// What is never committed has a limit, and what no device can take over ends.
+func TestScheduleStorageIsBounded(t *testing.T) {
+	w := newScheduleWorld(t)
+	due := w.now.Add(time.Hour).Unix()
+	if _, err := w.h.store.db.Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?)
+		INSERT INTO held_copies(id,set_id,rev,author,recipient,recipient_fp,recipient_person,ts,view,envelope,staged_at) SELECT 'c'||i,'s'||i,1,?,?,'','',0,0,x'00',? FROM n`,
+		protocol.MaxOpenSchedules, w.phone.addr, w.bob.addr, time.Now().Unix()); err != nil {
+		t.Fatal(err)
+	}
+	copy := held(sealFor(t, w.phone, w.bob, due, "one more"), false)
+	if c, _ := w.stage(t, w.phone, protocol.NewID(), 1, copy); c != http.StatusTooManyRequests {
+		t.Fatalf("staged without a limit: %d", c)
+	}
+	if _, err := w.h.store.db.Exec(`UPDATE held_copies SET staged_at=1`); err != nil {
+		t.Fatal(err)
+	}
+	id := protocol.NewID()
+	w.schedule(t, w.phone, w.laptop, id, 0, due, "of a lost phone")
+	if c, e := put(t, w.h, w.laptop, step(w.person, w.laptop, nil, w.laptop.id.Public(w.laptop.addr))); c != http.StatusNoContent {
+		t.Fatalf("remove the phone: %d %+v", c, e)
+	}
+	m := &Maintenance{dir: w.h.cfg.DataDir, store: w.h.store}
+	cleanup := func() {
+		t.Helper()
+		if _, err := m.Cleanup(time.Hour, time.Hour, time.Hour); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cleanup()
+	want(t, "it waits", w.state(t, w.laptop, id).State, protocol.ScheduleStale)
+	if _, err := w.h.store.db.Exec(`UPDATE held_sets SET due_at=1,updated_at=1`); err != nil {
+		t.Fatal(err)
+	}
+	cleanup()
+	want(t, "it ended", w.state(t, w.laptop, id).State, protocol.ScheduleCancelled)
+}
+
+// A file belongs to one waiting copy: no other message, and no second copy.
+func TestScheduleFileHasOneOwner(t *testing.T) {
+	w := newScheduleWorld(t)
+	due, data := w.now.Add(time.Hour).Unix(), []byte("ciphertext")
+	file := envelope.Blob{ID: w.phone.upload(t, w.h, w.bob.addr, data), Size: int64(len(data)), SHA256: digest(data)}
+	twice, id := protocol.NewID(), protocol.NewID()
+	w.stage(t, w.phone, twice, 1, held(sealFor(t, w.phone, w.bob, due, "a", file), false), held(sealFor(t, w.phone, w.bob, due, "b", file), false))
+	if c, _ := w.commit(t, w.phone, twice, protocol.ScheduleCommit{Due: due, Copies: 2}); c != http.StatusConflict {
+		t.Fatalf("one file in two copies: %d", c)
+	}
+	w.stage(t, w.phone, id, 1, held(sealFor(t, w.phone, w.bob, due, "a", file), false))
+	if c, _ := w.commit(t, w.phone, id, protocol.ScheduleCommit{Due: due, Copies: 1}); c != http.StatusOK {
+		t.Fatal(c)
+	}
+	if c, _ := w.phone.call(t, w.h, "POST", "/v1/messages", sealFor(t, w.phone, w.bob, due, "taken", file)); c != http.StatusConflict {
+		t.Fatalf("another message took its file: %d", c)
+	}
+	w.now = w.now.Add(time.Hour)
+	w.round(t)
+	want(t, "bob", w.delivered(t, w.bob), []string{"a"})
+}

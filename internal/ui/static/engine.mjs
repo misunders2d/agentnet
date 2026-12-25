@@ -19,7 +19,7 @@ import { contributionPreview, contributionApply, contributionRecheck } from "./h
 import {deviceHistory,deviceHistoryDirection,deviceHistoryPeer,directHistoryRow} from "./devicehistory.mjs";
 import {directTopics} from "./directtopics.mjs";
 import {topicTransfers} from "./topictransfer.mjs";
-import {heldSchedules,scheduledDispatch,scheduledHold,scheduleGiven,scheduleOpen,scheduleWhere} from "./heldschedule.mjs";
+import {endedSealOps,heldSchedules,scheduledDispatch,scheduledHold,scheduleGiven,scheduleOpen,scheduleWhere} from "./heldschedule.mjs";
 import { backgroundCopy, freshReadLimit, historyWindow, readWindow, stateWindow } from "./historywindow.mjs";
 import { archiveCompression, historyArchive } from "./historyarchive.mjs";
 import { Decrypter, Encrypter } from "./vendor/age.mjs";
@@ -3996,7 +3996,8 @@ export class Engine {
       audience=old.audience;
     }
     const files=[],ops=[];
-    if(input.files==null&&old) { for(const f of old.files){await this.scheduledFileBytes(f,checks);files.push(f);} }
+    // Another device's are on the relay, and may still be on their way here.
+    if(input.files==null&&old) { for(const f of old.files){if(!(old.held?.rev>0&&old.held.author!==this.address))await this.scheduledFileBytes(f,checks);files.push(f);} }
     else {
       const supplied=input.files||[];checkFiles(supplied);
       for(const f of supplied) {
@@ -4027,7 +4028,7 @@ export class Engine {
     const checks=[],old=await this.groupRead(checks,"kv",this.scheduledKey(id));
     if(!old||old.rev!==rev||!["pending","needs_review"].includes(old.state))throw this.scheduledError("scheduled_stale","The scheduled message changed; review it again.");
     const record={...old,rev:old.rev+1,state:"cancelled",detail:"",diagnostic:"",...(old.held?{held:{...old.held,synced:false}}:{})};
-    await this.store.write([...await this.scheduledReferenceOps(old.files,[],checks),{s:"kv",k:this.scheduledKey(id),v:record}],checks);this.changed();this.scheduledWake();return record;
+    await this.store.write([...await this.scheduledReferenceOps(old.files,[],checks),...endedSealOps(old),{s:"kv",k:this.scheduledKey(id),v:record}],checks);this.changed();this.scheduledWake();return record;
   }
   async sendScheduledNow(id,rev) {
     for(let attempt=0;;attempt++) {
@@ -4092,7 +4093,7 @@ export class Engine {
         const refs=await this.scheduledReferenceOps(record.files,[],guard);
         if(!active())throw this.scheduledError("scheduled_stopped","The sending browser stopped.");
         if(this.now()<Date.parse(current.due))throw this.scheduledError("scheduled_early","The message is not due.");
-        return [...refs,{s:"kv",k:key,v:{...current,state:"sent",detail:"",diagnostic:""}}];
+        return [...refs,...endedSealOps(current),{s:"kv",k:key,v:{...current,state:"sent",detail:"",diagnostic:""}}];
       };
       beforeStore[scheduledDispatch] = id;
       await this.sendDM({id,conv:record.conv,topic:record.topic,body:record.body,reply_to:record.reply_to||"",quote:record.quote||"",files,pid:record.audience.author_pid||"",beforeStore});
@@ -9105,6 +9106,7 @@ export class Engine {
     if(n.sub===wire.SubModelSync)return this.admitModelSync(n,env,pin, admission);
     if(n.sub===wire.SubReadSync)return this.admitReadSync(n,env,pin, admission);
     if(n.sub===wire.SubRootSync)return this.admitRootSync(n,env,pin, admission);
+    if(n.sub===wire.SubScheduleView)throw new Hold("invalid","a scheduled message's description is read from the server, never delivered");
     if (n.v === wire.Version2 && (n.sub === wire.SubGroupProof || n.sub === wire.SubGroupContext)) return this.admitGroupCarrier(n, env, pin, admission);
     if (n.v === wire.Version2 && [wire.SubGroupInvite,wire.SubGroupConsent,wire.SubGroupWithdrawal].includes(n.sub)) return this.admitGroupLifecycle(n, env, pin, admission);
     const base = { ...(n.followup?{followup:n.followup}:{}), send_group:n.send_group||"", id: env.id, from: env.from, kind: n.kind, body: n.body, reply_to: n.reply_to, quote:n.quote||"",topic_done:!!n.topic_done,topic:n.topic||"",topic_event:n.topic_event||null, ts:n.ts, at: this.now(), fp: pin.fingerprint, read: false,

@@ -48,7 +48,6 @@ const (
 // read from the Hub and never delivered as a message.
 type ScheduleCopy struct {
 	Envelope json.RawMessage `json:"envelope"`
-	Lane     string          `json:"lane,omitempty"`
 	View     bool            `json:"view,omitempty"`
 }
 
@@ -58,6 +57,7 @@ type ScheduleCopy struct {
 type ScheduleView struct {
 	V          int            `json:"v"`
 	ID         string         `json:"id"`
+	Rev        int64          `json:"rev"` // the revision it describes: an older one is no answer for a newer
 	Conv       string         `json:"conv"`
 	Topic      string         `json:"topic,omitempty"`
 	Body       string         `json:"body,omitempty"`
@@ -84,7 +84,7 @@ type ScheduleFile struct {
 func ParseScheduleView(data []byte) (ScheduleView, error) {
 	var v ScheduleView
 	bad := errors.New("schedule: invalid view")
-	if len(data) > MaxBody || decodeStrictJSON(data, &v) != nil || v.V != 1 || !ValidID(v.ID) || !ValidHash(v.Conv) ||
+	if len(data) > MaxBody || decodeStrictJSON(data, &v) != nil || v.V != 1 || v.Rev < 1 || v.Rev > MaxTopicTitleRevision || !ValidID(v.ID) || !ValidHash(v.Conv) ||
 		v.Topic != "" && !ValidID(v.Topic) || v.ReplyTo != "" && !ValidID(v.ReplyTo) || v.Quote != "" && !ValidID(v.Quote) ||
 		v.Due <= 0 || v.Due > MaxTopicTitleRevision || len(v.Timezone) > 64 || v.BodyInCopy && v.Body != "" || v.AuthorPID != "" && !ValidID(v.AuthorPID) {
 		return v, bad
@@ -125,6 +125,7 @@ type ScheduleCommit struct {
 	Base   int64          `json:"base"`
 	Due    int64          `json:"due"` // unix seconds, the TS every copy is sealed with
 	Copies int            `json:"copies"`
+	Now    bool           `json:"now,omitempty"` // Send now: at once, though that device's clock is ahead
 	Group  *ScheduleGroup `json:"group,omitempty"`
 }
 

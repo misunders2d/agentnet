@@ -34,7 +34,7 @@ CREATE INDEX held_sets_author ON held_sets(author,state);
 CREATE TABLE held_copies(
  id TEXT PRIMARY KEY, set_id TEXT NOT NULL, rev INTEGER NOT NULL, author TEXT NOT NULL,
  recipient TEXT NOT NULL, recipient_fp TEXT NOT NULL, recipient_person TEXT NOT NULL,
- ts INTEGER NOT NULL, lane TEXT NOT NULL, view INTEGER NOT NULL, envelope BLOB NOT NULL, staged_at INTEGER NOT NULL);
+ ts INTEGER NOT NULL, view INTEGER NOT NULL, envelope BLOB NOT NULL, staged_at INTEGER NOT NULL);
 CREATE INDEX held_copies_set ON held_copies(set_id,rev,author);
 CREATE INDEX held_copies_recipient ON held_copies(recipient);
 ALTER TABLE blobs ADD COLUMN held TEXT;
@@ -43,6 +43,10 @@ CREATE INDEX blobs_held ON blobs(held) WHERE held IS NOT NULL;
 
 // stagedTTL is how long copies wait for their commit before they are dropped.
 const stagedTTL = 24 * time.Hour
+
+// abandonedTTL is how long past its time a message waits for a device that can
+// seal it again, once its author's was removed.
+const abandonedTTL = 30 * 24 * time.Hour
 
 var (
 	errScheduleForbidden = errors.New("only one of the person's own human devices can schedule messages")
@@ -91,7 +95,6 @@ func (s heldSet) open() bool {
 type stagedCopy struct {
 	env       envelope.Envelope
 	canonical []byte
-	lane      string
 	view      bool
 }
 
@@ -115,8 +118,17 @@ func (s *store) stageSchedule(caller, id string, rev int64, first bool, copies [
 	if found && (!set.open() || set.Rev != rev-1) || !found && rev != 1 {
 		return errScheduleChanged
 	}
-	if _, err := tx.Exec(`DELETE FROM held_copies WHERE staged_at<? AND NOT EXISTS(SELECT 1 FROM held_sets h WHERE h.id=held_copies.set_id AND h.rev=held_copies.rev AND h.author=held_copies.author)`, now.Add(-stagedTTL).Unix()); err != nil {
+	if err := pruneSchedules(tx, now); err != nil {
 		return err
+	}
+	if !found { // staged and never committed counts too, or it has no limit
+		var open int
+		if err := tx.QueryRow(`SELECT count(DISTINCT set_id) FROM held_copies WHERE author=? AND set_id<>? AND NOT EXISTS(SELECT 1 FROM held_sets h WHERE h.id=held_copies.set_id)`, caller, id).Scan(&open); err != nil {
+			return err
+		}
+		if open >= protocol.MaxOpenSchedules {
+			return errScheduleLimit
+		}
 	}
 	if first { // rev is not committed yet (checked above), so only unfinished copies go
 		if _, err := tx.Exec(`DELETE FROM held_copies WHERE set_id=? AND rev=? AND author=?`, id, rev, caller); err != nil {
@@ -154,8 +166,8 @@ func (s *store) stageSchedule(caller, id string, rev int64, first bool, copies [
 		if to.Pending || c.view && to.Person != person {
 			return errNotFound
 		}
-		if _, err := tx.Exec(`INSERT INTO held_copies(id,set_id,rev,author,recipient,recipient_fp,recipient_person,ts,lane,view,envelope,staged_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
-			c.env.ID, id, rev, caller, c.env.To, to.Public.Fingerprint(), to.Person, c.env.TS, c.lane, c.view, c.canonical, now.Unix()); err != nil {
+		if _, err := tx.Exec(`INSERT INTO held_copies(id,set_id,rev,author,recipient,recipient_fp,recipient_person,ts,view,envelope,staged_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+			c.env.ID, id, rev, caller, c.env.To, to.Public.Fingerprint(), to.Person, c.env.TS, c.view, c.canonical, now.Unix()); err != nil {
 			return err
 		}
 	}
@@ -167,6 +179,35 @@ func (s *store) stageSchedule(caller, id string, rev int64, first bool, copies [
 		return errScheduleCopies
 	}
 	return tx.Commit()
+}
+
+// pruneSchedules drops copies never committed, and messages of a removed
+// device that no other device took over.
+func pruneSchedules(tx *sql.Tx, now time.Time) error {
+	if _, err := tx.Exec(`DELETE FROM held_copies WHERE staged_at<? AND NOT EXISTS(SELECT 1 FROM held_sets h WHERE h.id=held_copies.set_id AND h.rev=held_copies.rev AND h.author=held_copies.author)`, now.Add(-stagedTTL).Unix()); err != nil {
+		return err
+	}
+	rows, err := tx.Query(`SELECT id FROM held_sets WHERE state='stale' AND why=? AND max(due_at,updated_at)<?`, protocol.ScheduleStaleAuthor, now.Add(-abandonedTTL).Unix())
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		ids = append(ids, id)
+	}
+	err = rows.Err()
+	rows.Close()
+	for _, id := range ids {
+		if err == nil {
+			err = closeHeld(tx, id, protocol.ScheduleCancelled, now)
+		}
+	}
+	return err
 }
 
 func (s *store) commitSchedule(caller, id string, c protocol.ScheduleCommit, realm string, now time.Time) (heldSet, error) {
@@ -219,11 +260,11 @@ func (s *store) commitSchedule(caller, id string, c protocol.ScheduleCommit, rea
 		conv, bootstrap = g.Conv, g.Bootstrap
 	}
 	rev := c.Base + 1
-	var n, wrong int
-	if err := tx.QueryRow(`SELECT count(*),coalesce(sum(view=0 AND ts<>?),0) FROM held_copies WHERE set_id=? AND rev=? AND author=?`, c.Due, id, rev, caller).Scan(&n, &wrong); err != nil {
+	var n, messages, wrong int
+	if err := tx.QueryRow(`SELECT count(*),coalesce(sum(view=0),0),coalesce(sum(view=0 AND ts<>?),0) FROM held_copies WHERE set_id=? AND rev=? AND author=?`, c.Due, id, rev, caller).Scan(&n, &messages, &wrong); err != nil {
 		return old, err
 	}
-	if n != c.Copies || wrong != 0 {
+	if n != c.Copies || messages == 0 || wrong != 0 { // a description alone would be sent to nobody
 		return old, errScheduleCopies
 	}
 	if err := dropHeld(tx, id, now, `NOT (rev=? AND author=?)`, rev, caller); err != nil {
@@ -235,8 +276,8 @@ func (s *store) commitSchedule(caller, id string, c protocol.ScheduleCommit, rea
 	}
 	for _, e := range envs {
 		for _, b := range e.env.Blobs {
-			res, err := tx.Exec(`UPDATE blobs SET held=? WHERE id=? AND owner=? AND recipient=? AND size=? AND sha256=? AND state=? AND message_id IS NULL AND (held IS NULL OR held=?)`,
-				id, b.ID, caller, e.env.To, b.Size, b.SHA256, protocol.BlobStored, id)
+			res, err := tx.Exec(`UPDATE blobs SET held=? WHERE id=? AND owner=? AND recipient=? AND size=? AND sha256=? AND state=? AND message_id IS NULL AND held IS NULL`,
+				id, b.ID, caller, e.env.To, b.Size, b.SHA256, protocol.BlobStored)
 			if err != nil {
 				return old, err
 			}
@@ -245,9 +286,13 @@ func (s *store) commitSchedule(caller, id string, c protocol.ScheduleCommit, rea
 			}
 		}
 	}
+	due := c.Due
+	if c.Now { // whatever that device's clock says
+		due = min(due, now.Unix())
+	}
 	if _, err := tx.Exec(`INSERT INTO held_sets(id,person,author,author_fp,rev,state,why,due_at,digest,conv,bootstrap,updated_at) VALUES(?,?,?,?,?,'held','',?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET author=excluded.author,author_fp=excluded.author_fp,rev=excluded.rev,state='held',why='',due_at=excluded.due_at,digest=excluded.digest,conv=excluded.conv,bootstrap=excluded.bootstrap,updated_at=excluded.updated_at`,
-		id, person, caller, fp, rev, c.Due, digest, conv, bootstrap, now.Unix()); err != nil {
+		id, person, caller, fp, rev, due, digest, conv, bootstrap, now.Unix()); err != nil {
 		return old, err
 	}
 	next, _, err := heldSetIn(tx, id)
@@ -310,14 +355,13 @@ type heldEnvelope struct {
 	env                   envelope.Envelope
 	raw                   []byte
 	recipient, fp, person string
-	lane                  string
 	view                  bool
 }
 
 // heldEnvelopes are the copies of exactly one revision by its author. Copies
 // staged for a change not committed yet are never part of it.
 func heldEnvelopes(tx *sql.Tx, id string, rev int64, author string) ([]heldEnvelope, error) {
-	rows, err := tx.Query(`SELECT recipient,recipient_fp,recipient_person,lane,view,envelope FROM held_copies WHERE set_id=? AND rev=? AND author=? ORDER BY staged_at,rowid`, id, rev, author)
+	rows, err := tx.Query(`SELECT recipient,recipient_fp,recipient_person,view,envelope FROM held_copies WHERE set_id=? AND rev=? AND author=? ORDER BY staged_at,rowid`, id, rev, author)
 	if err != nil {
 		return nil, err
 	}
@@ -325,7 +369,7 @@ func heldEnvelopes(tx *sql.Tx, id string, rev int64, author string) ([]heldEnvel
 	var out []heldEnvelope
 	for rows.Next() {
 		var e heldEnvelope
-		if err := rows.Scan(&e.recipient, &e.fp, &e.person, &e.lane, &e.view, &e.raw); err != nil {
+		if err := rows.Scan(&e.recipient, &e.fp, &e.person, &e.view, &e.raw); err != nil {
 			return nil, err
 		}
 		if len(e.raw) != 0 { // erased with a removed recipient (settleHeld)
@@ -378,11 +422,11 @@ func settleHeld(tx *sql.Tx, address string, now time.Time) error {
 			return err
 		}
 	}
-	return staleHeld(tx, protocol.ScheduleStaleAuthor, now, `author=?`, address)
+	return staleHeld(tx, protocol.ScheduleStaleAuthor, now, `state IN ('held','stale') AND author=?`, address)
 }
 
 func staleHeld(tx *sql.Tx, why string, now time.Time, where string, args ...any) error {
-	_, err := tx.Exec(`UPDATE held_sets SET state='stale',why=?,updated_at=? WHERE state='held' AND `+where, append([]any{why, now.Unix()}, args...)...)
+	_, err := tx.Exec(`UPDATE held_sets SET state='stale',why=?,updated_at=? WHERE `+where, append([]any{why, now.Unix()}, args...)...)
 	return err
 }
 
@@ -434,7 +478,7 @@ func (s *store) schedule(caller, id string) (protocol.ScheduleDetail, error) {
 		return d, errNotFound
 	}
 	d.Schedule = set.Schedule
-	rows, err := tx.Query(`SELECT envelope,lane,view FROM held_copies WHERE set_id=? AND rev=? AND author=? AND recipient=? AND length(envelope)>0 ORDER BY view DESC,rowid`, id, set.Rev, set.Author, caller)
+	rows, err := tx.Query(`SELECT envelope,view FROM held_copies WHERE set_id=? AND rev=? AND author=? AND recipient=? AND length(envelope)>0 ORDER BY view DESC,rowid`, id, set.Rev, set.Author, caller)
 	if err != nil {
 		return d, err
 	}
@@ -442,7 +486,7 @@ func (s *store) schedule(caller, id string) (protocol.ScheduleDetail, error) {
 	for rows.Next() {
 		var c protocol.ScheduleCopy
 		var raw []byte
-		if err := rows.Scan(&raw, &c.Lane, &c.View); err != nil {
+		if err := rows.Scan(&raw, &c.View); err != nil {
 			return d, err
 		}
 		c.Envelope = raw
@@ -454,9 +498,14 @@ func (s *store) schedule(caller, id string) (protocol.ScheduleDetail, error) {
 // ownHeldBlob: a file of a waiting scheduled message, which the person's own
 // devices may read before it is sent (to show, edit or seal it again).
 func (s *store) ownHeldBlob(id, caller string) (bool, error) {
+	person, _, err := schedulePerson(s.reader(), caller)
+	if errors.Is(err, errScheduleForbidden) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
 	var ok bool
-	err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM blobs b JOIN held_sets h ON h.id=b.held JOIN agents a ON a.address=b.recipient
-		WHERE b.id=? AND b.recipient=? AND a.revoked_at IS NULL AND a.person_id=h.person)`, id, caller).Scan(&ok)
+	err = s.reader().QueryRow(`SELECT EXISTS(SELECT 1 FROM blobs b JOIN held_sets h ON h.id=b.held WHERE b.id=? AND b.recipient=? AND h.person=?)`, id, caller, person).Scan(&ok)
 	return ok, err
 }
 
@@ -465,6 +514,7 @@ type released struct {
 	notify []string // recipients with a new message, and the person's devices
 	sent   int
 	attn   bool
+	rev    int64 // the revision looked at
 }
 
 // releaseSchedule turns a due set into ordinary messages, all in one step.
@@ -476,17 +526,23 @@ func (s *store) releaseSchedule(id string, now time.Time) (released, error) {
 	if err != nil || why == "" {
 		return out, err
 	}
+	return s.refuseRelease(id, out.rev, why, now)
+}
+
+// refuseRelease marks the revision that could not go out, never one another
+// device committed since.
+func (s *store) refuseRelease(id string, rev int64, why string, now time.Time) (out released, err error) {
 	tx, err := s.db.Begin()
 	if err != nil {
-		return released{}, err
+		return out, err
 	}
 	defer tx.Rollback()
 	set, _, err := heldSetIn(tx, id)
 	if err != nil {
-		return released{}, err
+		return out, err
 	}
-	if err := staleHeld(tx, why, now, `id=?`, id); err != nil {
-		return released{}, err
+	if err := staleHeld(tx, why, now, `state='held' AND id=? AND rev=?`, id, rev); err != nil {
+		return out, err
 	}
 	if out.notify, err = personDevices(tx, set.person); err != nil {
 		return released{}, err
@@ -504,6 +560,7 @@ func (s *store) tryRelease(id string, now time.Time) (out released, why string, 
 	if err != nil || !found || set.State != protocol.ScheduleHeld || set.Due > now.Unix() {
 		return out, "", err // changed meanwhile
 	}
+	out.rev = set.Rev
 	person, fp, err := schedulePerson(tx, set.Author)
 	if errors.Is(err, errScheduleForbidden) || err == nil && (person != set.person || fp != set.authorFP) {
 		return out, protocol.ScheduleStaleAuthor, nil
@@ -532,8 +589,8 @@ func (s *store) tryRelease(id string, now time.Time) (out released, why string, 
 		if err != nil || len(e.raw) == 0 || to.Revoked || to.Pending || to.Person != e.person || to.Public.Fingerprint() != e.fp {
 			continue
 		}
-		if _, err := putMessageIn(tx, e.env, e.raw, set.authorFP, now, []string{e.lane}); errors.Is(err, errIDConflict) || errors.Is(err, errBlobNotReady) {
-			return released{}, protocol.ScheduleStaleCopies, nil
+		if _, err := putMessageIn(tx, e.env, e.raw, set.authorFP, now, []string{protocol.MessageLaneLive}); errors.Is(err, errIDConflict) || errors.Is(err, errBlobNotReady) {
+			return released{rev: set.Rev}, protocol.ScheduleStaleCopies, nil
 		} else if err != nil {
 			return released{}, "", err
 		}
@@ -543,7 +600,7 @@ func (s *store) tryRelease(id string, now time.Time) (out released, why string, 
 		out.notify = append(out.notify, e.recipient)
 	}
 	if others && !reached {
-		return released{}, protocol.ScheduleStaleRecipients, nil
+		return released{rev: set.Rev}, protocol.ScheduleStaleRecipients, nil
 	}
 	if err := closeHeld(tx, id, protocol.ScheduleSent, now); err != nil {
 		return released{}, "", err
@@ -716,14 +773,11 @@ func (h *Hub) handleScheduleCopies(w http.ResponseWriter, r *http.Request) {
 	}
 	copies := make([]stagedCopy, 0, len(req.Copies))
 	for _, c := range req.Copies {
-		s := stagedCopy{lane: c.Lane, view: c.View}
-		if s.lane == "" {
-			s.lane = protocol.MessageLaneLive
-		}
+		s := stagedCopy{view: c.View}
 		// Only ordinary messages wait here: a question, task, answer or result
 		// is never timed by the Hub, and none is bound to a running session.
 		if decodeStrict(c.Envelope, &s.env) != nil || s.env.From != caller || s.env.To == caller || !protocol.ValidID(s.env.ID) || s.env.Kind != envelope.KindMessage || s.env.Session != "" || s.env.Fallback ||
-			s.lane != protocol.MessageLaneLive && s.lane != protocol.MessageLaneSync || s.view && (len(s.env.Blobs) != 0 || s.env.Attn) {
+			s.view && (len(s.env.Blobs) != 0 || s.env.Attn) {
 			writeError(w, http.StatusBadRequest, "", "only an ordinary message of this device can be scheduled")
 			return
 		}

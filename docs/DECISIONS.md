@@ -56,7 +56,11 @@ another device, was not found.
 Known limits: a guest agent that someone else dismisses while every own device is
 off can still get the copy sealed before that (the relay does not see
 dismissals). A message scheduled by a device that was removed before any other
-own device saw it cannot be read or sent.
+own device saw it cannot be read or sent; the relay drops it 30 days after its
+time. A change made on such a device is said on the others, which show what they
+knew: the person saves that again or cancels it. When nobody but the person's own
+devices can be sent the message yet (the other side's app must update first), the
+relay does not take it; it stays with the device that scheduled it.
 
 ## 2026-12-24 — an agent's closing lines are read in any order
 

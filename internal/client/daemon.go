@@ -1058,6 +1058,7 @@ func (a *Agent) startWorker(ctx context.Context) (func(), error) {
 			a.store.continuityDirty.Store(true)
 			a.freshReads.due.Store(true) // another process may have marked messages read
 			work |= convRetry            // a local participation record shares its public scope with guests now
+			a.held.wake()                // or scheduled, changed or cancelled one
 		}
 		a.convWork.due(work)
 		// A responder or named agent was set or removed: say so.

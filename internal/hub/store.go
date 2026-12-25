@@ -651,7 +651,7 @@ func putMessageIn(tx *sql.Tx, env envelope.Envelope, canonical []byte, senderFP 
 	}
 	for _, b := range env.Blobs {
 		res, err := tx.Exec(`UPDATE blobs SET message_id = ? WHERE id = ? AND owner = ? AND recipient = ?
-			AND size = ? AND sha256 = ? AND state = ? AND message_id IS NULL`,
+			AND size = ? AND sha256 = ? AND state = ? AND message_id IS NULL AND held IS NULL`,
 			env.ID, b.ID, env.From, env.To, b.Size, b.SHA256, protocol.BlobStored)
 		if err != nil {
 			return "", err

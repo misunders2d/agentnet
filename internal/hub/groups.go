@@ -174,7 +174,7 @@ func (s *store) putGroupCommit(caller identity.Public, c protocol.GroupCommit, r
 	if err != nil {
 		return result, err
 	}
-	if err = staleHeld(tx, protocol.ScheduleStaleGroup, time.Now(), `conv=? AND bootstrap=?`, c.Conv, c.Bootstrap); err != nil {
+	if err = staleHeld(tx, protocol.ScheduleStaleGroup, time.Now(), `state='held' AND conv=? AND bootstrap=?`, c.Conv, c.Bootstrap); err != nil {
 		return result, err
 	}
 	if _, err = tx.Exec("INSERT INTO group_journal(conv,bootstrap,seq,hash,record,invitation)VALUES(?,?,?,?,?,?)", c.Conv, c.Bootstrap, c.Seq, c.Hash, raw, invitation); err != nil {

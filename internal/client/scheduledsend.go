@@ -327,7 +327,7 @@ func (a *Agent) keepScheduledFiles(files []OutgoingFile) ([]ScheduledFile, error
 	}
 	return out, nil
 }
-func (a *Agent) prepareScheduled(in ScheduledSendInput, keep []ScheduledFile) (ScheduledSend, error) {
+func (a *Agent) prepareScheduled(in ScheduledSendInput, old ScheduledSend) (ScheduledSend, error) {
 	now := time.Now()
 	if !in.immediate && (!in.Due.After(now) || in.Due.Sub(now) > maxReminderAhead) {
 		return ScheduledSend{}, errors.New("choose a future time within ten years")
@@ -356,13 +356,13 @@ func (a *Agent) prepareScheduled(in ScheduledSendInput, keep []ScheduledFile) (S
 	if len(in.Body) > protocol.MaxBody {
 		return ScheduledSend{}, errors.New("message is too long")
 	}
-	files := keep
+	files := old.Files
 	if in.Files != nil {
 		files, err = a.keepScheduledFiles(in.Files)
 		if err != nil {
 			return ScheduledSend{}, err
 		}
-	} else if len(files) > 0 {
+	} else if len(files) > 0 && (old.heldRev == 0 || old.heldAuthor == a.Address) { // another device's are on the relay, and may still be on their way here
 		// Rescheduling retains bytes, not just old descriptors. An edit must
 		// not report saved against content that disappeared since creation.
 		dir := filepath.Join(a.home, "opened")
@@ -609,7 +609,7 @@ func (a *Agent) saveScheduled(id string, rev int64, in ScheduledSendInput) (Sche
 			return old, ErrScheduledStale
 		}
 	}
-	s, err := a.prepareScheduled(in, old.Files)
+	s, err := a.prepareScheduled(in, old)
 	if err != nil {
 		return s, err
 	}
@@ -672,6 +672,9 @@ func (a *Agent) saveScheduled(id string, rev int64, in ScheduledSendInput) (Sche
 	if err = a.store.done(err); err != nil {
 		return ScheduledSend{}, err
 	}
+	if !in.immediate {
+		a.held.wake() // a failure of another schedule does not hold this one back
+	}
 	notifyDaemon(a.home)
 	s.heldRev, s.heldState, s.heldAuthor, s.tried, s.unsynced = old.heldRev, old.heldState, old.heldAuthor, old.tried, true
 	s.Sync = s.where()
@@ -687,6 +690,7 @@ func (a *Agent) CancelScheduledSend(id string, rev int64) (ScheduledSend, error)
 		return ScheduledSend{}, ErrScheduledStale
 	}
 	a.store.changed()
+	a.held.wake()
 	notifyDaemon(a.home)
 	s, _, err := a.ScheduledSend(id)
 	return s, err
@@ -731,6 +735,7 @@ func (a *Agent) sendHeldNow(id string, rev int64) (s ScheduledSend, held bool, e
 		return s, false, nil
 	}
 	a.store.changed()
+	a.held.wake()
 	notifyDaemon(a.home)
 	s, _, err = a.ScheduledSend(id)
 	return s, true, err

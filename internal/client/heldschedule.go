@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/misunders2d/agentnet/internal/envelope"
+	"github.com/misunders2d/agentnet/internal/identity"
 	"github.com/misunders2d/agentnet/internal/protocol"
 	"github.com/misunders2d/agentnet/internal/secfile"
 )
@@ -42,7 +44,7 @@ ALTER TABLE scheduled_sends ADD COLUMN tried INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE scheduled_sends ADD COLUMN unsynced INTEGER NOT NULL DEFAULT 1;
 CREATE TABLE held_seals(
  schedule TEXT NOT NULL, rev INTEGER NOT NULL, row_rev INTEGER NOT NULL, basis TEXT NOT NULL,
- request TEXT NOT NULL, local TEXT NOT NULL, skipped TEXT NOT NULL, PRIMARY KEY(schedule,rev));
+ request TEXT NOT NULL, local TEXT NOT NULL, skipped TEXT NOT NULL, readers TEXT NOT NULL, PRIMARY KEY(schedule,rev));
 CREATE TABLE held_sends(
  schedule TEXT NOT NULL, rev INTEGER NOT NULL, ord INTEGER NOT NULL, relay INTEGER NOT NULL, copy TEXT NOT NULL,
  PRIMARY KEY(schedule,rev,ord));
@@ -74,6 +76,7 @@ var (
 	errHeldAlone  = errors.New("this message has no copy the relay could send")
 	errHeldLater  = errors.New("another device of this person seals this message first")
 	errHeldUnread = errors.New("what this scheduled message says is not readable on this device")
+	errHeldAuthor = errors.New("its author is not a current device of this person")
 )
 
 type heldWork struct {
@@ -119,6 +122,14 @@ func (h *heldWork) note(s protocol.Schedule) {
 	} else {
 		delete(h.list, s.ID)
 	}
+}
+
+// forget makes the next look ask about a schedule kept here: what the list says
+// of it may be older than what the relay did since.
+func (h *heldWork) forget(id string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.list, id)
 }
 func (h *heldWork) snapshot() (map[string]protocol.Schedule, bool) {
 	h.mu.Lock()
@@ -240,7 +251,7 @@ func (a *Agent) syncSchedules(ctx context.Context) (next time.Time, failed error
 	if err := a.heldReceipts(ctx); err != nil {
 		failed = err
 	}
-	if err := a.resealMoved(); err != nil {
+	if err := errors.Join(a.resealMoved(), a.dropEndedSeals()); err != nil {
 		failed = errors.Join(failed, err)
 	}
 	rows, err := a.store.db.Query(`SELECT id,rev,state,due_at,held_rev,held_state,held_author,tried,unsynced,files FROM scheduled_sends
@@ -342,6 +353,9 @@ func (a *Agent) reconcileSchedule(ctx context.Context, id string) error {
 		} else if err = a.hub.do(ctx, "GET", schedulePath(id), nil, &remote); hubCode(err, http.StatusNotFound, "") {
 			exists = false
 		} else if err != nil {
+			if found && (row.heldRev > 0 || row.tried > 0) {
+				a.held.forget(id)
+			}
 			return err
 		} else {
 			a.held.note(remote.Schedule)
@@ -351,7 +365,8 @@ func (a *Agent) reconcileSchedule(ctx context.Context, id string) error {
 			return err
 		}
 	}
-	return nil // the next change of the relay's list looks again
+	a.held.forget(id)
+	return errors.New("it keeps changing; looking again")
 }
 
 func (a *Agent) reconcileOnce(ctx context.Context, row ScheduledSend, found bool, remote protocol.ScheduleDetail, exists bool) (again bool, err error) {
@@ -440,17 +455,11 @@ func (a *Agent) giveSchedule(ctx context.Context, row ScheduledSend, base int64)
 			return true, err // it changed meanwhile
 		}
 	}
-	for _, c := range seal.copies {
-		if !c.relay {
-			continue
-		}
-		for _, b := range c.env.Blobs {
-			if err = a.upload(ctx, a.hub, "/v1/blobs", c.env.To, b); err != nil {
-				return false, fmt.Errorf("attachment upload: %w", err)
-			}
-		}
+	committing := false
+	if err = a.uploadSeal(ctx, seal); err == nil {
+		err = a.stageSeal(ctx, row, seal)
 	}
-	if err = a.stageSeal(ctx, row, seal); err == nil {
+	if err == nil {
 		// From here the relay may send it, so this device no longer does: the
 		// same row condition as its own dispatch, so exactly one of them wins.
 		var result sql.Result
@@ -461,6 +470,7 @@ func (a *Agent) giveSchedule(ctx context.Context, row ScheduledSend, base int64)
 		if n, _ := result.RowsAffected(); n != 1 {
 			return true, nil
 		}
+		committing = true
 		var done protocol.Schedule
 		if err = a.hub.do(ctx, "PUT", schedulePath(row.ID), seal.request, &done); err == nil {
 			a.held.note(done)
@@ -470,10 +480,10 @@ func (a *Agent) giveSchedule(ctx context.Context, row ScheduledSend, base int64)
 	}
 	var he *HubError
 	limited := errors.As(err, &he) && he.Status == http.StatusTooManyRequests
-	if he == nil || retryable(err) && !limited {
+	if he == nil && committing || retryable(err) && !limited {
 		return false, err // not known whether it arrived: tried stays, and the relay says
 	}
-	// Refused: nothing of it counts.
+	// Refused, or its encrypted file is gone from here: nothing of it counts.
 	if _, e := a.store.db.Exec(`UPDATE scheduled_sends SET tried=0 WHERE id=? AND tried=?`, row.ID, base+1); e != nil {
 		return false, e
 	}
@@ -484,18 +494,35 @@ func (a *Agent) giveSchedule(ctx context.Context, row ScheduledSend, base int64)
 	if e := a.dropSeals(row.ID, base+1, base+1); e != nil {
 		return false, e
 	}
-	if he.Code == protocol.CodeScheduleChanged {
+	if hubCode(err, http.StatusConflict, protocol.CodeScheduleChanged) {
 		return true, nil
+	}
+	if hubCode(err, http.StatusRequestEntityTooLarge, "") {
+		return a.sealFailed(row, err) // the relay's limits: the person decides
 	}
 	a.kickNow() // a newer group record or roster is fetched by the ordinary sync
 	return false, err
+}
+
+func (a *Agent) uploadSeal(ctx context.Context, seal heldSeal) error {
+	for _, c := range seal.copies {
+		if !c.relay {
+			continue
+		}
+		for _, b := range c.env.Blobs {
+			if err := a.upload(ctx, a.hub, "/v1/blobs", c.env.To, b); err != nil {
+				return fmt.Errorf("attachment upload: %w", err)
+			}
+		}
+	}
+	return nil
 }
 
 // sealFailed keeps the ordinary sender's words for a schedule that cannot be
 // sealed: waiting for the network or chat records changes nothing the person
 // sees; anything else is theirs to review.
 func (a *Agent) sealFailed(row ScheduledSend, cause error) (bool, error) {
-	if errors.Is(cause, errHeldAlone) {
+	if errors.Is(cause, errHeldAlone) && row.heldRev == 0 {
 		_, err := a.store.db.Exec(`UPDATE scheduled_sends SET unsynced=0 WHERE id=? AND rev=? AND `+heldLocal, row.ID, row.Rev)
 		return false, err
 	}
@@ -513,6 +540,9 @@ func (a *Agent) sealFailed(row ScheduledSend, cause error) (bool, error) {
 		return false, cause
 	}
 	detail := row.refusal("The message could not be prepared safely. Review the schedule.", cause)
+	if errors.Is(cause, errHeldAlone) {
+		detail = "A recipient's app needs an update first. Review the schedule."
+	}
 	if grown {
 		detail = "The chat audience changed. Review the schedule."
 	}
@@ -661,6 +691,7 @@ type heldHold struct {
 	row   ScheduledSend
 	rev   int64
 	due   int64
+	now   bool // Send now, or its time passed before it reached the relay
 	check func(outCopy, copyNeeds) (bool, string, error)
 }
 
@@ -686,29 +717,21 @@ type heldCopy struct {
 
 // heldCopyRecord is an outCopy as kept in held_sends.
 type heldCopyRecord struct {
-	Env             envelope.Envelope `json:"env"`
-	In              envelope.Inner    `json:"in"`
-	State           string            `json:"state"`
-	Why             string            `json:"why,omitempty"`
-	Required        string            `json:"required,omitempty"`
-	RecipientFP     string            `json:"recipient_fp"`
-	GroupAdmission  string            `json:"group_admission,omitempty"`
-	SharedTitle     bool              `json:"shared_title,omitempty"`
-	Resources       bool              `json:"resources,omitempty"`
-	TopicResources  bool              `json:"topic_resources,omitempty"`
-	RevisionFiles   bool              `json:"revision_files,omitempty"`
-	MentionCap      bool              `json:"mention,omitempty"`
-	OrganizationCap bool              `json:"organization,omitempty"`
-	View            bool              `json:"view,omitempty"`
+	Env            envelope.Envelope `json:"env"`
+	In             envelope.Inner    `json:"in"`
+	State          string            `json:"state"`
+	Why            string            `json:"why,omitempty"`
+	Required       string            `json:"required,omitempty"`
+	RecipientFP    string            `json:"recipient_fp"`
+	GroupAdmission string            `json:"group_admission,omitempty"`
+	View           bool              `json:"view,omitempty"`
 }
 
 func (c heldCopy) record() heldCopyRecord {
-	return heldCopyRecord{Env: c.env, In: c.in, State: c.state, Why: c.why, Required: c.required, RecipientFP: c.recipientFP, GroupAdmission: c.groupAdmission,
-		SharedTitle: c.sharedTitleCap, Resources: c.resourcesCap, TopicResources: c.topicResourcesCap, RevisionFiles: c.revisionFilesCap, MentionCap: c.mentionCap, OrganizationCap: c.organizationCap, View: c.view}
+	return heldCopyRecord{Env: c.env, In: c.in, State: c.state, Why: c.why, Required: c.required, RecipientFP: c.recipientFP, GroupAdmission: c.groupAdmission, View: c.view}
 }
 func (r heldCopyRecord) copy(relay bool) heldCopy {
-	return heldCopy{relay: relay, view: r.View, outCopy: outCopy{env: r.Env, in: r.In, state: r.State, why: r.Why, required: r.Required, recipientFP: r.RecipientFP, groupAdmission: r.GroupAdmission,
-		sharedTitleCap: r.SharedTitle, resourcesCap: r.Resources, topicResourcesCap: r.TopicResources, revisionFilesCap: r.RevisionFiles, mentionCap: r.MentionCap, organizationCap: r.OrganizationCap}}
+	return heldCopy{relay: relay, view: r.View, outCopy: outCopy{env: r.Env, in: r.In, state: r.State, why: r.Why, required: r.Required, recipientFP: r.RecipientFP, groupAdmission: r.GroupAdmission}}
 }
 
 // sealSchedule seals row for the relay's revision rev, through the ordinary
@@ -729,11 +752,11 @@ func (a *Agent) sealSchedule(ctx context.Context, row ScheduledSend, rev int64) 
 	if err != nil {
 		return err
 	}
-	due := time.Now().Unix() // Send now, or its time passed before it reached the relay
-	if row.Due.After(time.Now()) {
-		due = row.Due.Add(time.Second - 1).Unix() // whole seconds there, and never early
+	now := time.Now()
+	hold := &heldHold{row: row, rev: rev, due: now.Unix(), now: !row.Due.After(now)}
+	if !hold.now {
+		hold.due = row.Due.Add(time.Second - 1).Unix() // whole seconds there, and never early
 	}
-	hold := &heldHold{row: row, rev: rev, due: due}
 	profiles := map[string]error{}
 	hold.check = func(c outCopy, n copyNeeds) (bool, string, error) {
 		key, err := a.sendKey(ctx, c.env.To)
@@ -773,6 +796,7 @@ func (a *Agent) storeHeld(h *heldHold, copies []outCopy, local envelope.Inner, c
 	// a first dry run, outside the transaction that keeps them.
 	needs := make([]copyNeeds, len(copies))
 	var skipped []ConvCopy
+	var readers heldReaders
 	dry := func(tx *sql.Tx) error {
 		if err := addConvOutboxTx(tx, copies, local, claim, "", before, nil); err != nil {
 			return err
@@ -796,7 +820,12 @@ func (a *Agent) storeHeld(h *heldHold, copies []outCopy, local envelope.Inner, c
 			}
 			skipped = append(skipped, c)
 		}
-		return rows.Err()
+		if err = rows.Err(); err != nil {
+			return err
+		}
+		rows.Close()
+		readers, err = heldReadersIn(tx, h.row.Conv, h.row.ID, a.Self().Fingerprint())
+		return err
 	}
 	tx, err := a.store.db.Begin()
 	if err != nil {
@@ -821,13 +850,25 @@ func (a *Agent) storeHeld(h *heldHold, copies []outCopy, local envelope.Inner, c
 		}
 		kept = append(kept, k)
 	}
-	views, err := a.scheduleViews(h, copies)
+	// Only the relay's own copies count: when nobody else can be sent one yet,
+	// this device sends the message, once its reader can take it.
+	me, _, err := a.store.selfPerson(a.Address)
 	if err != nil {
 		return err
 	}
-	if kept = append(kept, views...); !slices.ContainsFunc(kept, func(c heldCopy) bool { return c.relay }) {
+	others, reached, relayed := false, false, false
+	for _, c := range kept {
+		_, own := me.device(c.env.To)
+		others, reached, relayed = others || !own, reached || !own && c.relay, relayed || c.relay
+	}
+	if !relayed || others && !reached {
 		return errHeldAlone
 	}
+	views, err := a.scheduleViews(h, kept)
+	if err != nil {
+		return err
+	}
+	kept = append(kept, views...)
 	if tx, err = a.store.db.Begin(); err != nil {
 		return err
 	}
@@ -838,7 +879,7 @@ func (a *Agent) storeHeld(h *heldHold, copies []outCopy, local envelope.Inner, c
 	if err = dry(tx); err != nil {
 		return err
 	}
-	request := protocol.ScheduleCommit{V: 1, Base: h.rev - 1, Due: h.due}
+	request := protocol.ScheduleCommit{V: 1, Base: h.rev - 1, Due: h.due, Now: h.now}
 	if m, e := membersIn(tx, h.row.Conv); e != nil {
 		return e
 	} else if m.group != nil {
@@ -877,21 +918,69 @@ func (a *Agent) storeHeld(h *heldHold, copies []outCopy, local envelope.Inner, c
 	rawRequest, _ := json.Marshal(request)
 	rawLocal, _ := json.Marshal(local)
 	rawSkipped, _ := json.Marshal(skipped)
-	if _, err = tx.Exec(`INSERT INTO held_seals(schedule,rev,row_rev,basis,request,local,skipped) VALUES(?,?,?,?,?,?,?)`, h.row.ID, h.rev, h.row.Rev, basis, string(rawRequest), string(rawLocal), string(rawSkipped)); err != nil {
+	rawReaders, _ := json.Marshal(readers)
+	if _, err = tx.Exec(`INSERT INTO held_seals(schedule,rev,row_rev,basis,request,local,skipped,readers) VALUES(?,?,?,?,?,?,?,?)`, h.row.ID, h.rev, h.row.Rev, basis, string(rawRequest), string(rawLocal), string(rawSkipped), string(rawReaders)); err != nil {
 		return err
 	}
 	return a.store.done(tx.Commit())
 }
 
+// heldReaders is who could read the message when it was sealed, as
+// recordRoomContext keeps it: whoever joins before this device hears that it
+// was sent is not among them.
+type heldReaders struct {
+	Persons [][2]string `json:"persons,omitempty"` // person, admission
+	Agents  []string    `json:"agents,omitempty"`  // participations hosted here
+}
+
+func heldReadersIn(tx *sql.Tx, conv, lid, fp string) (r heldReaders, err error) {
+	rows, err := tx.Query(`SELECT person,admission FROM room_turn_readers WHERE conv=? AND lid=? AND fingerprint=? UNION ALL SELECT pid,'' FROM room_context WHERE conv=? AND lid=? AND fingerprint=?`, conv, lid, fp, conv, lid, fp)
+	if err != nil {
+		return r, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, admission string
+		if err = rows.Scan(&id, &admission); err != nil {
+			return r, err
+		}
+		if admission == "" {
+			r.Agents = append(r.Agents, id)
+		} else {
+			r.Persons = append(r.Persons, [2]string{id, admission})
+		}
+	}
+	return r, rows.Err()
+}
+
+func (r heldReaders) store(tx *sql.Tx, conv, lid, fp string) error {
+	for _, table := range []string{"room_turn_readers", "room_context"} {
+		if _, err := tx.Exec(`DELETE FROM `+table+` WHERE conv=? AND lid=? AND fingerprint=?`, conv, lid, fp); err != nil {
+			return err
+		}
+	}
+	for _, p := range r.Persons {
+		if _, err := tx.Exec(`INSERT INTO room_turn_readers(conv,lid,fingerprint,person,admission) VALUES(?,?,?,?,?)`, conv, lid, fp, p[0], p[1]); err != nil {
+			return err
+		}
+	}
+	for _, pid := range r.Agents {
+		if _, err := tx.Exec(`INSERT INTO room_context(conv,pid,lid,fingerprint) VALUES(?,?,?,?)`, conv, pid, lid, fp); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // scheduleViews describes the schedule privately to each other human device
 // of this person.
-func (a *Agent) scheduleViews(h *heldHold, copies []outCopy) ([]heldCopy, error) {
+func (a *Agent) scheduleViews(h *heldHold, copies []heldCopy) ([]heldCopy, error) {
 	me, ok, err := a.store.selfPerson(a.Address)
 	if err != nil || !ok {
 		return nil, err
 	}
 	s := h.row
-	v := protocol.ScheduleView{V: 1, ID: s.ID, Conv: s.Conv, Topic: s.Topic, Body: s.Body, ReplyTo: s.ReplyTo, Quote: s.Quote, Due: h.due, Timezone: s.Timezone, Persons: s.Audience.Persons, PIDs: s.Audience.PIDs, AuthorPID: s.Audience.AuthorPID}
+	v := protocol.ScheduleView{V: 1, ID: s.ID, Rev: h.rev, Conv: s.Conv, Topic: s.Topic, Body: s.Body, ReplyTo: s.ReplyTo, Quote: s.Quote, Due: h.due, Timezone: s.Timezone, Persons: s.Audience.Persons, PIDs: s.Audience.PIDs, AuthorPID: s.Audience.AuthorPID}
 	for _, f := range s.Files {
 		v.Files = append(v.Files, protocol.ScheduleFile(f))
 	}
@@ -904,7 +993,7 @@ func (a *Agent) scheduleViews(h *heldHold, copies []outCopy) ([]heldCopy, error)
 			continue // it gets no ordinary copy either
 		}
 		view := v
-		if len(s.Body) > heldViewBody && slices.ContainsFunc(copies, func(c outCopy) bool { return c.env.To == dev.Address }) {
+		if len(s.Body) > heldViewBody && slices.ContainsFunc(copies, func(c heldCopy) bool { return c.relay && c.env.To == dev.Address }) {
 			view.Body, view.BodyInCopy = "", true
 		}
 		recipient, err := dev.Recipient()
@@ -930,6 +1019,7 @@ type heldSeal struct {
 	request protocol.ScheduleCommit
 	local   envelope.Inner
 	skipped []ConvCopy
+	readers heldReaders
 	copies  []heldCopy
 }
 
@@ -948,8 +1038,8 @@ func (a *Agent) keptSeal(row ScheduledSend, rev int64) (heldSeal, bool, error) {
 }
 
 func loadSeal(q dbq, id string, rev int64) (seal heldSeal, rowRev int64, basis string, ok bool, err error) {
-	var request, local, skipped string
-	err = q.QueryRow(`SELECT row_rev,basis,request,local,skipped FROM held_seals WHERE schedule=? AND rev=?`, id, rev).Scan(&rowRev, &basis, &request, &local, &skipped)
+	var request, local, skipped, readers string
+	err = q.QueryRow(`SELECT row_rev,basis,request,local,skipped,readers FROM held_seals WHERE schedule=? AND rev=?`, id, rev).Scan(&rowRev, &basis, &request, &local, &skipped, &readers)
 	if errors.Is(err, sql.ErrNoRows) {
 		return seal, 0, "", false, nil
 	}
@@ -957,7 +1047,7 @@ func loadSeal(q dbq, id string, rev int64) (seal heldSeal, rowRev int64, basis s
 		return seal, 0, "", false, err
 	}
 	seal.rev = rev
-	if err = errors.Join(json.Unmarshal([]byte(request), &seal.request), json.Unmarshal([]byte(local), &seal.local), json.Unmarshal([]byte(skipped), &seal.skipped)); err != nil {
+	if err = errors.Join(json.Unmarshal([]byte(request), &seal.request), json.Unmarshal([]byte(local), &seal.local), json.Unmarshal([]byte(skipped), &seal.skipped), json.Unmarshal([]byte(readers), &seal.readers)); err != nil {
 		return seal, 0, "", false, err
 	}
 	rows, err := q.Query(`SELECT relay,copy FROM held_sends WHERE schedule=? AND rev=? ORDER BY ord`, id, rev)
@@ -1009,6 +1099,30 @@ func (a *Agent) stageSeal(ctx context.Context, row ScheduledSend, seal heldSeal)
 		size += len(raw) + 64
 	}
 	return flush()
+}
+
+// dropEndedSeals forgets what was sealed for a schedule that ended here before
+// the relay ever had it.
+func (a *Agent) dropEndedSeals() error {
+	rows, err := a.store.db.Query(`SELECT DISTINCT schedule FROM held_seals h WHERE NOT EXISTS(SELECT 1 FROM scheduled_sends s WHERE s.id=h.schedule AND (s.state IN ('pending','dispatching','needs_review') OR NOT (s.held_rev=0 AND s.tried=0)))`)
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			break
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	for _, id := range ids {
+		if err == nil {
+			err = a.dropSeals(id, 0, math.MaxInt64)
+		}
+	}
+	return err
 }
 
 // dropSeals forgets the copies sealed for revisions from..to and their files.
@@ -1110,6 +1224,9 @@ func (a *Agent) closeSchedule(ctx context.Context, row ScheduledSend, remote pro
 			if err = addSkippedCopies(tx, row.Conv, row.ID, seal.skipped); err != nil {
 				return err
 			}
+			if err = seal.readers.store(tx, row.Conv, row.ID, a.Self().Fingerprint()); err != nil {
+				return err
+			}
 		}
 		for _, id := range posted {
 			if _, err = tx.Exec(`UPDATE outbox SET path=? WHERE id=?`, protocol.PathRelay, id); err != nil {
@@ -1188,8 +1305,11 @@ func (a *Agent) heldReceipts(ctx context.Context) error {
 func (a *Agent) adoptSchedule(row ScheduledSend, found bool, remote protocol.ScheduleDetail) error {
 	v, err := a.openScheduleView(remote)
 	if err != nil {
+		if !errors.Is(err, errHeldUnread) && !(errors.Is(err, errHeldAuthor) && remote.Why == protocol.ScheduleStaleAuthor) {
+			return err // of a new device too: this person's record comes by the ordinary sync
+		}
 		if found {
-			return err
+			return a.heldUnreadable(row, remote.Schedule)
 		}
 		// Nothing readable says what it is: its author's device was removed
 		// before this one saw it. The relay does not send it as it is.
@@ -1224,47 +1344,71 @@ func (a *Agent) adoptSchedule(row ScheduledSend, found bool, remote protocol.Sch
 	return a.dropSeals(v.ID, 0, remote.Rev)
 }
 
-// openScheduleView reads remote's description for this device. Only a current
+// heldUnreadable: another device changed the message and this one cannot read
+// what it says now. It shows what it knew, and the person saves that over the
+// change or cancels it.
+func (a *Agent) heldUnreadable(row ScheduledSend, remote protocol.Schedule) error {
+	detail := "It was changed on a device that is no longer yours, and that change cannot be read here. Check the message and save it again, or cancel it."
+	if remote.State == protocol.ScheduleHeld {
+		detail = "It was changed on another of your devices, and that change cannot be read here. The changed version still goes out at its time. Save this one over it, or cancel it."
+	}
+	_, err := a.store.db.Exec(`UPDATE scheduled_sends SET state='needs_review',rev=rev+1,detail=?,diagnostic='',updated_at=?,held_rev=?,held_state=?,held_author=?,tried=0,unsynced=0 WHERE id=? AND rev=? AND state IN ('pending','needs_review')`,
+		detail, time.Now().UnixNano(), remote.Rev, remote.State, remote.Author, row.ID, row.Rev)
+	return a.store.done(err)
+}
+
+// scheduleAuthor is the key of the device that sealed remote. Only a current
 // human device of this person can say what the person scheduled.
+func (a *Agent) scheduleAuthor(remote protocol.ScheduleDetail) (identity.Public, error) {
+	me, ok, err := a.store.selfPerson(a.Address)
+	if err != nil {
+		return identity.Public{}, err
+	}
+	author, current := me.device(remote.Author)
+	if !ok || !current || !me.roster.Human(author.Fingerprint()) || currentSendKey(a.store.db, author.Address, author.Fingerprint()) != nil {
+		return author, errHeldAuthor
+	}
+	return author, nil
+}
+
+// openScheduleView reads remote's description for this device.
 func (a *Agent) openScheduleView(remote protocol.ScheduleDetail) (protocol.ScheduleView, error) {
 	var none protocol.ScheduleView
-	me, ok, err := a.store.selfPerson(a.Address)
+	author, err := a.scheduleAuthor(remote)
 	if err != nil {
 		return none, err
 	}
-	author, current := me.device(remote.Author)
-	if !ok || !current || !me.roster.Human(author.Fingerprint()) {
-		return none, errors.New("its author is not a current device of this person")
-	}
 	var view *protocol.ScheduleView
-	body, found := "", false
+	var ordinary *envelope.Inner
 	for _, c := range remote.Copies {
 		var env envelope.Envelope
 		if err = json.Unmarshal(c.Envelope, &env); err != nil {
-			return none, err
+			return none, errors.Join(errHeldUnread, err)
 		}
 		in, err := envelope.Open(env, a.id, a.Address, author)
 		if err != nil {
-			return none, err
+			return none, errors.Join(errHeldUnread, err)
 		}
 		if c.View && in.Sub == envelope.SubScheduleView {
 			v, err := protocol.ParseScheduleView([]byte(in.Body))
 			if err != nil {
-				return none, err
+				return none, errors.Join(errHeldUnread, err)
 			}
 			view = &v
-		} else if in.Sub == "" && in.LID == remote.ID {
-			body, found = in.Body, true
+		} else if !c.View && in.Sub == "" && in.LID == remote.ID {
+			ordinary = &in
 		}
 	}
-	if view == nil || view.ID != remote.ID || view.Due != remote.Due {
-		return none, errors.New("no description of it for this device")
+	// The relay names the revision; the author's own words must be about it, or
+	// an older version could come back as the newest.
+	if view == nil || view.ID != remote.ID || view.Rev != remote.Rev {
+		return none, fmt.Errorf("%w: no description of it", errHeldUnread)
 	}
 	if view.BodyInCopy {
-		if !found {
-			return none, errors.New("its text is not readable here")
+		if ordinary == nil || ordinary.TS != view.Due || ordinary.Conv != view.Conv || ordinary.Topic != view.Topic {
+			return none, fmt.Errorf("%w: its text is missing", errHeldUnread)
 		}
-		view.Body = body
+		view.Body = ordinary.Body
 	}
 	return *view, nil
 }
@@ -1287,13 +1431,11 @@ func (a *Agent) fetchHeldFiles(ctx context.Context, s ScheduledSend, remote prot
 	if remote.Author == a.Address || !a.heldFilesMissing(string(raw)) {
 		return nil
 	}
-	me, _, err := a.store.selfPerson(a.Address)
-	if err != nil {
+	author, err := a.scheduleAuthor(remote)
+	if errors.Is(err, errHeldAuthor) {
+		return errors.Join(errPermanent, err)
+	} else if err != nil {
 		return err
-	}
-	author, current := me.device(remote.Author)
-	if !current {
-		return fmt.Errorf("%w: its author is not a current device of this person", errPermanent)
 	}
 	dir := filepath.Join(a.home, "opened")
 	if err = secfile.EnsureDir(dir); err != nil {
