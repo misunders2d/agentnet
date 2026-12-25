@@ -33,7 +33,13 @@
     "externalBin": ["binaries/agentnet"],
     "linux": {
       "appimage": {
-        "bundleMediaFramework": true
+        "bundleMediaFramework": true,
+        "files": {
+          "/usr/share/agentnet/icu-zones/metaZones.res": "icu-zones/metaZones.res",
+          "/usr/share/agentnet/icu-zones/timezoneTypes.res": "icu-zones/timezoneTypes.res",
+          "/usr/share/agentnet/icu-zones/windowsZones.res": "icu-zones/windowsZones.res",
+          "/usr/share/agentnet/icu-zones/zoneinfo64.res": "icu-zones/zoneinfo64.res"
+        }
       },
       "deb": {
         "depends": []

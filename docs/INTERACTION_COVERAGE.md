@@ -77,6 +77,13 @@ Mbit/s could make a small clip larger and then throw the work away.
 build: prepare first, then preview, then play to the end, in one living page.
 It fails on v0.11.36. Not covered: a real GPU session and audible output.
 
+The same run checks the clock. The Linux app's bundled ICU had time zones from
+2021, so a computer set to Europe/Kyiv, America/Ciudad_Juarez or
+America/Coyhaique showed every time in UTC, and a time picked for a scheduled
+message or reminder was read as UTC. It now carries current zone data
+(`desktop/src-tauri/icu-zones/`); the computer's own setting picks the zone. With
+the shipped app the check gives "UTC 12 12 12 07 21" and fails.
+
 The rate rule follows Telegram for Android (`MediaController.makeVideoBitrate`,
 DrKLO/Telegram 4a0740dc): the target is a share of the original's rate, under a
 cap. The 70% share and the early refusal are AgentNet's.

@@ -89,7 +89,7 @@ jobs:
         timeout-minutes: 10
         run: dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' python3 scripts/test-appimage-update.py
       # ffmpeg only makes the clip; it is installed after the app was bundled.
-      - name: Linux AppImage prepares and plays a video
+      - name: Linux AppImage shows the time zone, prepares and plays a video
         if: runner.os == 'Linux'
         timeout-minutes: 5
         run: |

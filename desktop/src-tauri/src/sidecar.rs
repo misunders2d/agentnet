@@ -317,6 +317,7 @@ mod tests {
             ("PATH", "/tmp/.mount_AgentXYZ/usr/bin:/usr/bin:/bin"),
             ("XDG_DATA_DIRS", "/tmp/.mount_AgentXYZ/usr/share:/usr/share"),
             ("GTK_PATH", "/tmp/.mount_AgentXYZ/usr/lib/gtk-3.0"),
+            ("ICU_TIMEZONE_FILES_DIR", "/tmp/.mount_AgentXYZ/usr/share/agentnet/icu-zones"),
             ("LD_LIBRARY_PATH", "/tmp/.mount_AgentXYZ/usr/lib"),
             ("APPDIR", "/tmp/.mount_AgentXYZ"),
             ("HOME", "/home/a"),
@@ -334,6 +335,7 @@ mod tests {
             vec![
                 ("APPDIR".into(), None),
                 ("GTK_PATH".into(), None),
+                ("ICU_TIMEZONE_FILES_DIR".into(), None),
                 ("LD_LIBRARY_PATH".into(), None),
                 ("PATH".into(), Some("/usr/bin:/bin".into())),
                 ("XDG_DATA_DIRS".into(), Some("/usr/share".into())),

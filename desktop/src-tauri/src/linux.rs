@@ -34,6 +34,17 @@ pub fn configure_media() {
     }
 }
 
+/// The AppImage's ICU knows the world's time zones as of 2021; a computer set to
+/// a newer name (Europe/Kyiv) got UTC. ICU reads the bundle's newer data (icu-zones/)
+/// from here, before WebKit starts. The computer's own setting still picks the zone.
+pub fn configure_zones() {
+    let Some(root) = std::env::var_os("APPDIR") else { return };
+    let zones = Path::new(&root).join("usr/share/agentnet/icu-zones");
+    if zones.is_absolute() && zones.is_dir() {
+        std::env::set_var("ICU_TIMEZONE_FILES_DIR", zones);
+    }
+}
+
 /// The launcher entry for the AppImage at appimage, with the icon at icon.
 pub fn desktop_entry(appimage: &str, icon: &Path) -> String {
     format!(

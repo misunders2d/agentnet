@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""The packaged Linux app prepares, previews and plays a video without its page
-dying; run inside private Xvfb + D-Bus, with ffmpeg for the synthetic clip.
+"""The packaged Linux app shows the computer's own time zone, and prepares,
+previews and plays a video without its page dying; run inside private Xvfb +
+D-Bus, with ffmpeg for the synthetic clip.
 
 The real AppImage content runs through its own AppRun: its shell, WebKit and
 media libraries. Only the bundled backend is replaced, by one that opens a test
-page. The page uses the built Comic video module. The clip has one sound
-channel: WebKitGTK 2.50 then copies decoded sound in the way that killed the
-page (linux.rs, SLICE_ALLOCATOR). Preparing comes first, before anything else on
-the page has used media. Then it plays what phones and other apps send: H.264,
-HEVC, AV1 and VP9, whole and fragmented, recognised as the app recognises them.
+page. The clock comes first, on a computer set to a zone named after the bundled
+ICU's own data (linux.rs, configure_zones). Then the page uses the built Comic
+video module. The clip has one sound channel: WebKitGTK 2.50 then copies decoded
+sound in the way that killed the page (linux.rs, SLICE_ALLOCATOR). Preparing
+comes before anything else on the page has used media. Then it plays what phones
+and other apps send: H.264, HEVC, AV1 and VP9, whole and fragmented, recognised
+as the app recognises them.
 """
 
 import argparse
@@ -37,12 +40,18 @@ FORMATS = {
     "av1-fragmented.mp4": ("-c:v", "libaom-av1", "-cpu-used", "8", "-c:a", "aac", "-brand", "iso6", *FRAGMENTED),
     "vp9.webm": ("-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-c:a", "libopus"),
 }
-STEPS = ("prepared", "previewed", "played", *("played " + name for name in FORMATS), "done")
+STEPS = ("clock", "prepared", "previewed", "played", *("played " + name for name in FORMATS), "done")
 PAGE = """<!doctype html><title>AgentNet media check</title><script type="module">
 const say = m => fetch("/say?" + encodeURIComponent(m), {method: "POST", cache: "no-store"});
 const until = (v, name) => new Promise((ok, no) => { v["on" + name] = ok; v.onerror = () => no(Error("video error " + v.error?.message)); });
 setInterval(() => say("alive"), 250);
 try {
+  const hour = (at, timeZone) => new Date(at).toLocaleString("en-GB", {hour: "2-digit", timeZone});
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const clock = [zone.replace("Kyiv", "Kiev"), new Date("2026-12-25T12:00Z").getHours(), new Date("2026-07-01T12:00Z").getHours(),
+    hour("2026-12-25T12:00Z"), hour("2026-07-01T12:00Z", "America/Mexico_City"), hour("2026-07-01T12:00Z", "Asia/Tokyo")].join(" ");
+  if (clock !== "Europe/Kiev 14 15 14 06 21") throw Error("the clock shows " + clock);
+  await say("clock");
   const file = new File([await (await fetch("/clip.mp4")).blob()], "clip.mp4", {type: "video/mp4"});
   const {compressVideo} = await import("%s");
   const small = await compressVideo(file, new AbortController().signal, () => {});
@@ -148,7 +157,7 @@ def check(appdir):
         # the build machine's media plugins.
         env.update(APPDIR=str(app), HOME=str(root / "home"), XDG_CONFIG_HOME=str(root / "config"), XDG_DATA_HOME=str(root / "data"),
                    XDG_CACHE_HOME=str(root / "cache"), XDG_RUNTIME_DIR=str(root / "runtime"), AGENTNET_HOME=str(root / "home/agentnet"),
-                   GDK_BACKEND="x11")
+                   GDK_BACKEND="x11", TZ="Europe/Kyiv")
         with (root / "app.log").open("wb") as log:
             process = subprocess.Popen([str(app / "AppRun")], env=env, stdout=log, stderr=log, start_new_session=True)
         try:
@@ -173,7 +182,7 @@ def check(appdir):
             text = (root / "app.log").read_text(errors="replace")
             print("\n".join(line for line in text.splitlines() if "portal" not in line and "dbus" not in line)[-3000:])
             raise SystemExit("FAIL: " + (", ".join(steps) or "the page never opened"))
-    print("PASS: the packaged app prepared, previewed and played videos in one living page")
+    print("PASS: the packaged app showed the computer's time zone and prepared, previewed and played videos in one living page")
 
 
 def main():
