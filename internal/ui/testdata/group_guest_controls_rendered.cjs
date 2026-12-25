@@ -643,9 +643,10 @@ if(process.env.AGENTNET_REPLY_QUOTE==='1'){
      const r=await page.evaluate(()=>{const b=[...document.getSelection().getRangeAt(0).getClientRects()].find(x=>x.width>4);return {x:b.x+b.width/2,y:b.y+b.height/2};});
      await page.mouse.click(r.x,r.y,{button:'right'});
     }
-    return page.getByRole('dialog');
+    return width===390?page.getByRole('dialog'):page.locator('[data-message-menu]');
    };
-   const offered=async()=>{const sheet=await actions();await sheet.getByRole('button',{name:'Reply',exact:true}).waitFor();const n=await sheet.getByRole('button',{name:'Quote',exact:true}).count();await page.keyboard.press('Escape');await sheet.waitFor({state:'hidden'});return n;};
+   const item=width===390?'button':'menuitem'; // a phone's sheet, or the small menu where the mouse clicked
+   const offered=async()=>{const sheet=await actions();await sheet.getByRole(item,{name:'Reply',exact:true}).waitFor();const n=await sheet.getByRole(item,{name:'Quote',exact:true}).count();await page.keyboard.press('Escape');await sheet.waitFor({state:'hidden'});return n;};
    // Masked spoiler text is not even rendered; a selection touching the revealed spoiler is never a quote,
    // even though the same words also appear in plain text.
    assert.equal(await row(src).getByText('secret word',{exact:true}).count(),0);
@@ -668,7 +669,7 @@ if(process.env.AGENTNET_REPLY_QUOTE==='1'){
    const sheet=await actions();
    const chip=form.getByText('relay, then ask @Brinny',{exact:true});
    const start=performance.now();
-   await sheet.getByRole('button',{name:'Quote',exact:true}).click();
+   await sheet.getByRole(item,{name:'Quote',exact:true}).click();
    await chip.waitFor({timeout:1100});
    const feedback=Math.round(performance.now()-start);
    assert(feedback<1100,'quote local feedback took '+feedback+' ms');
@@ -710,16 +711,16 @@ if(process.env.AGENTNET_REPLY_QUOTE==='1'){
       if(desktop){const r=bubble.getBoundingClientRect();bubble.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,composed:true,cancelable:true,clientX:r.x+4,clientY:r.y+4,button:2}));}
      },{...selection,desktop:!button});
      if(button)await button.press('Enter');
-     const sheet=page.getByRole('dialog');await sheet.getByRole('button',{name:'Reply',exact:true}).waitFor();return sheet;
+     const sheet=button?page.getByRole('dialog'):page.locator('[data-message-menu]');await sheet.getByRole(button?'button':'menuitem',{name:'Reply',exact:true}).waitFor();return sheet;
     };
     assert.equal(await row(lsrc).locator('a[data-quote-link]').innerText(),'example.test/…');
     pick('example.test/…','example.test/…',0);
     let sheet=await sheetFor();
-    assert.equal(await sheet.getByRole('button',{name:'Quote',exact:true}).count(),0,'a shortened link label is never quoted');
+    assert.equal(await sheet.getByRole(width===390?'button':'menuitem',{name:'Quote',exact:true}).count(),0,'a shortened link label is never quoted');
     await page.keyboard.press('Escape');await sheet.waitFor({state:'hidden'});
     const sendQuoted=async(text)=>{
      sheet=await sheetFor();
-     await sheet.getByRole('button',{name:'Quote',exact:true}).click();
+     await sheet.getByRole(width===390?'button':'menuitem',{name:'Quote',exact:true}).click();
      await page.evaluate(()=>{fixture.requests.length=0;});
      await field.fill(text);await send.click();
      await page.waitForFunction(()=>fixture.requests.some(r=>r.path==='/api/dm/send'));
@@ -735,7 +736,7 @@ if(process.env.AGENTNET_REPLY_QUOTE==='1'){
     for (const text of ['Second column','Open task','After the task']) {
      pick(text,text,0);
      sheet=await sheetFor();
-     await sheet.getByRole('button',{name:'Quote',exact:true}).click();
+     await sheet.getByRole(width===390?'button':'menuitem',{name:'Quote',exact:true}).click();
      await page.locator('[data-part=composer]').getByText(text,{exact:true}).waitFor();
      await page.locator('[data-part=composer]').getByRole('button',{name:'Cancel reply',exact:true}).click();
     }
@@ -762,7 +763,7 @@ if(process.env.AGENTNET_REPLY_QUOTE==='1'){
     },{id,text});
     if(width===390){const b=row(id).getByRole('button',{name:/^(Message|More) actions$/});await b.focus();await b.press('Enter');}
     else{const r=await page.evaluate(()=>{const b=[...document.getSelection().getRangeAt(0).getClientRects()].find(x=>x.width>4);return {x:b.x+b.width/2,y:b.y+b.height/2};});await page.mouse.click(r.x,r.y,{button:'right'});}
-    await page.getByRole('dialog').getByRole('button',{name:'Quote',exact:true}).click();
+    await (width===390?page.getByRole('dialog').getByRole('button',{name:'Quote',exact:true}):page.locator('[data-message-menu]').getByRole('menuitem',{name:'Quote',exact:true})).click();
     await form.getByText(text,{exact:true}).waitFor({timeout:1100});
    };
    await quoteIn('foreign-answer','someone else');
@@ -1309,7 +1310,7 @@ if(process.env.AGENTNET_EMOJI_LAYOUT==='1'){
    await close();
    // A double click on More reactions: its second click lands on the grid that
    // opened under the pointer, and must not react. The next click must.
-   await page.setViewportSize({width:1366,height:650});await settle(page);await row('earlier-16').evaluate(e=>e.scrollIntoView({block:'center'}));await settle(page);
+   await page.setViewportSize({width:1366,height:650});await settle(page);await row('earlier-16').evaluate(e=>e.scrollIntoView({block:'end'}));await settle(page);
    await row('earlier-16').hover();await row('earlier-16').getByLabel(/^(Add a reaction|React)$/).first().click();
    const reacts=()=>page.evaluate(()=>fixture.requests.filter(r=>r.path==='/api/message/react').length),before=await reacts();
    const more=await page.getByRole('button',{name:'More reactions',exact:true}).boundingBox(),x=more.x+more.width/2,y=more.y+more.height/2;
@@ -2495,9 +2496,9 @@ if(process.env.AGENTNET_MULTI_AGENT_REGRESSION==='1'){
    if(await outcomes.getAttribute('open')!==null)await outcomes.locator('summary').click();
    await settle(page);assert.equal(await group.locator('[data-send-target]').count(),0,'Closed default message mounts no per-target runtime cards');
    await group.locator('[data-message-bubble]').click({button:'right'});
-   const commonActions=page.getByRole('dialog',{name:'Your message',exact:true});await commonActions.waitFor();
-   for(const name of ['Reply','Edit','Delete…','Select','Mark unread','Mark unread from here','Make a topic','Move to topic…','Assign to your agent…','Details'])assert.equal(await commonActions.getByRole('button',{name,exact:true}).count(),0,'Shared controls never silently apply '+name+' to the first child');
-   await commonActions.getByRole('button',{name:'Agent outcomes',exact:true}).click();
+   const commonActions=page.locator('[data-message-menu]');await commonActions.waitFor();
+   for(const name of ['Reply','Edit','Delete…','Select','Mark unread','Mark unread from here','Make a topic','Move to topic…','Assign to your agent…','Details'])assert.equal(await commonActions.getByRole('menuitem',{name,exact:true}).count(),0,'Shared controls never silently apply '+name+' to the first child');
+   await commonActions.getByRole('menuitem',{name:'Agent outcomes',exact:true}).click();
    await group.locator('[data-send-target]').first().waitFor();
    await group.locator('[data-send-target]').first().getByRole('button',{name:/^Actions for /}).click();
    const exactActions=page.getByRole('dialog',{name:/^Asked /});await exactActions.waitFor();
@@ -2535,7 +2536,7 @@ if(process.env.AGENTNET_MULTI_AGENT_REGRESSION==='1'){
    });await group.getByRole('button',{name:/^👍 from Aster/}).waitFor();
    const beforeQuick=await page.evaluate(()=>fixture.requests.filter(r=>r.path==='/api/message/react').length);
    await group.locator('[data-message-bubble]').click({button:'right'});await commonActions.waitFor();
-   const quick=commonActions.getByRole('button',{name:'React 👍',exact:true});assert.equal(await quick.getAttribute('aria-pressed'),'true','Shared quick picker sees a human reaction on a nonprimary target');await quick.click();
+   const quick=commonActions.getByRole('menuitemcheckbox',{name:'React 👍',exact:true});assert.equal(await quick.getAttribute('aria-checked'),'true','Shared quick picker sees a human reaction on a nonprimary target');await quick.click();
    await page.waitForFunction(before=>fixture.requests.filter(r=>r.path==='/api/message/react').length>before,beforeQuick);
    const quickChange=await page.evaluate(()=>fixture.requests.filter(r=>r.path==='/api/message/react').at(-1).body);assert(quickChange.remove,'Shared quick picker removes instead of adding');assert.equal(quickChange.id,first[1].id,'Quick removal keeps the nonprimary original target');
    await page.evaluate(()=>{

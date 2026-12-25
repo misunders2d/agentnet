@@ -18,7 +18,7 @@
   --an-hairline: #E6E7EA;
   --an-text-2: #454245;
   --an-muted: #5E5E62;
-  --an-mine: #EDF3FB;         /* your own messages: a faint blue slip */
+  --an-mine: #D7E6FB;         /* your own messages: clearly blue; on a desktop only this and the name set them apart */
   --an-mine-ink: #1D1C1D;
   --an-theirs: #F3F4F6;
   --an-agent: #F1F3F9;
@@ -53,16 +53,15 @@
   --an-title-stripe: transparent;
   /* Layout (skin/README.md, optional layout tokens): a list column a shade
      darker than the conversation; on a laptop the messages use the width
-     instead of leaving empty gutters. Leave room beside long bubbles for
-     the avatar and the desktop actions. */
+     instead of leaving empty gutters. */
   --an-sidebar: #F4F5F7;
   --an-timeline-max: 1040px;
-  --an-bubble-max: min(34rem, max(70%, calc(100% - 12rem))); /* about 68 characters at 16px */
+  --an-bubble-max: 40rem; /* about 75 characters at 16px; tables and code may use the whole column */
   color-scheme: light;
 }
 .an-root[data-theme=dark], .an-root [data-theme-preview=dark] {
   --an-canvas: #1A1D21; --an-surface: #222529; --an-sunken: #2A2D32; --an-ink: #E4E5E7; --an-outline: #3F4247; --an-hairline: #33363B;
-  --an-text-2: #C8CACD; --an-muted: #A2A5A9; --an-mine: #26303C; --an-mine-ink: #E4E5E7; --an-theirs: #262A2F; --an-agent: #262A34;
+  --an-text-2: #C8CACD; --an-muted: #A2A5A9; --an-mine: #1D3752; --an-mine-ink: #E4E5E7; --an-theirs: #262A2F; --an-agent: #262A34;
   --an-agent-ink: #A7B4F5; --an-agent-fill: #3F4CA3; --an-act: #007A5A; --an-act-ink: #FFFFFF; --an-approval-ink: #F2C46B;
   --an-guest: #F08A5B; --an-guest-ink: #F5A07A; --an-guest-bg: #3A2019; --an-ok-ink: #6FD9A3; --an-ok-bg: #11301F; --an-online: #34C77B;
   --an-danger: #FF8A80; --an-danger-bg: #3A1614; --an-dots: transparent; --an-shadow: rgb(0 0 0 / 0.3);
@@ -211,7 +210,9 @@
   .an-root [data-part=attention-banner] { background: var(--an-surface); color: var(--an-ink); border: 1px solid var(--an-hairline); border-left: 4px solid var(--office-edge-act); border-radius: 8px; box-shadow: none; }
   [data-part=attention-banner] > span { color: var(--an-ink); }
   [data-part=attention-banner] > span[aria-hidden=true] { background: var(--an-sunken); color: var(--an-text-2); }
-  [data-part=attention-count] { transform: none; background: var(--an-sunken); color: var(--an-approval-ink); border-color: var(--an-hairline); }
+  [data-part=attention-count] { background: var(--an-sunken); color: var(--an-approval-ink); border-color: var(--an-hairline); }
+  /* Nothing stands crooked here: Comic tilts its stickers (Tailwind's rotate property). */
+  .an-root :is([class*="-rotate-2"], [class*="-rotate-3"], [class*="rotate-6"]) { rotate: none; }
   [data-part=settings-tile] { background: var(--an-sunken); color: var(--an-text-2); border-color: var(--an-hairline); }
   [data-part=card-chevron] { background: transparent; color: var(--an-muted); }
 

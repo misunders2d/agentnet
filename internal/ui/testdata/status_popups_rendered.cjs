@@ -56,7 +56,7 @@ async function checkStatusPopups({browser, origin, width, count, fixture, eviden
   const openMessageActions = () => row.locator('[data-message-bubble]').click({button: 'right'});
   const editMenu = async () => {
     await openMessageActions();
-    await click(page.getByRole('dialog').getByRole('button', {name: 'Edit', exact: true}));
+    await click(page.getByRole('menuitem', {name: 'Edit', exact: true}));
   };
   const editor = page.getByRole('textbox', {name: 'New text', exact: true});
   const waitForEdit = async () => {
@@ -165,13 +165,13 @@ async function checkStatusPopups({browser, origin, width, count, fixture, eviden
 
     await typeWith(edited, 'ok', 'O');
     await openMessageActions();
-    const sheet = page.getByRole('dialog');
+    const sheet = page.locator('[data-message-menu]');
     await sheet.waitFor();
     await page.keyboard.press('Escape');
     await sheet.waitFor({state: 'hidden'});
-    assert(await edited.isVisible(), 'the foreground sheet gets Escape before a status');
+    assert(await edited.isVisible(), 'the foreground menu gets Escape before a status');
     await openMessageActions();
-    await click(sheet.getByRole('button', {name: 'Select', exact: true}));
+    await click(sheet.getByRole('menuitem', {name: 'Select', exact: true}));
     const stopSelecting = page.getByRole('button', {name: 'Stop selecting'});
     await stopSelecting.waitFor();
     await sheet.waitFor({state: 'hidden'});

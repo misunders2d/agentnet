@@ -99,7 +99,7 @@ async function check(browser, skin, phone, {mediaPack, mediaText}) {
       const after = mixed.getByText('After the picture');
       const box = await after.evaluate(el => { const r = document.createRange(), t = el.firstChild; r.setStart(t, 0); r.setEnd(t, 5); const s = getSelection(); s.removeAllRanges(); s.addRange(r); const b = r.getBoundingClientRect(); return {x: b.x + 8, y: b.y + 8}; });
       await page.mouse.click(box.x, box.y, {button: 'right'});
-      await page.getByRole('dialog').getByRole('button', {name: 'Quote', exact: true}).click();
+      await page.getByRole('menuitem', {name: 'Quote', exact: true}).click();
       await composer.getByText('After', {exact: true}).waitFor();
       await composer.getByRole('button', {name: 'Cancel reply', exact: true}).click();
     }
@@ -227,7 +227,7 @@ async function check(browser, skin, phone, {mediaPack, mediaText}) {
     assert.equal(await field.inputValue(), 'Release **done** now');
     if (phone) { await bubble('m-sticker').getByRole('button', {name: 'Message actions'}).focus(); await page.keyboard.press('Enter'); }
     else await bubble('m-sticker').locator('[data-message-bubble]').click({button: 'right', position: {x: 6, y: 6}});
-    await page.getByRole('dialog').getByRole('button', {name: 'Reply', exact: true}).click();
+    await (phone ? page.getByRole('dialog').getByRole('button', {name: 'Reply', exact: true}) : page.getByRole('menuitem', {name: 'Reply', exact: true})).click();
     const reply = composer.getByText('Replying to', {exact: false});
     await reply.waitFor();
     assert((await composer.innerText()).includes(still.emoji + ' ' + label(still)), 'a reply names the sticker in words');
@@ -268,7 +268,7 @@ async function check(browser, skin, phone, {mediaPack, mediaText}) {
     const mine = page.locator('[data-from="me"]').filter({has: page.locator('[data-media-item="' + still.id + '"]')});
     if (phone) { await mine.getByRole('button', {name: 'Message actions'}).focus(); await page.keyboard.press('Enter'); }
     else await mine.locator('[data-message-bubble]').click({button: 'right', position: {x: 6, y: 6}});
-    await page.getByRole('dialog').getByRole('button', {name: 'Edit', exact: true}).click();
+    await (phone ? page.getByRole('dialog').getByRole('button', {name: 'Edit', exact: true}) : page.getByRole('menuitem', {name: 'Edit', exact: true})).click();
     const words = page.getByRole('textbox', {name: 'New text'});
     assert.equal(await words.inputValue(), 'Release **done** now');
     await words.fill('Release shipped');

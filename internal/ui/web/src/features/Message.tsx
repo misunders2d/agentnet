@@ -23,7 +23,7 @@ import {
 } from "@tabler/icons-react";
 import { errorText, type T } from "../api";
 import { useApp, useHoverPointer, useWide } from "../context";
-import { agentName, deliveryWord, deviceName, firstLine, fullStamp, owner, personName, plain, reminderOf, stampOf } from "../model";
+import { agentName, deliveryWord, deviceName, firstLine, fullStamp, owner, personName, plain, reminderOf, stampOf, timeOf } from "../model";
 import { AgentAvatar, PersonAvatar } from "../ui/Avatar";
 import { Tag } from "../ui/Tag";
 import { ApprovalCard } from "./Approvals";
@@ -37,7 +37,7 @@ import { AssignMessage } from "./Message.assign";
 import { ReportSheet } from "./Report";
 import { MessageFiles, hasFiles } from "./Message.files";
 import { EmojiDialog, Reactions, ReactionTargets } from "./Message.reactions";
-import { ActionSheet, DeleteMessage, DetailsSheet, EditBox, Toolbar, inside, useTouchGestures, discardEditDraft, type Acts, type Can } from "./Message.actions";
+import { ActionSheet, DeleteMessage, DetailsSheet, EditBox, MessageMenu, Toolbar, inside, useTouchGestures, discardEditDraft, type Acts, type Can } from "./Message.actions";
 import {
   adjacentMessage, agentLabel, agentOf, agentReplied, answerTo, eventKind, ev, excerpt, guestOf, historicalTargetLabel, isReply, isRequest, isThreadMsg, joinedBefore, lower, problem, referenceParent, requestLabel, requestState, shownText, whoWrote, working,
   type AnyMsg, type Ctx, type Who,
@@ -81,8 +81,8 @@ export const MessageView = memo(function MessageView(p: MessageProps) {
 function Bubble({ m, ctx, all, first = true, last = true, status, compact, grouped, targets, selectedIds, outcomeOnly, readOnly, onJump, selecting, selected, onSelect, onMove, tabStop, onEntryFocus, formatTime = stampOf }: MessageProps) {
   const store = useApp();
   const wide = useWide();
-  // A phone width never draws the bordered "•••" beside each message (owner,
-  // 2026-12-04; CSS below sm): long-press, right-click and the focusable
+  // A phone width never draws the "•••" beside each message (owner,
+  // 2026-12-04; CSS below sm); a narrow window shows it on the message under the mouse: long-press, right-click and the focusable
   // hidden button stay.
   const hoverPointer = useHoverPointer();
   const who = whoWrote(m, ctx);
@@ -92,6 +92,8 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
   // Text selected in this message when its actions open: offered as Quote (MEL-905).
   const [picked, setPicked] = useState<Picked | null>(null);
   const openSheet = () => { setPicked(selectedQuote(bubbleRef.current, m, text)); setSheet(true); };
+  // A mouse's right-click opens the same small menu as "…", where it clicked.
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   const [details, setDetails] = useState<boolean | null>(null);
   const [confirm, setConfirm] = useState<boolean | null>(null);
   const [emoji, setEmoji] = useState<boolean | null>(null);
@@ -115,6 +117,10 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
   // and Reply at once (its row's can, optimistic.mjs); React waits for storage.
   const early = !!m._local && !m._failed && !readOnly && !m.deleted && !excerpt(m) && !targets && !grouped && !!ctx.dm && m.dir === "out" && (m.can || []).length > 0;
   const menu = live || early;
+  // A desktop window: every message starts on the left, as in Telegram
+  // Desktop's wide chats, with its face, name and time on top. It follows the
+  // window (useWide), so opening a side panel never moves a message.
+  const roomy = wide && !readOnly;
   const attention = !targets && !readOnly && store.canMarkUnread(m);
   // A reminder on a stored message, where this device keeps reminders (a computer).
   const reminder = live ? reminderOf(ctx.overview, m.id) : undefined;
@@ -160,7 +166,10 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
   // A message shared from another chat shows like a Telegram forward (MEL-838).
   const forward = useMemo(() => parseForward(text), [text]);
   const answer = answerTo(m, all, ctx);
-  const time = useMemo(() => <Meta m={m} who={who} shared={grouped} answered={!!answer} formatTime={formatTime} />, [m, who.mine, who.agent, grouped, !!answer, formatTime]);
+  const terminal = !selecting && !readOnly && !grouped && phaseOf(m) === "stopped";
+  // Beside the message (roomy) unless its row is hidden and an approval card shows the bubble alone.
+  const timeBeside = roomy && !terminal;
+  const time = useMemo(() => <Meta m={m} who={who} shared={grouped} answered={!!answer} formatTime={formatTime} beside={timeBeside} />, [m, who.mine, who.agent, grouped, !!answer, formatTime, timeBeside]);
   // The header's parent is only the signed, persisted display parent
   // (m.quote; ReplyTo/Followup stay the execution binding). A body quote
   // (MEL-905) never picks a parent: its fragment shows in that header only when
@@ -177,8 +186,10 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
   const proposal = approved ? referenceParent(all, m.proposal!.proposal_id) : undefined;
 
   const shape = who.agent ? "rounded-xl bg-agent text-ink"
-    : who.mine ? "rounded-[20px] bg-mine text-mine-ink" + (last ? " rounded-br-md" : "")
-      : "rounded-[20px] bg-theirs text-ink" + (last ? " rounded-bl-md" : "");
+    : (who.mine ? "rounded-[20px] bg-mine text-mine-ink" : "rounded-[20px] bg-theirs text-ink")
+      + (roomy ? first ? " rounded-tl-md" : "" : !last ? "" : who.mine ? " rounded-br-md" : " rounded-bl-md");
+  // Words keep a comfortable line; a table or code takes the chat's whole width.
+  const measure = !roomy ? "max-w-full " : "max-w-[min(100%,var(--an-bubble-max,40rem))] has-[table,pre]:max-w-full has-[table,pre]:[&_:is(p,ul,ol,blockquote)]:max-w-[var(--an-bubble-max,40rem)] ";
 
   // An agent's needs_human result, from its host's record here or its signed
   // owner report: shown as that agent's own chat message, never a card.
@@ -188,7 +199,6 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
   const needsHumanDetail = !needsHuman ? "" : (isThreadMsg(m) ? m.detail : m.job_detail) || remoteNeedsHumanDetail(m, ctx.overview) ||
     (ctx.overview?.needs_you || []).find(c => c.conv === ctx.conv && c.id === m.id && c.reason === "agent_needs_human")?.why || "";
 
-  const terminal = !selecting && !readOnly && !grouped && phaseOf(m) === "stopped";
   const editClass = editing ? " min-w-[min(100%,260px)]" : "";
   // Telegram shows a message's text under its photos and files, as the
   // caption of the last group (send_files_box.cpp), so attachments come first.
@@ -199,16 +209,14 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
   const shared = forward?.length === 1 && !forward[0].notes.length ? forward[0].body : "";
   const bare = !compact && !grouped && !editing && !m.deleted && !m._change && !m._failed && !approved && !hasFiles(m) && (!marked || verified) &&
     (isThreadMsg(m) || !(isRequest(m) && m.pid)) && mediaFromText(shared || text)?.kind === "gif";
+  const face = who.agent ? <AgentAvatar seed={who.seed} size={32} guest={who.guest} device={who.device} />
+    : <PersonAvatar name={who.mine && ctx.overview?.person ? personName(ctx.overview.person) : who.name} seed={who.seed} size={32} guest={who.guest} me={who.mine} />;
   const body = (
     <div ref={bubbleRef} data-bare-gif={bare ? "" : undefined} data-message-bubble data-part="bubble" tabIndex={(wide || tabStop !== undefined) && (menu || attention) && !selecting ? tabStop === false ? -1 : 0 : undefined} role={(wide || tabStop !== undefined) && (menu || attention) ? "group" : undefined} aria-label={(wide || tabStop !== undefined) && (menu || attention) ? who.name + ", " + formatTime(m.at) : undefined}
       style={editing && editWidth ? { width: Math.max(editWidth, 260) } : undefined}
-      className={"relative min-w-0 max-w-full focus-visible:outline-offset-2 " + (bare ? "rounded-[18px]" : "stroke px-3.5 py-2 " + shape) + editClass + (selected ? " ring-[3px] ring-agent-ink ring-offset-2 ring-offset-canvas" : "")}>
-      {wide && (hot || menuOpen) && (menu || attention) && !selecting && !editing && <Toolbar m={m} ctx={ctx} can={can} acts={acts} mine={who.mine} menuOpen={menuOpen} onMenuOpen={setMenuOpen} />}
-      {last && !who.mine && (
-        <span className="absolute -left-10 bottom-0">
-          {who.agent ? <AgentAvatar seed={who.seed} size={32} guest={who.guest} device={who.device} /> : <PersonAvatar name={who.name} seed={who.seed} size={32} guest={who.guest} />}
-        </span>
-      )}
+      className={"relative min-w-0 " + measure + "focus-visible:outline-offset-2 " + (bare ? "rounded-[18px]" : "stroke px-3.5 py-2 " + shape) + editClass + (selected ? " ring-[3px] ring-agent-ink ring-offset-2 ring-offset-canvas" : "")}>
+      {wide && (hot || menuOpen) && (menu || attention) && !selecting && !editing && <Toolbar m={m} ctx={ctx} can={can} acts={acts} menuOpen={menuOpen} onMenuOpen={setMenuOpen} onMoreEmoji={() => setEmoji(true)} title={outcomeOnly ? exactRequestLabel(m, ctx) : undefined} />}
+      {!roomy && last && !who.mine && <span className="absolute -left-10 bottom-0">{face}</span>}
       {link && <button type="button" className={"mb-1 block truncate text-left text-[14px] text-muted " + (bare ? "rounded-lg px-2 py-1 " + overBare : "max-w-full")} onClick={()=>onJump?.(request!.id)}>↳ {m.kind==="message"?"update on":"answer to"} {plain(maskSpoilers(mediaWords(replyText(shownText(request!))))).split("\n")[0]}</button>}
       {!grouped && m._local && <div className="text-[14px] text-muted" role="status" data-local-send={m._failed ? "stopped" : "waiting"}>{sendFailure(m.state_text, ctx.overview?.role === "admin")?.reason || m.state_text}<LocalSendActions m={m} /></div>}
       {!grouped && !m.deleted && !isThreadMsg(m) && isRequest(m) && m.pid && <p className="mb-1 text-[14px]" data-agent-recipient title={m.pid}>To {mention("agent", m.pid, agentOf(ctx, m.pid) ? agentLabel(agentOf(ctx, m.pid)!, ctx) : "agent")}</p>}
@@ -240,7 +248,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
           : m._change.status === "saved" ? "Saved here · updating view…" : m._change.action === "edit" ? "Saving edit…" : "Deletion pending…"}
       </p>}
 	  {!readOnly&&!isThreadMsg(m)&&m.verified_agent&&m.topic_event?.request&&m.origin==="agent:organization"&&ctx.dm&&(ctx.dm.role||"member")==="member"&&ctx.canReply&&<UndoTopicMove m={m} conv={ctx.dm.id} />}
-      {bare && <span className="pointer-events-none absolute right-1.5 bottom-1.5 flex h-6 items-center rounded-full bg-black/65 px-2 [&_*]:!m-0 [&_*]:!text-white">{time}</span>}
+      {bare && !(timeBeside && !metaMark(m, who, grouped, !!answer)) && <span className="pointer-events-none absolute right-1.5 bottom-1.5 flex h-6 items-center rounded-full bg-black/65 px-2 [&_*]:!m-0 [&_*]:!text-white">{time}</span>}
       {(!text || compact) && !m.deleted && !editing && <div className="flow-root">{time}</div>}
     </div>
   );
@@ -248,7 +256,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
   return (
     <MessageLinks.Provider value={(id, conv) => { void store.openMessage(id, {conv}); }}>
     <div data-mid={outcomeOnly ? undefined : m.id} data-message-ids={targets?.map(target => target.id).join(" ")} data-part={outcomeOnly ? undefined : "message"} data-agent-outcome={outcomeOnly ? m.id : undefined} data-from={who.mine ? "me" : who.agent ? "agent" : "person"} data-send-target={outcomeOnly && !isThreadMsg(m) ? m.pid : undefined} className={"min-w-0 [overflow-wrap:anywhere] " + (first && !compact ? "mt-3.5" : "mt-1")}>
-      <div hidden={terminal} className={"group/msg relative flex px-3 sm:px-4 [touch-action:pan-y] " + (who.mine ? "justify-end" : "justify-start") + (selecting ? " cursor-pointer" : "")}
+      <div hidden={terminal} className={"group/msg relative flex px-3 sm:px-4 [touch-action:pan-y] " + (who.mine && !roomy ? "justify-end" : "justify-start") + (selecting ? " cursor-pointer" : "")}
         onClick={selecting && can.select ? (e) => { if (inside(e)) onSelect?.(m.id); } : undefined}
         onPointerEnter={wide ? () => setHot(true) : undefined} onFocus={() => { if (wide) setHot(true); onEntryFocus?.(m.id); }}
         onPointerLeave={wide ? (e) => { if (!e.currentTarget.querySelector("[data-popup-open]") && !e.currentTarget.contains(document.activeElement)) setHot(false); } : undefined}
@@ -256,7 +264,12 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
         onPointerMove={e => { if (wide && !hot) setHot(true); if (!readOnly && !selecting) touch.handlers.onPointerMove(e); }}
         onContextMenu={readOnly || selecting ? undefined : e => {
           if (!inside(e) || (e.target as Element).closest("a[href]")) return;
-          if (menu || attention) { e.preventDefault(); openSheet(); }
+          if (!menu && !attention) return;
+          e.preventDefault();
+          if ((e.nativeEvent as globalThis.PointerEvent).pointerType === "touch") { openSheet(); return; }
+          const at = bubbleRef.current?.getBoundingClientRect();
+          setPicked(selectedQuote(bubbleRef.current, m, text));
+          setMenuAt({ x: e.clientX || at?.left || 0, y: e.clientY || at?.bottom || 0 }); // the keyboard's menu key has no point
         }}>
         {selecting && (
           <span className={"mr-2 grid size-11 shrink-0 place-items-center self-center " + (can.select ? "text-agent-ink" : "text-hairline")} aria-hidden="true">
@@ -267,18 +280,20 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
           <span className="absolute left-4 top-1/2 grid size-9 -translate-y-1/2 place-items-center rounded-full bg-surface stroke" aria-hidden="true"
             style={{ opacity: Math.min(1, touch.dx / 64) }}><IconArrowBackUp size={18} /></span>
         )}
-        <div className={"flex min-w-0 flex-col " + (who.mine ? "items-end " : "ml-10 items-start ") + (who.mine ? "max-w-[85%] " + (gutter ? "sm:max-w-[calc(100%-3rem)] " : "") + "lg:max-w-[var(--an-bubble-max,70%)]" : "max-w-[calc(100%-3rem)] " + (gutter ? "sm:max-w-[calc(100%-5.5rem)] " : "sm:max-w-[80%] ") + "lg:max-w-[var(--an-bubble-max,70%)]")}
+        <div className={roomy ? "relative ml-10 flex min-w-0 max-w-[calc(100%-2.5rem)] flex-1 flex-col items-start" : "flex min-w-0 flex-col " + (who.mine ? "items-end " : "ml-10 items-start ") + (who.mine ? "max-w-[85%] " + (gutter ? "sm:max-w-[calc(100%-3rem)] " : "") + "lg:max-w-[var(--an-bubble-max,70%)]" : "max-w-[calc(100%-3rem)] " + (gutter ? "sm:max-w-[calc(100%-5.5rem)] " : "sm:max-w-[80%] ") + "lg:max-w-[var(--an-bubble-max,70%)]")}
           style={touch.dx ? { transform: "translateX(" + touch.dx + "px)" } : undefined}>
-          {first && !who.mine && <NameLine m={m} who={who} />}
-          {first && who.mine && excerpt(m) && <span className="mb-1 text-[14px] text-muted">From before you joined</span>}
-          {first && who.mine && !excerpt(m) && who.sub && <span className="mb-1 pr-1 text-[14px] text-muted">You · {who.sub}</span>}
+          {/* The face stays in view while a long message scrolls, as Telegram's does. */}
+          {roomy && first && !outcomeOnly && <span className="pointer-events-none absolute -left-10 inset-y-0"><span data-part="message-face" className="sticky top-2 block">{face}</span></span>}
+          {roomy && !first && !outcomeOnly && <time className="absolute -left-14 top-3 w-12 text-right text-[13px] leading-none text-muted tnum opacity-0 group-hover/msg:opacity-100 group-has-[:focus-visible]/msg:opacity-100" dateTime={m.sent_at || m.at} title={fullStamp(m.sent_at || m.at)}>{timeOf(m.sent_at || m.at).replace(/\s?[AP]M$/i, "")}</time>}
+          {first && !outcomeOnly && (roomy || !who.mine) && <NameLine m={m} who={who} time={roomy ? <time className="text-[13px] font-normal text-muted tnum" dateTime={m.sent_at || m.at} title={fullStamp(m.sent_at || m.at)}>{formatTime(m.sent_at || m.at)}</time> : undefined} />}
+          {first && !roomy && who.mine && excerpt(m) && <span className="mb-1 text-[14px] text-muted">From before you joined</span>}
           {!compact && !terminal && body}
           {grouped && !targets && m._local && <div className="mt-1 text-[14px] text-muted" role="status" data-local-send={m._failed ? "stopped" : "waiting"}>
             {requestLabel(m, ctx)} · {sendFailure(m.state_text, ctx.overview?.role === "admin")?.reason || m.state_text}
             <LocalSendActions m={m} />
           </div>}
           {!outcomeOnly && <Reactions m={m} ctx={ctx} can={can.react} wide={wide} />}
-          {!targets && !m._local && <Under m={m} ctx={ctx} all={all} who={who} status={!!status} answer={answer} onDetails={acts.details} onJump={onJump} readOnly={readOnly} handledAbove={!!needsHumanDetail} />}
+          {!targets && !m._local && <Under m={m} ctx={ctx} all={all} who={who} status={!!status} answer={answer} left={roomy} onDetails={acts.details} onJump={onJump} readOnly={readOnly} handledAbove={!!needsHumanDetail} />}
           {compact && live && !selecting && <button type="button" className="min-h-11 px-1 text-[14px] underline"
             aria-label={"Actions for " + requestLabel(m, ctx)} onClick={openSheet}>Actions</button>}
           {reminder && !selecting && <ReminderLine r={reminder} m={remindable} />}
@@ -286,12 +301,13 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
         </div>
         {!outcomeOnly && !wide && (menu || attention) && !selecting && (
           <button type="button" aria-label={hoverPointer ? "More actions" : "Message actions"} onClick={openSheet} className={hoverPointer
-            ? "ml-1 inline-flex min-h-11 shrink-0 self-end items-center rounded-full bg-surface px-2 stroke max-sm:sr-only max-sm:min-h-0 max-sm:focus:not-sr-only max-sm:focus:absolute max-sm:focus:right-2 max-sm:focus:top-0 max-sm:focus:min-h-11 max-sm:focus:px-3 max-sm:focus:stroke"
+            ? "ml-1 inline-flex min-h-11 shrink-0 self-end items-center rounded-lg px-2 text-text-2 hover:bg-sunken hover:text-ink fine-only:min-h-8 fine-only:sm:opacity-0 group-hover/msg:opacity-100 focus-visible:opacity-100 max-sm:sr-only max-sm:min-h-0 max-sm:focus:not-sr-only max-sm:focus:absolute max-sm:focus:right-2 max-sm:focus:top-0 max-sm:focus:min-h-11 max-sm:focus:px-3 max-sm:focus:stroke"
             : "sr-only focus:not-sr-only focus:absolute focus:right-2 focus:top-0 focus:inline-flex focus:min-h-11 focus:items-center focus:rounded-full focus:bg-surface focus:px-3 focus:stroke"}>
             {hoverPointer ? <><span aria-hidden="true" className="max-sm:hidden">•••</span><span className="sm:hidden">More actions</span></> : "Message actions"}
           </button>
         )}
         {sheet !== null && <ActionSheet open={sheet} onOpenChange={setSheet} m={m} ctx={ctx} can={can} acts={acts} who={who.name} onMoreEmoji={() => setEmoji(true)} title={outcomeOnly ? exactRequestLabel(m, ctx) : undefined} quote={can.reply ? picked : null} />}
+        {menuAt && <MessageMenu at={menuAt} onClose={() => setMenuAt(null)} m={m} ctx={ctx} can={can} acts={acts} onMoreEmoji={() => setEmoji(true)} title={outcomeOnly ? exactRequestLabel(m, ctx) : undefined} quote={can.reply ? picked : null} />}
         {emoji !== null && <EmojiDialog open={emoji} onOpenChange={setEmoji} m={m} ctx={ctx} />}
         {details !== null && <DetailsSheet open={details} onOpenChange={setDetails} m={m} ctx={ctx} who={who.name} />}
         {confirm !== null && <DeleteMessage open={confirm} onOpenChange={setConfirm} m={m} ctx={ctx} />}
@@ -325,6 +341,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
 export function AgentNeedsHumanTurn({m, ctx, detail}: {m:AnyMsg; ctx:Ctx; detail:string}) {
   const store = useApp();
   const { root } = useOwned();
+  const roomy = useWide(); // face and name on top, as Bubble draws a message there
   const target = isThreadMsg(m) ? undefined : m.target;
   const host = isThreadMsg(m) ? m.exec?.host || m.to || "" : target?.address || "";
   const name = (isThreadMsg(m) ? "Agent" : historicalTargetLabel(target, ctx.names)) + (host ? " on " + deviceWords(host, ctx.overview) : "");
@@ -347,10 +364,10 @@ export function AgentNeedsHumanTurn({m, ctx, detail}: {m:AnyMsg; ctx:Ctx; detail
   const resolveOpen = canResolve && !dismiss && resolveVersion === messageVersion;
   useEffect(() => { if (resolveVersion && !resolveOpen) setResolveVersion(null); }, [resolveVersion, resolveOpen]);
   return <div data-agent-needs-you data-from="agent" className="mt-2 flex justify-start px-3 sm:px-4">
-    <div className="relative ml-10 flex min-w-0 max-w-[calc(100%-3rem)] flex-col items-start sm:max-w-[80%] lg:max-w-[var(--an-bubble-max,70%)]">
+    <div className="relative ml-10 flex min-w-0 max-w-[calc(100%-3rem)] flex-col items-start sm:max-w-[80%] lg:max-w-[min(calc(100%-2.5rem),var(--an-bubble-max,40rem))]">
       <div className="mb-1 pl-1 text-[14px] font-bold leading-tight text-agent-ink">{name}</div>
       <div role="group" aria-label={name + " says"} className="relative min-w-0 max-w-full rounded-xl bg-agent px-3.5 py-2 text-ink stroke">
-        <span className="absolute -left-10 bottom-0"><AgentAvatar seed={target?.agent_id || host || "agent"} size={32} /></span>
+        <span className={"absolute -left-10 " + (roomy ? "-top-[22px]" : "bottom-0")}><AgentAvatar seed={target?.agent_id || host || "agent"} size={32} /></span>
         <Markdown text={"**@" + requester + "** " + requestResultText(detail)} />
       </div>
       {pending && target_ && <div className="mt-1"><AttentionReplyStatus pending={pending} onRetry={() => store.retryAttentionReply(target_, version)} /></div>}
@@ -375,39 +392,47 @@ export function AgentNeedsHumanTurn({m, ctx, detail}: {m:AnyMsg; ctx:Ctx; detail
   </div>;
 }
 
-function NameLine({ m, who }: { m: AnyMsg; who: Who }) {
+function NameLine({ m, who, time }: { m: AnyMsg; who: Who; time?: ReactNode }) {
   const fromBefore = excerpt(m);
   const ink = "font-bold " + (who.agent ? "text-agent-ink" : "text-ink");
-  if (!who.guest && !who.sub && !fromBefore)
+  const sub = who.mine ? "" : who.sub; // which of your devices sent it is under Details
+  if (!who.guest && !sub && !fromBefore && !time)
     return <span className={"mb-1 max-w-full pl-1 text-[14px] leading-tight " + ink}>{who.name}</span>;
   return (
     <div className="mb-1 flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 pl-1 text-[14px] leading-tight">
       <span className={ink}>{who.name}</span>
       {who.guest && <Tag tone="guest">Guest</Tag>}
-      {who.sub && <span className="text-muted">{who.sub}</span>}
+      {sub && <span className="text-muted">{sub}</span>}
+      {time}
       {fromBefore && <span className="text-muted">· from before you joined</span>}
     </div>
   );
 }
 
-/** Meta: the time (and for your messages a delivery tick) at the end of the text. */
-function Meta({ m, who, shared, answered, formatTime }: { m: AnyMsg; who: Who; shared?: boolean; answered?: boolean; formatTime: (at: string) => string }) {
+/** metaMark: your message's delivery tick, or null when there is nothing to say. */
+function metaMark(m: AnyMsg, who: Who, shared?: boolean, answered?: boolean): ReactNode {
   const s = ("delivery" in m ? m.delivery : undefined) ?? m.state ?? "";
-  const tick = shared || !who.mine || who.agent || excerpt(m) ? null
-    : m.delivery_uncertain ? <IconAlertTriangle size={15} className="text-approval-ink" />
-      : s === "delivered" ? <IconChecks size={15} className="text-ok-ink" />
-      : s === "custody" ? <IconCheck size={15} />
-        : problem(s) && s !== "waiting" ? <IconAlertTriangle size={15} className="text-danger" />
-          : (s === "queued" || s === "waiting") && !answered ? <IconClock size={14} />
-            : null;
+  if (shared || !who.mine || who.agent || excerpt(m)) return null;
+  if (m.delivery_uncertain) return <IconAlertTriangle size={15} className="text-approval-ink" />;
+  if (s === "delivered") return <IconChecks size={15} className="text-ok-ink" />;
+  if (s === "custody") return <IconCheck size={15} />;
+  if (problem(s) && s !== "waiting") return <IconAlertTriangle size={15} className="text-danger" />;
+  return (s === "queued" || s === "waiting") && !answered ? <IconClock size={14} /> : null;
+}
+
+/** Meta: the time (and for your messages a delivery tick) at the end of the
+ *  text; beside: the time is by the name, so only the tick and "edited" are here. */
+function Meta({ m, who, shared, answered, formatTime, beside }: { m: AnyMsg; who: Who; shared?: boolean; answered?: boolean; formatTime: (at: string) => string; beside?: boolean }) {
+  const s = ("delivery" in m ? m.delivery : undefined) ?? m.state ?? "";
+  const tick = metaMark(m, who, shared, answered);
   const at = m.sent_at || m.at;
   const edited = m.edited && !m.deleted;
   if (!tick && !edited)
-    return <time data-quote-skip="" className="float-right ml-2.5 mt-[7px] text-[13px] leading-none text-muted tnum" dateTime={at} title={fullStamp(at)}>{formatTime(at)}</time>;
+    return beside ? null : <time data-quote-skip="" className="float-right ml-2.5 mt-[7px] text-[13px] leading-none text-muted tnum" dateTime={at} title={fullStamp(at)}>{formatTime(at)}</time>;
   return (
     <span data-quote-skip="" className="float-right ml-2.5 mt-[0.5em] inline-flex items-center gap-1 text-[14px] leading-none text-muted">
       {edited && <span>edited</span>}
-      <time className="text-[13px] tnum" dateTime={at} title={fullStamp(at)}>{formatTime(at)}</time>
+      {!beside && <time className="text-[13px] tnum" dateTime={at} title={fullStamp(at)}>{formatTime(at)}</time>}
       {tick && <span aria-hidden="true" className="-mr-0.5">{tick}</span>}
       {tick && <span className="sr-only">{m.delivery_uncertain ? "Delivery unconfirmed" : deliveryWord(s)}</span>}
     </span>
@@ -538,7 +563,7 @@ function ReplyQuote({ parent, fragment, ctx, onJump, bare }: { parent?: AnyMsg; 
 
 // Under a bubble: what a request asked and how far it got, or (for your
 // latest message, or one with a problem) its delivery in words.
-function Under({ m, ctx, all, who, status, answer, onDetails, onJump, readOnly, handledAbove }: { m: AnyMsg; ctx: Ctx; all: AnyMsg[]; who: Who; status: boolean; answer?: AnyMsg; onDetails: () => void; onJump?: (id: string) => void; readOnly?: boolean; handledAbove?: boolean }) {
+function Under({ m, ctx, all, who, status, answer, left, onDetails, onJump, readOnly, handledAbove }: { m: AnyMsg; ctx: Ctx; all: AnyMsg[]; who: Who; status: boolean; answer?: AnyMsg; left?: boolean; onDetails: () => void; onJump?: (id: string) => void; readOnly?: boolean; handledAbove?: boolean }) {
   const store = useApp();
   const [resolveVersion, setResolveVersion] = useState<string | null>(null);
   const dismiss = useStore(store, () => store.pendingDismiss(m, ctx.dm || ctx.thread));
@@ -548,7 +573,8 @@ function Under({ m, ctx, all, who, status, answer, onDetails, onJump, readOnly, 
   useEffect(() => { if (resolveVersion && !resolveOpen) setResolveVersion(null); }, [resolveVersion, resolveOpen]);
   const failure = sendFailure(m.detail, ctx.overview?.role === "admin") || sendFailure(m.state_text, ctx.overview?.role === "admin");
   if (failure && who.mine && !m.deleted) return <SendFailure m={m} ctx={ctx} failure={failure} onDetails={onDetails} />;
-  const label = exactRequestLabel(m, ctx);
+  const label = requestLabel(m, ctx); // which device and exact agent: Details
+  const right = who.mine && !left;
   const rawDetail = isThreadMsg(m) ? m.detail : m.job_detail || m.detail;
   const detail = localRunningDetail(rawDetail || "", working(m, all, ctx));
   const edit = m.edited && !m.deleted && editOutcome(m.edit_execution);
@@ -556,8 +582,8 @@ function Under({ m, ctx, all, who, status, answer, onDetails, onJump, readOnly, 
     const st = requestState(m, all, ctx);
     const tone = st.tone === "ok" ? "text-ok-ink" : st.tone === "work" ? "text-agent-ink" : st.tone === "wait" ? "text-approval-ink" : st.tone === "bad" ? "text-danger" : "text-muted";
     return (
-      <div className={"mt-1 flex max-w-full flex-col px-1 text-[14px] " + (who.mine ? "items-end text-right" : "items-start")}>
-        {(label || answer && onJump || inlineResolve && !dismiss) && <div className={"flex max-w-full flex-wrap items-center gap-x-3 " + (who.mine ? "justify-end" : "")}>
+      <div className={"mt-1 flex max-w-full flex-col px-1 text-[14px] " + (right ? "items-end text-right" : "items-start")}>
+        {(label || answer && onJump || inlineResolve && !dismiss) && <div className={"flex max-w-full flex-wrap items-center gap-x-3 " + (right ? "justify-end" : "")}>
           {label && <button type="button" onClick={onDetails} className="inline-flex min-h-11 items-center gap-1.5 font-semibold text-text-2 fine-only:min-h-8">
             {m.kind === "task" ? <IconBolt size={14} className="text-agent-ink" /> : <IconMessageQuestion size={14} className="text-agent-ink" />}
             <span>{label}</span>
@@ -609,7 +635,8 @@ function editOutcome(state?: string) {
 function exactRequestLabel(m: AnyMsg, ctx: Ctx) {
   const target = !isThreadMsg(m) ? agentOf(ctx, m.pid) : undefined;
   const duplicateName = target && (ctx.dm?.agents || []).some(a => a.pid !== target.pid && agentLabel(a, ctx) === agentLabel(target, ctx));
-  return requestLabel(m, ctx) + (duplicateName ? " · " + deviceWords(target.host.address, ctx.overview) + " · " + (target.agent_id || target.pid).slice(0, 8) : "");
+  const label = requestLabel(m, ctx);
+  return label + (label && duplicateName ? " · " + deviceWords(target.host.address, ctx.overview) + " · " + (target.agent_id || target.pid).slice(0, 8) : "");
 }
 
 // What the person can do about a message not yet stored for sending. The short
@@ -772,6 +799,11 @@ function askChip(text: string, m: AnyMsg, ctx: Ctx): string {
 
 // ---- mentions ---------------------------------------------------------------------------
 
+// A person's tag reads as a link (Telegram colours every mention so); an
+// agent's and a guest's keep their own chip. Your own is the one solid chip:
+// it must be found at a glance on every bubble (3:1 against it, 4.5:1 inside).
+const tagPerson = "text-agent-ink", tagYou = "rounded-md px-1 py-px bg-agent-ink text-canvas";
+
 function mentionFor(ctx: Ctx): RenderMention {
   return (kind, id, name) => {
     if(kind==='collective')return <CollectiveMention href={id} name={name} ctx={ctx} />;
@@ -788,8 +820,8 @@ function mentionFor(ctx: Ctx): RenderMention {
       if (p) { label = personName(p); self = !!me && p.person === me.person; }
     }
     if (!label) return "@" + name;
-    const look = agent ? "bg-agent-fill/35 text-agent-ink" : guest ? "bg-guest-bg text-guest-ink" : self ? "bg-mine text-mine-ink ring-1 ring-outline/30" : "bg-ink/[.08] text-ink";
-    return <span className={"rounded-md px-1 py-px font-semibold " + look} title={label + (agent ? " · agent" : guest ? " · guest" : "")}>@{label}</span>;
+    const look = self ? tagYou : agent ? "rounded-md px-1 py-px bg-agent-fill/35 text-agent-ink" : guest ? "rounded-md px-1 py-px bg-guest-bg text-guest-ink" : tagPerson;
+    return <span data-tag={self ? "you" : agent ? "agent" : guest ? "guest" : "person"} className={"font-semibold " + look} title={label + (agent ? " · agent" : guest ? " · guest" : "")}>@{label}</span>;
   };
 }
 
@@ -797,8 +829,9 @@ function CollectiveMention({ href, name, ctx }: { href: string; name: string; ct
   const portal = usePortal();
   const [open, setOpen] = useState(false);
   const refs = useMemo(() => parseCollective(href) || [], [href]);
+  const you = refs.some(ref => ref.kind === "person" && ref.id === ctx.overview?.person?.person);
   return <Popover.Root open={open} onOpenChange={setOpen}>
-    <Popover.Trigger aria-label={"Recipients of @" + name} className="rounded-md bg-ink/[.08] px-1 py-px font-semibold text-ink underline decoration-dotted underline-offset-2">@{name}</Popover.Trigger>
+    <Popover.Trigger aria-label={"Recipients of @" + name} data-tag={you ? "you" : "person"} className={"font-semibold underline decoration-dotted underline-offset-2 " + (you ? tagYou : tagPerson)}>@{name}</Popover.Trigger>
     <Popover.Portal container={portal}>
       <Popover.Positioner side="top" sideOffset={6} collisionPadding={12} className="z-50">
         <Popover.Popup className="w-72 max-w-[calc(100vw-24px)] rounded-xl bg-surface p-3 text-ink outline-none stroke shadow-pop">

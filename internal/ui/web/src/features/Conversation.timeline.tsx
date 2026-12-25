@@ -628,8 +628,9 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
       </div>
       {/* WebKit stalls removing this sibling of a long log on scroll. */}
       <button type="button" hidden={!fresh && !far && !hasLater} onClick={down} style={reserve ? { bottom: reserve + 12 } : undefined}
-        className="pop-in absolute bottom-3 left-1/2 z-10 flex h-11 -translate-x-1/2 items-center gap-1.5 rounded-full bg-ink px-4 text-[14px] font-bold text-canvas shadow-pop-sm">
-        <IconArrowDown size={18} />{fresh > 0 ? fresh + " new" : "Latest"}
+        aria-label={fresh > 0 ? fresh + " new" : "Latest"} title={fresh > 0 ? "Go to the new messages" : "Go to the latest message"}
+        className="pop-in absolute bottom-3 right-4 z-10 flex h-11 min-w-11 items-center justify-center gap-1.5 rounded-full bg-surface px-2.5 text-[14px] font-bold text-ink stroke shadow-pop-sm hover:bg-sunken">
+        <IconArrowDown size={20} aria-hidden="true" />{fresh > 0 && <span className="pr-1">{fresh} new</span>}
       </button>
       {footer && <div ref={foot} className="absolute inset-x-3 bottom-3 z-20 mx-auto max-w-md">{footer}</div>}
     </div>
