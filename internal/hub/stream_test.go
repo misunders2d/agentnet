@@ -2,6 +2,7 @@ package hub
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -156,6 +157,8 @@ func pushStreamQuery(t *testing.T, h *Hub, m member, query string, version ...st
 	for _, v := range version {
 		req.Header.Set(protocol.VersionHeader, v)
 	}
+	ctx, hangUp := context.WithCancel(req.Context())
+	req = req.WithContext(ctx)
 	served := make(chan struct{})
 	go func() {
 		defer close(served)
@@ -177,6 +180,7 @@ func pushStreamQuery(t *testing.T, h *Hub, m member, query string, version ...st
 		}
 	}()
 	t.Cleanup(func() {
+		hangUp() // as a client that goes away; an idle stream writes nothing to notice it by
 		pr.Close()
 		go func() {
 			for range events { // let the reader finish
