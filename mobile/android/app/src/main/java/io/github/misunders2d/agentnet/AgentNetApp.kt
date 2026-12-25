@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import io.github.misunders2d.agentnet.core.core.App as CoreApp
 import io.github.misunders2d.agentnet.core.core.Core
 import io.github.misunders2d.agentnet.core.core.Notifier
@@ -85,6 +86,8 @@ class NativeHost(private val application: Application) {
         startConnectionAfterConsent(options, granted, start)
     }
     fun foreground(value: Boolean) { val resumed = value && !foreground; foreground = value; if (value) open(); reconcile(resumed) }
+    // Timing only (core openmarks.go): how long ago is taken before the lane's queue.
+    fun openStep(step: String) { val at = SystemClock.elapsedRealtime(); lane.execute { core?.openStep(step, SystemClock.elapsedRealtime() - at) } }
     fun background(value: Boolean) { background = value; if (value) open(); reconcile() }
     private fun publish(next: HostState) = main.post { state = next; observers.toList().forEach { it(next) } }
     fun open() {
@@ -129,9 +132,10 @@ class NativeHost(private val application: Application) {
             if (foreground || background) core?.networkChanged()
         }
     }
-    private fun reconcile(resumed: Boolean = false) = lane.execute {
+    private fun reconcile(resumed: Boolean = false, at: Long = SystemClock.elapsedRealtime()) = lane.execute {
         val app = core ?: return@execute
         try {
+            if (resumed) app.opened(SystemClock.elapsedRealtime() - at)
             val wanted = foreground || background
             if (wanted) {
                 if (resumed && runningWanted) app.networkChanged()

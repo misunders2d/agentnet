@@ -7,6 +7,11 @@ const coldSubs=new Set([wire.SubHistoryArchive,'history',wire.SubDeviceHistory])
 export const backgroundCopy=r=>!!r&&!r.fresh_live&&(coldSubs.has(r.sub)||stateSubs.has(r.sub));
 export const historyWindow=(store,dev)=>pendingWindow(store,dev,false);
 export const stateWindow=(store,dev)=>pendingWindow(store,dev,true);
+// As the Go client's freshReadWindow: read marks just made here take no room
+// from the other state copies, and are bounded by their own unacknowledged count.
+export const freshReadLimit=1024;
+const freshReadWindow=200;
+export const readWindow=async(store,dev)=>Math.max(0,freshReadWindow-(await store.outboxStates(['queued','waiting','custody'],dev.address)).filter(r=>r.sub===wire.SubReadSync&&r.fresh_live&&r.recipient_fp===dev.fingerprint).length);
 // As the Go client's syncWindowQuery: copies on the wire one by one count
 // against the page window; unpacked archive children against one engine
 // part (HistoryArchivePackEntries), counted on the archive_pending index so

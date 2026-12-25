@@ -1,0 +1,167 @@
+package client
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	"github.com/misunders2d/agentnet/internal/identity"
+	"github.com/misunders2d/agentnet/internal/protocol"
+)
+
+// Marks this device just made go to this person's other devices at once, on
+// the live lane. There a device that was off gets them, newest first, before
+// the older messages they mark, which then arrive already read
+// (apply_read_arrival). As background copies they waited for history work
+// here and behind every message there: read on one laptop, dozens of
+// messages stayed unread on the other for minutes (owner, December 25, 2026).
+//
+// Everything else stays with upkeep on the background lane (syncReadMarks): a
+// newly linked device's backlog, marks another own device sent here (their
+// writer sends them to everyone itself), and what does not fit below.
+const (
+	freshReadLimit  = 16 * protocol.MaxReadRefs // the newest marks one pass looks at
+	freshReadWindow = 200                       // unacknowledged live carriers per device
+)
+
+// freshReads is this process's place in read_marks, whose rows are only ever
+// added. Marks sent already are known by their copies, so forgetting the
+// place at a restart repeats nothing.
+type freshReads struct {
+	due    atomic.Bool
+	posts  backgroundPosts
+	passes atomic.Int64 // passes started (tests: an idle wake starts none)
+	pass   sync.Mutex   // one pass at a time
+
+	mu       sync.Mutex
+	placed   bool
+	after    int64          // rows up to here were looked at
+	received map[int64]bool // later rows that another own device sent
+}
+
+// freshReadRows are the read_marks rows one pass looks at.
+type freshReadRows struct {
+	after    int64
+	received string // JSON array of the rows to leave out
+}
+
+// The rowid range is the whole search: +owner keeps SQLite off the primary
+// key, which would read every mark of this person on each read.
+var freshReadMarksPending = attentionMarksPending + ` AND m.writer=?
+ UNION ALL ` + strings.Replace(plainReadsPending, "r.owner=?", "+r.owner=?", 1) + ` AND r.rowid>? AND r.rowid NOT IN (SELECT value FROM json_each(?))` + readMarksOrder
+
+const freshReadWindowQuery = `SELECT count(*) FROM outbox WHERE state IN ('queued','waiting','custody') AND recipient=? AND recipient_fp=? AND sub='read-sync' AND replication_live=1`
+
+func freshReadWindowFull(q dbq, dev identity.Public) (bool, error) {
+	if revoked, err := revokedDeviceKnown(q, dev.Address, dev.Fingerprint()); err != nil || revoked {
+		return true, err
+	}
+	var n int
+	err := q.QueryRow(freshReadWindowQuery, dev.Address, dev.Fingerprint()).Scan(&n)
+	return n >= freshReadWindow, err
+}
+
+// wasReceived notes a row before its transaction commits, so no pass can see
+// the row without the note.
+func (f *freshReads) wasReceived(row int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.received == nil {
+		f.received = map[int64]bool{}
+	}
+	f.received[row] = true
+}
+
+// rows returns what a pass up to top looks at.
+func (f *freshReads) rows(top int64) (freshReadRows, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.placed || top-f.after > freshReadLimit {
+		f.placed, f.after = true, max(top-freshReadLimit, 0)
+	}
+	skip := []int64{}
+	for row := range f.received {
+		if row > f.after {
+			skip = append(skip, row)
+		}
+	}
+	raw, err := json.Marshal(skip)
+	return freshReadRows{f.after, string(raw)}, err
+}
+
+func (f *freshReads) done(top int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.after = top
+	for row := range f.received {
+		if row <= top {
+			delete(f.received, row)
+		}
+	}
+}
+
+// syncFreshReadMarks queues the marks just made here for every own human
+// device, and reports whether it queued any.
+func (a *Agent) syncFreshReadMarks() (sealed bool, err error) {
+	f := &a.freshReads
+	f.pass.Lock()
+	defer f.pass.Unlock()
+	f.passes.Add(1)
+	var top int64
+	if err := a.store.db.QueryRow(`SELECT coalesce(max(rowid),0) FROM read_marks`).Scan(&top); err != nil {
+		return false, err
+	}
+	rows, err := f.rows(top)
+	if err != nil {
+		return false, err
+	}
+	for more := true; more; {
+		var n int
+		if n, more, err = a.sealReadMarks(&rows); err != nil {
+			return sealed, err
+		}
+		sealed = sealed || n > 0
+	}
+	f.done(top)
+	return sealed, nil
+}
+
+// syncAllReadMarks is upkeep's turn: marks just made here first, so they
+// never take the background lane.
+func (a *Agent) syncAllReadMarks() (bool, error) {
+	sealed, err := a.syncFreshReadMarks()
+	if sealed {
+		a.postOutboxBackground()
+	}
+	if err != nil {
+		return false, err
+	}
+	return a.syncReadMarks()
+}
+
+// wakeFreshReads tells this process's push run, if there is one, that marks
+// were made. The caller also wakes the daemon when that is another process.
+func (a *Agent) wakeFreshReads() {
+	a.freshReads.due.Store(true)
+	a.kickNow()
+}
+
+// postFreshReads runs beside history work and uploads, never behind them. An
+// idle wake finds nothing due and asks the store nothing.
+func (a *Agent) postFreshReads() {
+	if !a.freshReads.due.Swap(false) {
+		return
+	}
+	a.runPosts(&a.freshReads.posts, func(ctx context.Context) {
+		sealed, err := a.syncFreshReadMarks()
+		if err != nil && ctx.Err() == nil {
+			a.Logf("sending read state: %v", err)
+			a.freshReads.due.Store(true) // the next wake
+		}
+		if sealed {
+			a.postOutboxBackground()
+		}
+	})
+}

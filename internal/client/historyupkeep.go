@@ -133,7 +133,7 @@ func (a *Agent) runHistoryUpkeep() bool {
 		fn      func() (bool, error)
 	}{
 		{sources.roots, "copying conversation roots", a.syncRoots},
-		{sources.reads, "copying read state", a.syncReadMarks},
+		{sources.reads, "copying read state", a.syncAllReadMarks},
 		{sources.invitations, "copying invitation views", a.syncInvitations},
 		{sources.titles, "copying topic titles", a.syncTopicTitles},
 		{sources.locations, "copying topic locations", a.syncTopicLocations},

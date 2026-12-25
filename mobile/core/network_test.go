@@ -70,8 +70,34 @@ func TestAppNetworkChangedReconnectsWithoutReplacingHost(t *testing.T) {
 	run := app.session.done
 	app.session.mu.Unlock()
 	before := counted.accepted.Load()
+	var opened []string // the opening timed below, as the device log gets it
+	app.opens.write = func(line string) { opened = append(opened, line) }
+	app.Opened(5)
+	app.OpenStep("page visible", 0)
+	app.OpenStep("anything else "+address, 0)
 	app.NetworkChanged()
 	waitMobile(t, "fresh route TLS connection", func() bool { return counted.accepted.Load() > before && app.session.a.MemberView().Current })
+	page := appClient(t, app)
+	for _, path := range []string{"/api/overview", "/api/dm?id=" + strings.Repeat("a", 64), "/api/workspaces"} {
+		r, e := page.Get(app.Origin() + path)
+		if e != nil {
+			t.Fatal(e)
+		}
+		r.Body.Close()
+	}
+	app.OpenStep("list drawn", 0)
+	app.Opened(0) // the next opening ends this one
+	if len(opened) != 1 || strings.Contains(opened[0], address) || strings.Contains(opened[0], "anything") {
+		t.Fatalf("opening: %q", opened)
+	}
+	at := 0
+	for _, step := range []string{"was online +0", "page visible +", "network renewed +", "list asked +", "list answered +", "chat asked +", "chat answered +", "list drawn +"} {
+		n := strings.Index(opened[0][at:], step)
+		if n < 0 {
+			t.Fatalf("%q missing or out of order: %q", step, opened)
+		}
+		at += n
+	}
 	if e = app.Start(); e != nil {
 		t.Fatal(e)
 	}

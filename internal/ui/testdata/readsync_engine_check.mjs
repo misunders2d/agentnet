@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {Engine,memoryStore} from '../static/engine.mjs';
 import * as wire from '../static/wire.mjs';
+import {backgroundCopy} from '../static/historywindow.mjs';
 let checks=0;const check=(x,m)=>{assert.ok(x,m);checks++;};
 const pubs=new Map(),chains=new Map(),profiles=new Map(),posts=[];
 const json=(v,status=200)=>new Response(v==null?null:JSON.stringify(v),{status});
@@ -111,5 +112,43 @@ await a.markRead([selfID,selfID]);await a.readSyncRun;
 assert((await a.store.get('inbox',selfID)).read,'same-ID self answer inbox marked');
 assert.equal((await a.store.all('kv')).filter(v=>v?.owner===own.person&&v.ref?.lid===selfID).length,1,'same-ID self answer mark unique');
 checks+=9;
+}
+
+// Marks just made here overtake a full background window and history work
+// under way; marks from another own device, and what does not fit, do not.
+{
+const carriers=async()=>(await a.store.outboxSub(wire.SubReadSync));
+const known=new Set((await carriers()).map(r=>r.id)),added=async()=>(await carriers()).filter(r=>!known.has(r.id));
+const message=async()=>{const m={...old,id:wire.newID(),lid:wire.newID(),read:false};await a.store.write([{s:'inbox',k:m.id,v:m}]);return m;};
+const stuck=Array.from({length:50},()=>wire.newID());
+await a.store.write(stuck.map(id=>({s:'outbox',k:id,v:{id,to:p.address,recipient_fp:p.fp,sub:wire.SubTopicSync,state:'custody',at:1,body:'{}'}})));
+let release;const blocked=a.withHistoryProduction(()=>new Promise(r=>{release=r;}));
+const m=await message();await a.markRead([m.id]);await a.freshReadRun;
+let rows=await added();
+check(rows.length===1&&rows[0].fresh_live&&!backgroundCopy(rows[0])&&wire.parseReadSync(rows[0].body).refs[0].lid===m.lid,'a fresh mark passes a full window and running history work');
+await receive(rows[0].envelope,p);
+const late={...old,id:wire.newID(),lid:m.lid,read:false},lateOps=[{s:'inbox',k:late.id,v:late}];await p.applyReadArrivals(lateOps,[]);
+check(lateOps[0].v.read,'the message arriving after its mark is already read');
+const ref=a.attentionRef(m),fact=a.attentionKey(a.me.person,ref);
+await a.store.write([{s:'kv',k:fact,v:{key:fact,owner:a.me.person,ref,state:'unread',rev:1,writer:a.fp}}]);a.sendFreshReads([fact]);await a.freshReadRun; // as markUnread
+rows=(await added()).filter(r=>r.required_cap===wire.CapReadSyncV2);
+check(rows.length===1&&rows[0].fresh_live&&wire.parseReadSync(rows[0].body).marks[0].state==='unread','a mark made unread again is as fast');
+release();await blocked;await a.readSyncRun;
+check((await added()).length===2,'neither mark is sent a second time in the background');
+await a.dispatch('receipt',JSON.stringify({id:rows[0].id,state:'delivered',seq:1e6}));await a.readSyncRun;
+
+await a.store.write(stuck.map(id=>({s:'outbox',k:id,v:undefined})));
+const heard={conv,fingerprint:b.fp,lid:wire.newID()};
+await a.store.write([{s:'kv',k:a.readMarkKey(a.me.person,heard),v:{owner:a.me.person,ref:heard}}]);await a.syncReadMarks();
+rows=(await added()).slice(2);
+check(rows.length===1&&!rows[0].fresh_live&&backgroundCopy(rows[0]),'a mark not made here stays in the background');
+for(const r of rows)known.add(r.id);
+
+const live=Array.from({length:200},()=>wire.newID());
+await a.store.write(live.map(id=>({s:'outbox',k:id,v:{id,to:p.address,recipient_fp:p.fp,sub:wire.SubReadSync,fresh_live:true,state:'custody',at:1,body:'{}'}})));
+for(const id of live)known.add(id);
+const before=new Set((await added()).map(r=>r.id)),over=await message();await a.markRead([over.id]);await a.freshReadRun;await a.readSyncRun;
+rows=(await added()).filter(r=>!before.has(r.id));
+check(rows.length===1&&!rows[0].fresh_live&&wire.parseReadSync(rows[0].body).refs[0].lid===over.lid,'a full live window leaves the mark to the background lane');
 }
 console.log('read sync browser checks',checks);

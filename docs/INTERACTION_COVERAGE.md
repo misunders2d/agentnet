@@ -9072,3 +9072,29 @@ view at 1502×910 and 941×1026. Selecting the 50th cell reacted exactly
 once or inserted without sending, according to which picker was open.
 Pulp inherits the picker. Classic has a separate full list in the gallery.
 WebView2, Android, physical devices and the full 10× matrix remain unverified.
+
+## Read on one device, unread on the next — unreleased, December 25, 2026
+
+Owner: everything read on one laptop, dozens still unread on the other for
+minutes; and on the phone a notified message missing for about 20 seconds.
+
+| Path | Counterpart (TDLib 03220f6b) | AgentNet now |
+|---|---|---|
+| Sending a read | `MessagesManager.cpp:17907-17948` `read_history_on_server`: sent at once, or after `MIN_READ_HISTORY_DELAY` while the chat is open and older than its last message | marks just made leave at once on the live lane (`readsyncfresh.go`, `engine.mjs` `sendFreshReads`), beside history work, not behind it; no added delay |
+| Catching up | `UpdatesManager.cpp:2031`, `:2946`: a difference applies `updateReadHistoryInbox` before its new messages | the relay's live lane hands a returning device the newest first, so the marks land before the older messages they mark, which arrive already read (`apply_read_arrival`) |
+
+Adapted: Telegram's server keeps one read position per chat; here each mark is
+an encrypted copy to each own device. So the live ones are bounded (the newest
+1024 marks a pass, 200 unacknowledged carriers per device); marks received from
+another own device, a new device's backlog and what does not fit stay on the
+background lane. `TestReadMarksOvertakeBackgroundCopies`,
+`TestFreshReadMarksBounded` and `readsync_engine_check.mjs` cover both clients.
+With the background lane held full, a read reached the relay in 28–131 ms in
+six parallel runs on the laptop. The two real laptops are not yet checked.
+
+A history part that failed to import also no longer holds back the parts after
+it (`TestHistoryArchiveFailingPartDoesNotBlockLater`); it is tried again at the
+next connection or arrival. Whether this is what held up the phone is unproven.
+
+The phone's 20 seconds are not fixed: `mobile/core/openmarks.go` times each
+opening by step names alone, so the next occurrence says which step took them.

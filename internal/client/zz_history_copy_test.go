@@ -248,6 +248,13 @@ func TestHistoryArchivePartResumesMidBatchWithoutDuplicates(t *testing.T) {
 	if _, err := phone.store.db.Exec(`DROP TRIGGER test_crash_mid_batch`); err != nil {
 		t.Fatal(err)
 	}
+	// The failed part waits for the next wake, which looks at it again.
+	if more, err := phone.archiveImportStep(tctx(t)); err != nil || more {
+		t.Fatalf("a failed part ran again without a wake: %v %v", more, err)
+	}
+	if err := phone.store.resetArchiveErrors(tctx(t), true); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := phone.archiveImportStep(tctx(t)); err != nil {
 		t.Fatal(err)
 	}

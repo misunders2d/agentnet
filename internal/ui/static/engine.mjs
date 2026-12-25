@@ -19,7 +19,7 @@ import { contributionPreview, contributionApply, contributionRecheck } from "./h
 import {deviceHistory,deviceHistoryDirection,deviceHistoryPeer,directHistoryRow} from "./devicehistory.mjs";
 import {directTopics} from "./directtopics.mjs";
 import {topicTransfers} from "./topictransfer.mjs";
-import { backgroundCopy, historyWindow, stateWindow } from "./historywindow.mjs";
+import { backgroundCopy, freshReadLimit, historyWindow, readWindow, stateWindow } from "./historywindow.mjs";
 import { archiveCompression, historyArchive } from "./historyarchive.mjs";
 import { Decrypter, Encrypter } from "./vendor/age.mjs";
 import { openDB } from "./vendor/idb.mjs"; // idb: promises over IndexedDB (webvendor, pinned)
@@ -1307,6 +1307,7 @@ export class Engine {
     this.fetching = new Map(); // "ct/" + blob id -> the one fetch of it under way
     this.erased = new Set(); // erased turn names (conv|key|lid), as the erased store holds them
     this.burst = { told: -Infinity, timer: null }; // arrivals told to the page (changed)
+    this.freshReads = new Set(); this.freshReadsSending = new Set(); // read marks just made here (sendFreshReads)
     this.keepQueue = []; this.keepScan = false; // received files to keep here (keepFiles)
     this.retractionCache = null; // { mark, rows }: the retractions held, as of the store's retractionMark
   }
@@ -2600,8 +2601,49 @@ export class Engine {
   }
   syncReadMarks() {
     this.readSyncAgain=true;
-    if(!this.readSyncRun)this.readSyncRun=(async()=>{let conflicts=0;do{this.readSyncAgain=false;try{await this.syncReadPages();conflicts=0;}catch(e){if(e instanceof StoreConflict&&conflicts++<3)this.readSyncAgain=true;else throw e;}}while(this.readSyncAgain);})().finally(()=>{this.readSyncRun=null;});
+    if(!this.readSyncRun)this.readSyncRun=(async()=>{let conflicts=0;do{this.readSyncAgain=false;await this.freshReadRun;try{await this.syncReadPages();conflicts=0;}catch(e){if(e instanceof StoreConflict&&conflicts++<3)this.readSyncAgain=true;else throw e;}}while(this.readSyncAgain);})().finally(()=>{this.readSyncRun=null;});
     return this.readSyncRun;
+  }
+  // Marks this page just made go to this person's other devices at once, on the
+  // live lane, never behind history work here or older messages there (the Go
+  // client's readsyncfresh.go). A failure or a full window leaves them to
+  // syncReadMarks, which sends every other mark on the background lane.
+  sendFreshReads(keys) {
+    if(!keys.length)return;
+    for(const k of keys)this.freshReads.add(k);
+    this.freshReadRun=(this.freshReadRun||Promise.resolve()).then(async()=>{
+      const all=[...this.freshReads],batch=all.slice(-freshReadLimit);if(!all.length)return;
+      this.freshReads.clear();for(const k of all)this.freshReadsSending.add(k);
+      try{for(let n=0;n<batch.length;n+=64)for(let tries=0;;tries++)try{await this.sendFreshReadBatch(batch.slice(n,n+64));break;}catch(e){if(!(e instanceof StoreConflict)||tries>=3)throw e;}}
+      catch{ /* syncReadMarks sends what is left */ }
+      finally{this.freshReadsSending.clear();}
+    });
+  }
+  async sendFreshReadBatch(keys) {
+    const checks=[],ops=[],own=await this.groupRead(checks,"kv","person"),human=own?.human_keys||[];
+    if(own?.state!=="self"||!human.includes(this.fp))return;
+    const refs=[],facts=[];
+    for(const k of keys){const v=await this.groupRead(checks,"kv",k);if(v?.owner!==own.person)continue;if(v.state)facts.push(v);else refs.push(v);}
+    for(const dev of own.devices) {
+      if(dev.address===this.address||!human.includes(dev.fingerprint)||!await this.recipientAvailable(dev,checks))continue;
+      let room=await readWindow(this.store,dev);
+      const carry=async(body,cap,extra)=>{
+        const r=wire.parseReadSync(JSON.stringify(body));
+        try{await this.readSyncAuthority(r,this.address,this.fp,dev.address,dev.fingerprint,checks);}catch{return null;}
+        const row=await this.readCarrier(dev,JSON.stringify(body),cap,{fresh_live:true,read_owner:own.person,...extra});
+        ops.push({s:"outbox",k:row.id,v:row});room--;return row;
+      };
+      if(refs.length&&room>0)await carry({v:1,person:own.person,roster:own.hash,refs:refs.map(m=>m.ref)},wire.CapReadSync,{read_refs:refs.map(m=>this.readMarkKey(own.person,m.ref))});
+      if(!facts.length||room<=0)continue;
+      const row=await carry({v:2,person:own.person,roster:own.hash,refs:[],marks:facts.map(f=>({...f.ref,state:f.state,rev:f.rev,writer:f.writer}))},wire.CapReadSyncV2);
+      if(row)for(const f of facts){const k=this.attentionCopyKey(own.person,dev.fingerprint,f.ref);await this.groupRead(checks,"kv",k);ops.push({s:"kv",k,v:{key:k,rev:f.rev,writer:f.writer,state:f.state,id:row.id}});}
+    }
+    if(!ops.length)return;
+    await this.store.write(ops,checks);this.changed();if(this.connected)this.queueOutbox();
+  }
+  async readCarrier(dev,body,cap,extra) {
+    const id=wire.newID(),at=this.now(),envelope=await wire.seal({v:wire.Version2,id,from:this.address,to:dev.address,ts:Math.floor(at/1000),kind:"message",sub:wire.SubReadSync,replica:true,body},this.keys,await wire.parsePublic(JSON.parse(dev.json)));
+    return {id,to:dev.address,recipient_fp:dev.fingerprint,required_cap:cap,sub:wire.SubReadSync,body,envelope,at,state:"queued",aside:true,...extra};
   }
   async syncReadPages() { return this.withHistoryProduction(()=>this.syncReadPagesUnpaced()); }
   async syncReadPagesUnpaced() {
@@ -2619,7 +2661,9 @@ export class Engine {
         }
         recovery.push({s:"kv",k:recoveryKey,v:{done:true}});await this.store.write(recovery,recoveryChecks);
       }
-      const marks=await this.store.prefix("kv","read-mark/"+own.person+"/"),saved=await this.store.outboxSub(wire.SubReadSync),ops=[],checks=[];let more=false;
+      // What sendFreshReads is still sending is left out: it is on its way.
+      const held=new Set([...this.freshReads,...this.freshReadsSending]);
+      const marks=(await this.store.prefix("kv","read-mark/"+own.person+"/")).filter(m=>!held.has(this.readMarkKey(own.person,m.ref))),saved=await this.store.outboxSub(wire.SubReadSync),ops=[],checks=[];let more=false;
       // A single O(mark count + outbox references) pass, never one scan per mark.
       // Quarantine retains the same ciphertext for recovery, not another batch.
       const present=new Set();for(const o of saved)if(o.sub===wire.SubReadSync&&o.read_owner===own.person&&["queued","waiting","custody","delivered","quarantined"].includes(o.state))for(const key of o.read_refs||[])present.add(o.recipient_fp+"|"+key);
@@ -2630,11 +2674,11 @@ export class Engine {
         const refs=marks.filter(m=>!present.has(dev.fingerprint+"|"+this.readMarkKey(own.person,m.ref))).slice(0,64).map(m=>m.ref);if(!refs.length)continue;
         const body=JSON.stringify({v:1,person:own.person,roster:own.hash,refs}),r=wire.parseReadSync(body);
         try{await this.readSyncAuthority(r,this.address,this.fp,dev.address,dev.fingerprint,checks);}catch(e){continue;}
-        const id=wire.newID(),at=this.now(),envelope=await wire.seal({v:wire.Version2,id,from:this.address,to:dev.address,ts:Math.floor(at/1000),kind:"message",sub:wire.SubReadSync,replica:true,body},this.keys,await wire.parsePublic(JSON.parse(dev.json)));
-        ops.push({s:"outbox",k:id,v:{id,to:dev.address,recipient_fp:dev.fingerprint,required_cap:wire.CapReadSync,sub:wire.SubReadSync,body,envelope,at,state:"queued",aside:true,read_owner:own.person,read_refs:refs.map(ref=>this.readMarkKey(own.person,ref))}});
+        const row=await this.readCarrier(dev,body,wire.CapReadSync,{read_owner:own.person,read_refs:refs.map(ref=>this.readMarkKey(own.person,ref))});
+        ops.push({s:"outbox",k:row.id,v:row});
         if(refs.length===64)more=true;if(ops.length===historyPage)break;
       }
-      const attention=await this.attentionSyncOps(own,checks,saved);ops.push(...attention.ops);more ||= attention.more;
+      const attention=await this.attentionSyncOps(own,checks,saved,held);ops.push(...attention.ops);more ||= attention.more;
       if(!ops.length)return;
       await this.store.write(ops,checks);this.changed();if(this.connected)this.queueOutbox();
       if(!more && ops.length<historyPage)return;
@@ -2708,8 +2752,8 @@ export class Engine {
     if(mark)return mark.state==="unread"?{unread:true,attention:{rev:mark.rev,writer:mark.writer}}:{unread:false};
     return {unread:!out&&!m.read};
   }
-  async attentionSyncOps(own,checks,saved) {
-    const latest=await this.store.prefix("kv","attention/"+own.person+"/"),ops=[],checked=new Set(checks.filter(c=>c.s==="kv").map(c=>c.k));let more=false;
+  async attentionSyncOps(own,checks,saved,held) {
+    const latest=(await this.store.prefix("kv","attention/"+own.person+"/")).filter(f=>!held.has(f.key)),ops=[],checked=new Set(checks.filter(c=>c.s==="kv").map(c=>c.k));let more=false;
     if(!latest.length)return {ops,more};
     await this.groupRead(checks,"kv","person");
     for(const dev of own.devices){
@@ -2728,8 +2772,8 @@ export class Engine {
       if(!marks.length)continue;
       const body=JSON.stringify({v:2,person:own.person,roster:own.hash,refs:[],marks}),r=wire.parseReadSync(body);
       try{await this.readSyncAuthority(r,this.address,this.fp,dev.address,dev.fingerprint,checks);}catch{continue;}
-      const id=wire.newID(),at=this.now(),envelope=await wire.seal({v:wire.Version2,id,from:this.address,to:dev.address,ts:Math.floor(at/1000),kind:"message",sub:wire.SubReadSync,replica:true,body},this.keys,await wire.parsePublic(JSON.parse(dev.json)));
-      ops.push({s:"outbox",k:id,v:{id,to:dev.address,recipient_fp:dev.fingerprint,required_cap:wire.CapReadSyncV2,sub:wire.SubReadSync,body,envelope,at,state:"queued",aside:true,read_owner:own.person}});
+      const row=await this.readCarrier(dev,body,wire.CapReadSyncV2,{read_owner:own.person}),id=row.id;
+      ops.push({s:"outbox",k:id,v:row});
       for(const mark of marks){const k=this.attentionCopyKey(own.person,dev.fingerprint,mark);ops.push({s:"kv",k,v:{key:k,rev:mark.rev,writer:mark.writer,state:mark.state,id}});}
     }
     return {ops,more};
@@ -10284,7 +10328,7 @@ export class Engine {
       if(row?.sub===wire.SubHistoryArchive&&ops.length>1){this.archiveReceiptRun=this.archives().receipt({...row,state:r.state});this.archiveReceiptRun.catch(()=>{});}
       if(row&&backgroundCopy(row)&&ops.length>1){
         this.runHistory().catch(()=>{});this.syncRoots().catch(()=>{});this.syncReadMarks().catch(()=>{});this.syncTopicTitles().catch(()=>{});this.syncInvitations().catch(()=>{});
-      }
+      } else if(row?.sub===wire.SubReadSync&&ops.length>1)this.syncReadMarks().catch(()=>{}); // room for what waited behind it
     } else if (event === "message") {
       await this.receiveStreamMessage(data);
     } else if (event === "signal") {
@@ -15484,7 +15528,7 @@ export class Engine {
         if(!await this.groupRead(checks,"kv",k))ops.push({s:"kv",k,v:{owner:own.person,ref:legacy}});}
       }
     }
-    try{if(ops.length){await this.store.write(ops,checks);this.changed();}}catch(e){if(e instanceof StoreConflict){if(Object.keys(attention).length&&attempt>=3)return this.markRead(ids);return this.markRead(ids,attention,attempt+1);}throw e;}
+    try{if(ops.length){await this.store.write(ops,checks);this.sendFreshReads(ops.filter(o=>o.s==="kv").map(o=>o.k));this.changed();}}catch(e){if(e instanceof StoreConflict){if(Object.keys(attention).length&&attempt>=3)return this.markRead(ids);return this.markRead(ids,attention,attempt+1);}throw e;}
     this.syncReadMarks().catch(()=>{});
   }
 
@@ -15529,7 +15573,7 @@ export class Engine {
       ops.push({s:"kv",k,v:{key:k,owner:own.person,ref,state:"unread",rev:(old?.rev||0)+1,writer:this.fp}});
     }
     try{await this.store.write(ops,checks);}catch(e){if(e instanceof StoreConflict)throw Error("Selected messages changed; review the exact selection again.");throw e;}
-    this.changed();this.syncReadMarks().catch(()=>{});
+    this.sendFreshReads(ops.map(o=>o.k));this.changed();this.syncReadMarks().catch(()=>{});
   }
 
   // refreshDM asks once, when a DM is opened, about messages the server
