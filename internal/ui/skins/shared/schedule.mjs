@@ -9,7 +9,6 @@ const statusOf=row=>scheduleStanding(row).label||states[row.state]||'Unavailable
 const noteOf=row=>row.state==='needs_review'?reviewReason(row):scheduleStanding(row).detail||row.state==='sent'&&row.detail||'';
 // The host's own safe words for why it stopped (MEL-908); older rows have none.
 const reviewReason=row=>typeof row.detail==='string'&&row.detail?row.detail:'The chat, audience or attachments need review before sending.';
-const androidFiles='Scheduling attachments is unavailable on Android until its file bridge is qualified.';
 const zone=()=>Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
 const freezeAudience=a=>Object.freeze({...a,persons:Object.freeze([...(a.persons||[])]),pids:Object.freeze([...(a.pids||[])])});
 const defaultAudience=a=>[...(a.persons||[]).map(id=>'Verified participant ('+id.slice(0,8)+')'),...(a.pids||[]).map(id=>'Invited participant ('+id.slice(0,8)+')')].join(', ')||'No recipients';
@@ -44,7 +43,7 @@ export function mountSchedule({root,host,owner,context,capture,getDraft,setDraft
   const active=()=>!dead&&bound()&&root.isConnected&&isCurrent();
   const viewing=(version=epoch)=>active()&&!!pane&&version===epoch&&(inOutbox||context().conv===conv)&&dialog.isConnected;
   const block=()=>Object.values(ledger.snapshot()).some(s=>!!s.attempt&&(s.status==='saving'||s.status==='uncertain'));
-  const eligibility=()=>{const c=context();return scheduleReason({...c,fileReason:c.fileReason||(host.platform==='android'&&c.conv&&getDraft(c.conv)?.files?.length?androidFiles:'')});};
+  const eligibility=()=>scheduleReason(context());
   const slot=()=>ledger.snapshot()[conv];
   const api={
     stage:file=>{if(!active())throw Error('The view changed. Your draft is kept.');return host.stage(file);},
@@ -149,7 +148,6 @@ export function mountSchedule({root,host,owner,context,capture,getDraft,setDraft
   }
   async function save(attempt){
     if(!viewing()||busy||eligibility())return;
-    if(host.platform==='android'&&attempt.files.length){notice=androidFiles;paint();return;}
     const chat=conv,version=epoch;busy=true;notice='';
     try{ledger.begin(chat,attempt);}catch{busy=false;notice='Resolve the original unconfirmed save before starting another schedule.';paint();return;}
     try{
@@ -216,7 +214,7 @@ export function mountSchedule({root,host,owner,context,capture,getDraft,setDraft
     box.append(para(s.note||''));if(!s.durable)box.append(para('This unconfirmed save won’t be remembered if the page reloads. Keep AgentNet open until you resolve it.','status'));
     if(s.status==='confirmed')box.append(para('Reopen the creating skin to apply its confirmed draft clear. Your draft here is kept.'));
     else{
-      if(s.attempt){const fileBlocked=host.platform==='android'&&s.attempt.files.length;if(fileBlocked)box.append(para(androidFiles));box.append(button('Retry same save',()=>void save(s.attempt),busy||s.status==='saving'||!!eligibility()||!!fileBlocked));}
+      if(s.attempt)box.append(button('Retry same save',()=>void save(s.attempt),busy||s.status==='saving'||!!eligibility()));
       if(s.status!=='refused')box.append(button('Check saved state',()=>void lookup(s),busy||s.status==='saving'));
       box.append(button('Forget…',()=>{forgetting=true;paint();},busy||s.status==='saving'));
     }

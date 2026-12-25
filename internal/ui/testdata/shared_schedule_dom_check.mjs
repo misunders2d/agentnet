@@ -194,7 +194,7 @@ try{
   f.stop();checks++;
  }
  {
-  const f=fixture({platform:'android'});assert(!f.button('Schedule…').disabled);assert(words(f.root).includes('Android'));await f.click('Schedule…');assert(f.button('Schedule message').disabled);assert.equal(count(f,'/api/schedule/create'),0);f.stop();checks++;
+  const f=fixture({platform:'android'});assert(!f.button('Schedule…').disabled);await f.click('Schedule…');await f.click('Save schedule');assert.deepEqual(f.stages,[f.file],'the phone gives its file along');assert.equal(count(f,'/api/schedule/create'),1);f.stop();checks++;
   const text=fixture({platform:'android',noFiles:true});await text.click('Schedule…');assert(words(text.root).includes('Messages saved to the server go out on time, even if your devices are off.'));text.stop();checks++;
   const browser=fixture({platform:'browser',noFiles:true});await browser.click('Schedule…');assert(words(browser.root).includes('Messages saved to the server go out on time, even if your devices are off.'));await browser.click('Scheduled messages');assert.equal(count(browser,'/api/schedules?'),1);await browser.click('Schedule message');assert.equal(count(browser,'/api/schedule/audience?'),2);browser.stop();checks++;
  }
@@ -203,13 +203,12 @@ try{
   const empty=fixture({noFiles:true});empty.drafts.set(conv,{text:'  ',files:[]});await empty.click('Schedule…');assert.equal(count(empty,'/api/schedules?'),1);assert.equal(count(empty,'/api/schedule/audience?'),0);assert.equal(empty.captures,0);assert(!empty.button('Schedule message').disabled);empty.stop();checks++;
   const attached=fixture();attached.drafts.set(conv,{...attached.original,text:''});await attached.click('Schedule…');assert.equal(count(attached,'/api/schedule/audience?'),1);assert.equal(count(attached,'/api/schedules?'),0);assert.equal(attached.captures,1);attached.stop();checks++;
  }
- // A foreign in-memory attachment intent is also unavailable on Android even
- // when this skin's current draft is text-only (the original Files are retained).
+ // On Android too, another skin's save with a file is retried with that file.
  {
   const state={},host={platform:'android',workspace:{id:'android-original',handle:'h'},workspaces:{state:()=>state}},file=new File(['original'],'original.txt');
   const attempt=captureSchedule('d'.repeat(32),conv,'old file',{text:'old file',files:[{key:'original',name:file.name,size:file.size,file}]},new Date(Date.now()+3600000).toISOString(),'UTC',{persons:[],pids:[]});
   const ledger=scheduleSaves(host,()=>{},'foreign.skin');ledger.begin(conv,attempt);ledger.settle(conv,attempt.payload.id,'uncertain');ledger.dispose();
-  const f=fixture({host,state,noFiles:true});await f.click('Schedule message');assert(f.button('Retry same save').disabled);assert(words(f.root).includes('file bridge is qualified'));assert.equal(f.stages.length,0);assert.equal(count(f,'/api/schedule/create'),0);assert.equal(f.controller.blocking,true);f.stop();checks++;
+  const f=fixture({host,state,noFiles:true});await f.click('Schedule message');assert(!f.button('Retry same save').disabled);await f.click('Retry same save');assert.equal(f.stages.length,1);assert.equal(f.stages[0],file);assert.equal(count(f,'/api/schedule/create'),1);assert.equal(f.controller.blocking,false);f.stop();checks++;
  }
  // Existing cold token makes no request, permits self-reload, but blocks new ID.
  for(const found of [false,true]){
