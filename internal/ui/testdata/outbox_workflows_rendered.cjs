@@ -128,7 +128,10 @@ function prepare({gone, files, offline, marked, titled, group, human, now, moved
       assert.doesNotMatch(await t.outbox.innerText(), /Words that must not show/); assert.equal(await history.getByText('Deleted message', {exact:true}).count(), 1, 'the host names one deletion');
       assert.equal(await history.getByRole('listitem').filter({hasText:'Deleted message'}).getByRole('button').count(), 0, 'a deletion offers nothing to open');
       const row = history.getByRole('listitem').first(); assert.match(await row.innerText(), /^Message from Briar/, 'no words prove no deletion');
-      await page.evaluate(() => fixture.hold('/api/dm?')); await t.feedback(row.getByRole('button'), t.opening); await page.evaluate(() => fixture.release());
+      await page.evaluate(() => fixture.hold('/api/dm?')); await t.feedback(row.getByRole('button'), t.opening);
+      // A slow answer: the chat read before has left the page and is drawn anew
+      // beside the list. Its message field must not take the cursor from the row.
+      await page.locator('[data-swap="pane"] > [data-swap-side="leaving"]').waitFor({state:'detached'}); await page.evaluate(() => fixture.release());
       const notice = page.getByRole('status').filter({hasText:'That message was deleted.'}); await notice.waitFor();
       history = t.outbox.locator('[data-reminder-history]'); await history.waitFor(); assert.equal(await history.evaluate(e => e.open), true, 'its list is unfolded again');
       const back = history.getByRole('listitem').first(); assert.match(await back.innerText(), /^Deleted message/);
