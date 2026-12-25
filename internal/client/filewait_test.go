@@ -68,11 +68,22 @@ func TestBigReceivedFilesWaitForATap(t *testing.T) {
 		}
 	}
 
+	// The relay sends half and the rest only after the first look, so however
+	// fast the download is, progress is seen before the end.
+	base, looked, half := w.bob.hub.http.Transport, make(chan struct{}), files()[0].ctSize/2
+	w.bob.hub.http.Transport = storageTransport(func(r *http.Request) (*http.Response, error) {
+		res, err := base.RoundTrip(r)
+		if err == nil && strings.HasPrefix(r.URL.Path, "/v1/blobs/") {
+			res.Body = &heldBody{ReadCloser: res.Body, left: half, until: looked, stop: r.Context().Done()}
+		}
+		return res, err
+	})
 	p, err := w.bob.FetchFile("in", sent.ID, 0)
 	if err != nil || p.Total != files()[0].ctSize || p.Done {
 		t.Fatal("fetch did not start", p, err)
 	}
 	var steps int
+	p.Have = 0 // some may have arrived already
 	for !p.Done {
 		if p.Error != "" {
 			t.Fatal(p.Error)
@@ -84,7 +95,9 @@ func TestBigReceivedFilesWaitForATap(t *testing.T) {
 		if !p.Done && p.Have <= after {
 			t.Fatal("progress answered without moving", after, p)
 		}
-		steps++
+		if steps++; steps == 1 {
+			close(looked)
+		}
 	}
 	if steps < 2 || p.Have != p.Total {
 		t.Fatal("progress reported", steps, "steps, ending at", p)
@@ -98,7 +111,6 @@ func TestBigReceivedFilesWaitForATap(t *testing.T) {
 	}
 
 	// An admin's cleanup removed the other one from the relay.
-	base := w.bob.hub.http.Transport
 	w.bob.hub.http.Transport = storageTransport(func(r *http.Request) (*http.Response, error) {
 		if strings.HasPrefix(r.URL.Path, "/v1/blobs/") {
 			return &http.Response{StatusCode: http.StatusNotFound, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{"error":"unknown attachment"}`)), Request: r}, nil
@@ -118,6 +130,26 @@ func TestBigReceivedFilesWaitForATap(t *testing.T) {
 	if _, _, err = w.bob.OpenAttachment(tctx(t), sent.ID, 1); !errors.Is(err, errFileGone) || retryable(err) {
 		t.Fatal("removed file opens as a transient failure", err)
 	}
+}
+
+// heldBody gives left bytes, and the rest once until is closed.
+type heldBody struct {
+	io.ReadCloser
+	left        int64
+	until, stop <-chan struct{}
+}
+
+func (b *heldBody) Read(p []byte) (int, error) {
+	if b.left <= 0 {
+		select {
+		case <-b.until:
+		case <-b.stop:
+		}
+		return b.ReadCloser.Read(p)
+	}
+	n, err := b.ReadCloser.Read(p[:min(int64(len(p)), b.left)])
+	b.left -= int64(n)
+	return n, err
 }
 
 // The relay's refusal of a file is stored where no chat's mark looks, so it
