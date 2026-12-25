@@ -896,87 +896,101 @@ func (a *Agent) syncContinuityGroups(ctx context.Context, only string) error {
 			release()
 		}
 	}()
+	// One group that cannot be brought up to date never holds up the others.
+	var failed []error
 	for _, conv := range convs {
-		var raw []byte
-		if e = a.store.db.QueryRow(`SELECT payload FROM group_context WHERE conv=?`, conv).Scan(&raw); errors.Is(e, sql.ErrNoRows) {
-			continue
-		} else if e != nil {
-			return e
+		if e := a.syncContinuityGroup(ctx, conv, token, recovered, &release); e != nil {
+			if ctx.Err() != nil {
+				return e
+			}
+			failed = append(failed, e)
 		}
-		sum := sha256.Sum256(raw)
-		key := token + "/" + hex.EncodeToString(sum[:])
-		if done, _ := a.groupsSynced.Load(conv); done == key {
-			continue
-		}
-		var packet GroupContext
-		if e = json.Unmarshal(raw, &packet); e != nil {
-			return e
-		}
-		if e = groupTurnCheck(a.store.db, packet, a.Address, a.Self().Fingerprint()); e != nil {
-			continue
-		}
-		members, e := logicalGroupMembers(a.store, packet)
+	}
+	return errors.Join(failed...)
+}
+
+// syncContinuityGroup does one group's part of syncContinuityGroups, taking
+// the spool lock into release once it makes a copy.
+func (a *Agent) syncContinuityGroup(ctx context.Context, conv, token string, recovered map[string]bool, release *func()) error {
+	var raw []byte
+	if e := a.store.db.QueryRow(`SELECT payload FROM group_context WHERE conv=?`, conv).Scan(&raw); errors.Is(e, sql.ErrNoRows) {
+		return nil
+	} else if e != nil {
+		return e
+	}
+	sum := sha256.Sum256(raw)
+	key := token + "/" + hex.EncodeToString(sum[:])
+	if done, _ := a.groupsSynced.Load(conv); done == key {
+		return nil
+	}
+	var packet GroupContext
+	if e := json.Unmarshal(raw, &packet); e != nil {
+		return e
+	}
+	if e := groupTurnCheck(a.store.db, packet, a.Address, a.Self().Fingerprint()); e != nil {
+		return nil
+	}
+	members, e := logicalGroupMembers(a.store, packet)
+	if e != nil {
+		return e
+	}
+	payloads, e := groupDeliveryPayloads(a.store.db, packet)
+	if e != nil {
+		return e
+	}
+	for _, m := range members {
+		p, ok, e := messagingPersonIn(a.store, m.Person)
 		if e != nil {
 			return e
 		}
-		payloads, e := groupDeliveryPayloads(a.store.db, packet)
-		if e != nil {
-			return e
+		if !ok || !recovered[p.roster.Person] {
+			continue
 		}
-		for _, m := range members {
-			p, ok, e := messagingPersonIn(a.store, m.Person)
+		for _, dev := range p.roster.Devices {
+			if dev.Address == a.Address {
+				continue
+			}
+			present, e := a.groupHistoryBatchPresent(a.store.db, dev, packet, payloads)
 			if e != nil {
 				return e
 			}
-			if !ok || !recovered[p.roster.Person] {
+			if present {
 				continue
 			}
-			for _, dev := range p.roster.Devices {
-				if dev.Address == a.Address {
-					continue
+			if *release == nil {
+				if *release, e = lockfile.Wait(a.spoolLockPath()); e != nil {
+					return e
 				}
-				present, e := a.groupHistoryBatchPresent(a.store.db, dev, packet, payloads)
+			}
+			copies, e := a.groupDeliveryTo(ctx, packet, payloads, dev)
+			if e != nil {
+				return e
+			}
+			e = a.store.addConvOutbox(copies, envelope.Inner{}, func(tx *sql.Tx, _ string) error {
+				if e := groupTurnCheck(tx, packet, a.Address, a.Self().Fingerprint()); e != nil {
+					return e
+				}
+				if e := groupTurnCheck(tx, packet, dev.Address, dev.Fingerprint()); e != nil {
+					return e
+				}
+				present, e := a.groupHistoryBatchPresent(tx, dev, packet, payloads)
 				if e != nil {
 					return e
 				}
 				if present {
-					continue
+					return errGroupPublished
 				}
-				if release == nil {
-					if release, e = lockfile.Wait(a.spoolLockPath()); e != nil {
-						return e
-					}
-				}
-				copies, e := a.groupDeliveryTo(ctx, packet, payloads, dev)
-				if e != nil {
+				return nil
+			}, "")
+			if e != nil {
+				a.releaseGroupCopies(copies)
+				if !errors.Is(e, errGroupPublished) {
 					return e
-				}
-				e = a.store.addConvOutbox(copies, envelope.Inner{}, func(tx *sql.Tx, _ string) error {
-					if e := groupTurnCheck(tx, packet, a.Address, a.Self().Fingerprint()); e != nil {
-						return e
-					}
-					if e := groupTurnCheck(tx, packet, dev.Address, dev.Fingerprint()); e != nil {
-						return e
-					}
-					present, e := a.groupHistoryBatchPresent(tx, dev, packet, payloads)
-					if e != nil {
-						return e
-					}
-					if present {
-						return errGroupPublished
-					}
-					return nil
-				}, "")
-				if e != nil {
-					a.releaseGroupCopies(copies)
-					if !errors.Is(e, errGroupPublished) {
-						return e
-					}
 				}
 			}
 		}
-		a.groupsSynced.Store(conv, key)
 	}
+	a.groupsSynced.Store(conv, key)
 	return nil
 }
 

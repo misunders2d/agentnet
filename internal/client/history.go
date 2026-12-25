@@ -893,12 +893,9 @@ func (a *Agent) groupHistoryBatchPresent(q dbq, dev identity.Public, packet Grou
 		if json.Unmarshal([]byte(raw), &env) != nil || env.V != envelope.Version2 || env.From != a.Address || env.To != dev.Address || env.Kind != envelope.KindMessage || len(env.Blobs) != 1 || env.VerifySig(a.Self().SignKey) != nil {
 			continue
 		}
-		for i, p := range payloads {
-			if !seen[i] && sub == p.sub && requiredCap == wantCaps[i] && descriptor.Seq == p.descriptor.Seq && descriptor.Hash == p.descriptor.Hash {
-				seen[i] = true
-				remaining--
-			}
-		}
+		// Pages of one context share a descriptor: each needs its own copy.
+		seen[match] = true
+		remaining--
 		if remaining == 0 {
 			return true, nil
 		}
