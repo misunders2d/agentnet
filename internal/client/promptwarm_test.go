@@ -54,8 +54,7 @@ func watchRoomScans(a *Agent) *roomScans {
 	s := traceRoomScans(a)
 	// Only a prompt's preparation: from the worker's selection to its
 	// context being ready.
-	logf := a.Logf
-	a.Logf = func(format string, args ...any) {
+	onLog(a, func(format string, args ...any) {
 		line := fmt.Sprintf(format, args...)
 		switch {
 		case strings.Contains(line, ": worker selected:"):
@@ -63,8 +62,7 @@ func watchRoomScans(a *Agent) *roomScans {
 		case strings.Contains(line, ": context ready:"):
 			s.armed.Store(false)
 		}
-		logf(format, args...)
-	}
+	})
 	return s
 }
 

@@ -22,13 +22,13 @@ import { focusComposer } from "./Composer.focus";
 import { MessageView } from "./Message";
 import { PictureLayout } from "./Message.files";
 import { MessageRail, rowsWithin } from "./Conversation.rail";
-import { agentLabel, agentOf, ev, isRequest, isThreadMsg, threadAgentName, whoWrote, working, terminalStopLabel, type AnyMsg, type Ctx } from "./Message.model";
+import { agentLabel, agentOf, ev, foldable, isRequest, isThreadMsg, threadAgentName, whoWrote, working, terminalStopLabel, type AnyMsg, type Ctx } from "./Message.model";
 
 type Item =
   | { type: "day"; key: string; label: string }
   | { type: "new"; key: string }
   | { type: "gap"; key: string; index: number }
-  | { type: "msg"; key: string; m: AnyMsg; first: boolean; last: boolean; status: boolean; compact: boolean; targets?: AnyMsg[] };
+  | { type: "msg"; key: string; m: AnyMsg; first: boolean; last: boolean; status: boolean; compact: boolean; targets?: AnyMsg[]; events?: AnyMsg[] };
 
 const RUN = 5 * 60e3;
 const HISTORY_PAGE = 80; // message groups, keeping every target of one send together
@@ -118,7 +118,7 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
     const next = retained.current.find(key => keys.has(key));
     from = next ? groups.findIndex(it => it.key === next) : Math.max(0, groups.length - INITIAL_PAGE);
   }
-  const wanted = groups.findIndex(it => it.m.id === target || it.targets?.some(m => m.id === target));
+  const wanted = groups.findIndex(it => it.m.id === target || (it.targets || it.events)?.some(m => m.id === target));
   if (wanted >= 0 && wanted < from) {
     // Revealing an exact old target is permanent for this mounted timeline.
     // A subsequent focus must not hide history the reader has already opened.
@@ -209,7 +209,7 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
   const formatTime = useCallback((at: string) => stamp(new Date(at), now), [now]);
   const [keyboardEntry, setKeyboardEntry] = useState<{ id: string; target?: string }>();
   const entryID = keyboardEntry?.target === target ? keyboardEntry?.id : target;
-  const keyboardRow = visible.find(it => it.type === "msg" && (it.m.id === entryID || it.targets?.some(m => m.id === entryID)));
+  const keyboardRow = visible.find(it => it.type === "msg" && (it.m.id === entryID || (it.targets || it.events)?.some(m => m.id === entryID)));
   const keyboardID = keyboardRow?.key || visible.filter(it => it.type === "msg" && !ev(it.m)).at(-1)?.key;
   // Navigation changes only the two keyboard stops. Keep row callbacks stable
   // so a quote/notification does not redraw every retained message. Read the
@@ -600,8 +600,8 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
   return (
     <div className="relative min-h-0 flex-1">
       <MessageRail items={railItems} ctx={ctx} box={box} log={inner} onSelect={railJump} />
-      <div ref={box} onWheel={releaseFocusScroll} onTouchMove={releaseFocusScroll} onPointerDown={releaseEntry} onKeyDown={releaseEntry} onScroll={leaving ? undefined : onScroll} className="dots h-full overflow-y-auto overscroll-contain">
-        <div ref={inner} role="log" aria-live="polite" aria-relevant="additions" aria-label="Messages" data-part="timeline" onKeyDownCapture={keyboard} className="mx-auto flex min-h-full w-full max-w-[var(--an-timeline-max,800px)] flex-col justify-end pb-6 pt-3 data-[rail=pad]:pl-10 [&>[data-mid]]:[contain:layout_style] [&>[data-send-group]]:[contain:layout_style]"
+      <div ref={box} onWheel={releaseFocusScroll} onTouchMove={releaseFocusScroll} onPointerDown={releaseEntry} onKeyDown={releaseEntry} onScroll={leaving ? undefined : onScroll} className="dots @container/chat h-full overflow-y-auto overscroll-contain">
+        <div ref={inner} role="log" aria-live="polite" aria-relevant="additions" aria-label="Messages" data-part="timeline" onKeyDownCapture={keyboard} className="mx-auto flex min-h-full w-full max-w-[var(--an-timeline-max,880px)] flex-col justify-end pb-6 pt-3 data-[rail=pad]:pl-10 [&>[data-mid]]:[contain:layout_style] [&>[data-send-group]]:[contain:layout_style]"
           style={reserve || hasLater ? { paddingBottom: reserve + (hasLater ? 80 : 24) } : undefined}>
           {items.length === 0 && empty}
           {from > 0 ? <button type="button" ref={earlierButton} onFocus={() => { earlierFocused.current = true; }} onClick={earlier} className="mx-auto min-h-11 px-4 text-sm font-semibold underline">Earlier messages</button>
@@ -618,7 +618,7 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
                       first={it.first} last={it.last} grouped onJump={jump} tabStop={it.key === keyboardID} onEntryFocus={entryFocus} formatTime={formatTime}
                       selecting={!!selected} selected={!!selected?.includes(it.m.id)} selectedIds={selected || undefined} onSelect={onSelect} onMove={onMove} />
                   </div>
-                : <MessageView key={it.key} m={it.m} ctx={ctx} all={messages} first={it.first} last={it.last} status={it.status} compact={it.compact} onJump={jump} tabStop={it.key === keyboardID} onEntryFocus={entryFocus} formatTime={formatTime}
+                : <MessageView key={it.key} m={it.m} targets={it.events} ctx={ctx} all={messages} first={it.first} last={it.last} status={it.status} compact={it.compact} onJump={jump} tabStop={it.key === keyboardID} onEntryFocus={entryFocus} formatTime={formatTime}
                     selecting={!!selected} selected={!!selected?.includes(it.m.id)} onSelect={onSelect} onMove={onMove} />)}
           </PictureLayout.Provider>
           {hasLater && <button type="button" onClick={later} className="mx-auto min-h-11 px-4 text-sm font-semibold underline">Later messages</button>}
@@ -767,18 +767,27 @@ function build(messages: AnyMsg[], ctx: Ctx, firstUnread?: string): Item[] {
   // lid, so the row, an open editor, focus and scroll stay. Grouped agent
   // outcomes keep their own keys; a repeated lid (a copy) falls back to its id.
   const used = new Set<string>();
+  let run: AnyMsg[] = [];
   messages.forEach((m, i) => {
     if (rows[i].compact) return;
     const targets: AnyMsg[] = [m];
     for (let j = i + 1; j < rows.length && rows[j].compact; j++) targets.push(rows[j].m);
     if (i === 0 || days[i - 1] !== days[i]) out.push({ type: "day", key: "d:" + m.at.slice(0, 10) + i, label: dayLabel(m.at) });
     if (targets.some(target => target.id === firstUnread)) out.push({ type: "new", key: "new" });
+    // People and agents coming and going one after another are one line, within
+    // a day and never across the start of what is unread. It goes by its last record.
+    const next = messages[i + 1];
+    if (next && days[i] === days[i + 1] && next.id !== firstUnread && foldable(m, ctx) && foldable(next, ctx)) { run.push(m); return; }
+    const events = run.length ? [...run, m] : undefined; run = [];
     const end = i + targets.length - 1;
-    const lid = targets.length === 1 && !("author" in m) && m.dir === "out" ? (m as { lid?: string }).lid : "";
+    // A folded run is known by its first record: the next one to join or leave
+    // lengthens the same line, which stays open if someone is reading it.
+    const id = events?.[0] || m;
+    const lid = targets.length === 1 && !("author" in id) && id.dir === "out" ? (id as { lid?: string }).lid : "";
     const logical = lid ? "l:" + lid : "";
-    const key = logical && !used.has(logical) ? logical : m.id;
+    const key = logical && !used.has(logical) ? logical : id.id;
     used.add(key);
-    out.push({ type: "msg", key, m, first: !(i > 0 && together(i - 1, i)), last: !(end + 1 < messages.length && together(end, end + 1)), status: i === lastMine, compact: false, ...(targets.length > 1 ? {targets} : {}) });
+    out.push({ type: "msg", key, m, first: !(i > 0 && together(i - 1, i)), last: !(end + 1 < messages.length && together(end, end + 1)), status: i === lastMine, compact: false, ...(targets.length > 1 ? {targets} : {}), ...(events ? {events} : {}) });
   });
   return out;
 }

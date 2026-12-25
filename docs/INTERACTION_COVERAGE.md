@@ -3282,7 +3282,7 @@ with `office.theme` dark (opens built-in Office dark, rewritten to `office`),
 a saved gallery skin that is missing (opens Comic, choice kept), `?skin=comic`
 on a new profile (recorded), and a catalog without Office (Comic, nothing
 recorded); Office's message column equals its pane at 1280 and 390, is
-1040 px centred at 1920, Comic's stays 800 px. `TestSkinChoiceAndTrust`
+1040 px centred at 1920, Comic's stays 880 px (800 before v0.11.42). `TestSkinChoiceAndTrust`
 covers the same choices in node; `skin_gallery_check.mjs` an older catalog
 listing Office and a lookalike name; `TestBuiltinSkinCatalog` and
 `TestBuiltinSkinServedBytesMatchBuild` the embedded Office. Screenshots of
@@ -9125,7 +9125,7 @@ flips it), in every chat kind and skin:
 | Interaction | Local result |
 |---|---|
 | Read | All messages on the left with picture, name and time on top; the picture stays in view along a long message. Own messages differ by colour. Text stops at `--an-bubble-max` (40rem); a message with a table or code uses the whole column |
-| Point at a message | Small bar on its top right corner, beside a narrow bubble; a following message shows its time in the left gutter |
+| Point at a message | Small bar beside the message, level with its top; only “…” where the chat is narrow. Every message leaves room for it, so it covers no words. A following message shows its time in the left gutter |
 | "…" and right-click | The same small menu: quick reactions, More reactions, Quote (with selected text), Reply, then the other actions. Right-click opens it at the pointer |
 | Latest | Arrow button at the bottom right, with the count of new messages |
 
@@ -9167,3 +9167,20 @@ relay with both off at the due time. `TestBrowserHeldSchedule` (also on real
 IndexedDB) covers lost answers, races and devices off; the dialog checks and
 `TestComicOutboxRendered` cover the wording; `TestScheduleLiveRendered` clicks
 create, edit and history through to the recipient.
+
+## Calm chats (owner, December 25, 2026)
+
+Owner, on v0.11.41: "lots of technical useless stuff". Contrast numbers had
+passed, but no test chat held agents coming and going. `theme_world.cjs` now has
+one, so every theme check opens it.
+
+| Interaction | Local result |
+|---|---|
+| Agents and people joining, invited and leaving one after another | One line for the run, as Slack folds joins: "Your Claude left · Cora's Codex joined · 8:45 PM". It never spans a day or the start of what is unread |
+| Press that line | Each record in full below it: who invited or dismissed, device, time, and "saw N messages", which opens as before. A second press folds it |
+| Your own reaction | Filled with the accent, as in Telegram. The theme check fails an emoji on a yellow it disappears into |
+| Appearance → Skin gallery | The skin in use says "In use" and has no Use button |
+
+Rendered: `TestServiceRowsRendered`, `TestMessageLayoutRendered`,
+`TestSkinGalleryRendered`; order and boundaries: `TestTimelineProjection`;
+latency: `inlinechoices.joined-details`.

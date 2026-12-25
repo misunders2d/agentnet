@@ -44,6 +44,12 @@ window.audit = ({ touch = false } = {}) => {
       if (v < need - .005) add('text contrast', el, v, need);
     }
   }
+  // Most emoji are yellow: one never sits on a yellow it disappears into.
+  for (const el of all) for (const node of el.childNodes) {
+    if (node.nodeType !== 3 || !/\p{Extended_Pictographic}/u.test(node.data) || /[\p{L}\p{N}]/u.test(node.data)) continue;
+    const r = el.getBoundingClientRect(), back = shown(el, r) && behind(el); if (!back) continue;
+    const v = Math.round(Math.hypot(back[0] - 255, back[1] - 204, back[2] - 77)); if (v < 90) add('emoji on its own colour', el, v, 90);
+  }
   for (const el of all) {
     if (!el.matches('input,textarea') || el.value || !el.placeholder) continue;
     const r = el.getBoundingClientRect(), back = behind(el); if (!shown(el, r) || !back) continue;

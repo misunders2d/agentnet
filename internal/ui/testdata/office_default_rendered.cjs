@@ -3,7 +3,7 @@
 // (Comic included) is kept; a gallery Office moves to the built-in one with
 // its theme; nothing is recorded for a profile that never chose; an older
 // program's catalog without Office opens Comic. MEL-823: Office's message
-// column fills a laptop's conversation pane; Comic keeps its 800px column.
+// column fills a laptop's conversation pane; Comic keeps its 880px column.
 //   node office_default_rendered.cjs DAEMON_URL_WITH_TOKEN
 const path = require('path'), assert = require('node:assert/strict');
 const { chromium } = require(process.env.AGENTNET_PLAYWRIGHT || 'playwright-core');
@@ -227,7 +227,7 @@ const origin = new URL(target).origin;
       lines.push(name + ': ' + s.skin + ', agentnet.skin=' + s.saved + (theme ? ', theme ' + s.theme : ''));
       await c.ctx.close();
     }
-    { // MEL-823: Office's column stops at 1040px on a big screen; Comic keeps 800px.
+    { // MEL-823: Office's column stops at 1040px on a big screen; Comic keeps 880px.
       const big = await open({ width: 1920, height: 1080, scheme: "dark" });
       const col = await column(big.page);
       assert.deepEqual([col.timeline, col.left], [1040, Math.round((col.pane - 1040) / 2)], 'Office on 1920 ' + JSON.stringify(col));
@@ -240,7 +240,7 @@ const origin = new URL(target).origin;
       await big.ctx.close();
       const comic = await open({ storage: { 'agentnet.skin': 'comic' } });
       const c = await column(comic.page);
-      assert.equal(c.timeline, 800, 'Comic keeps its 800px column at 1280 ' + JSON.stringify(c));
+      assert.equal(c.timeline, 880, 'Comic keeps its 880px column at 1280 ' + JSON.stringify(c));
       lines.push('Office 1920 column ' + JSON.stringify(col) + '; Comic 1280 column ' + JSON.stringify(c));
       await comic.ctx.close();
     }

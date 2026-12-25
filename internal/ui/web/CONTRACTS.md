@@ -143,7 +143,8 @@ that person.
   measures what is visible (`testdata/theme_audit.js`; owner, 2026-12-25).
   Words 4.5:1; line icons, field edges, choices, unread marks and your own tag
   3:1, as are words and icons of a control that is switched off; your own
-  messages in a clearly different colour. Nothing cut off without "…", outside
+  messages in a clearly different colour, and no emoji on the yellow most emoji
+  are drawn in. Nothing cut off without "…", outside
   the window, on top of another control or closer than 3px to the edge of its
   box; 4px between words and a control under them. A drawn button in a
   bar keeps 3px from the bar's edges and is as tall as the drawn one beside it. Text 13px or more, targets

@@ -27,10 +27,10 @@ import (
 // runWith runs a's daemon with opts and waits until the Hub lists its session.
 func runWith(t *testing.T, w *world, a *Agent, opts RunOptions, logf ...func(string, ...any)) (stop func(), session string) {
 	t.Helper()
-	a.Logf = t.Logf
-	if len(logf) > 0 {
-		a.Logf = logf[0]
+	if len(logf) == 0 {
+		logf = append(logf, t.Logf)
 	}
+	startLog(t, a, logf[0])
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { a.Run(ctx, opts); close(done) }()

@@ -102,8 +102,7 @@ const records = [
   /^.+ removed .+ from this DM\.$/,
 ];
 
-/** eventLine says a participation record in plain words ("An agent left ·
- *  dismissed by you"), or null when the line is not one. */
+/** eventLine says a participation record in plain words ("An agent left"), or null when the line is not one. */
 export function eventLine(text: string, conv: string, o: T.Overview | null, names: Record<string, string>): string | null {
   if (/^A (participation record|record about an agent)( not shared here yet| that cannot be read here| \([a-z_]+\))\.$/.test(text)) return "Who’s in this chat changed";
   if (!records.some((re) => re.test(text))) return null;
@@ -127,9 +126,9 @@ export function eventLine(text: string, conv: string, o: T.Overview | null, name
       }
       return cap(by) + " won’t join";
     case "left": {
-      if (/ dismissed the agent/.test(text)) return cap(agentIn(conv, "dismissed", o, names) || "an agent") + " left · dismissed by " + by;
+      if (/ dismissed the agent/.test(text)) return cap(agentIn(conv, "dismissed", o, names) || "an agent") + " left";
       const removed = /^.+? removed (.+) from this DM\.$/.exec(text)?.[1];
-      if (removed) return cap(nameFor(removed, o)) + " left · dismissed by " + by;
+      if (removed) return cap(nameFor(removed, o)) + " left";
       return cap(nameFor(/^(.+) left this DM\.$/.exec(text)?.[1] || "", o)) + " left";
     }
   }
