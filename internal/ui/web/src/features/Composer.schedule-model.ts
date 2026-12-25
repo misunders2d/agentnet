@@ -64,6 +64,7 @@ export async function submitSchedule(api: Pick<Api,"stage"|"createSchedule"|"dis
 // Where a waiting message is, in the person's words. The server sends what it
 // holds with every device off; until it has a change, the earlier version counts.
 export const scheduleHeld = "The server sends it on time, even if your devices are off.";
+export const scheduleNote = "Messages saved to the server go out on time, even if your devices are off.";
 export function scheduleWaiting(row: Pick<T.ScheduledSend,"state" | "sync">) {
   return row.sync === "cancelling" || row.state !== "sent" && row.state !== "cancelled";
 }

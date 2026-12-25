@@ -10,8 +10,8 @@ import (
 	"github.com/misunders2d/agentnet/internal/protocol"
 )
 
-// Schedules is optional. These records belong to this local workspace/device.
-// Sent means queued by the ordinary sender, never a delivery receipt.
+// Schedules is optional: the person's scheduled messages, whichever of their
+// devices made them (client heldschedule.go). Sent is never a delivery receipt.
 type Schedules interface {
 	ScheduledMessages(conv string, all bool) ([]client.ScheduledSend, error)
 	ScheduledMessage(id string) (client.ScheduledSend, error)

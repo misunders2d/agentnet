@@ -195,8 +195,8 @@ try{
  }
  {
   const f=fixture({platform:'android'});assert(!f.button('Schedule…').disabled);assert(words(f.root).includes('Android'));await f.click('Schedule…');assert(f.button('Schedule message').disabled);assert.equal(count(f,'/api/schedule/create'),0);f.stop();checks++;
-  const text=fixture({platform:'android',noFiles:true});await text.click('Schedule…');assert(words(text.root).includes('The server sends it on time, even if your devices are off.'));text.stop();checks++;
-  const browser=fixture({platform:'browser',noFiles:true});await browser.click('Schedule…');assert(words(browser.root).includes('The server sends it on time, even if your devices are off.'));await browser.click('Scheduled messages');assert.equal(count(browser,'/api/schedules?'),1);await browser.click('Schedule message');assert.equal(count(browser,'/api/schedule/audience?'),2);browser.stop();checks++;
+  const text=fixture({platform:'android',noFiles:true});await text.click('Schedule…');assert(words(text.root).includes('Messages saved to the server go out on time, even if your devices are off.'));text.stop();checks++;
+  const browser=fixture({platform:'browser',noFiles:true});await browser.click('Schedule…');assert(words(browser.root).includes('Messages saved to the server go out on time, even if your devices are off.'));await browser.click('Scheduled messages');assert.equal(count(browser,'/api/schedules?'),1);await browser.click('Schedule message');assert.equal(count(browser,'/api/schedule/audience?'),2);browser.stop();checks++;
  }
  // Empty/whitespace drafts enter the list; file-only drafts still enter creation.
  {

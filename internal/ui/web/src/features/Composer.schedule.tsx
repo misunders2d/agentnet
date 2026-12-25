@@ -14,7 +14,7 @@ import { Button } from "../ui/Button";
 import { Sheet } from "../ui/Sheet";
 import { Empty, SearchBox, chatName, foldLine, rowMeta, rowText, rowTitle, searchInput } from "./Outbox.parts";
 import { sendID } from "../optimistic.mjs";
-import { captureSchedule, localScheduleTime, scheduleDue, scheduleEdit, scheduleHeld, scheduleRefused, scheduleStanding, scheduleSummary, scheduleWaiting, submitSchedule, type ScheduleAttempt } from "./Composer.schedule-model";
+import { captureSchedule, localScheduleTime, scheduleDue, scheduleEdit, scheduleHeld, scheduleNote, scheduleRefused, scheduleStanding, scheduleSummary, scheduleWaiting, submitSchedule, type ScheduleAttempt } from "./Composer.schedule-model";
 
 export type SchedulePane = "create" | "list" | null;
 type Snapshot = {draft: Draft; body: string};
@@ -301,9 +301,9 @@ export function ScheduleDialogs({pane,onPane:setPane,conv,dm,capture,reason,page
         {historyOpen&&<section aria-label="Scheduled message history">{historyRows.filter(matches).map(renderRow)}</section>}
         {historyOpen&&!listError&&(listed!=="all"?<p role="status" className="px-3 text-[14px] text-text-2">Loading history…</p>:!historyRows.length&&<p className="px-3 text-[14px] text-text-2">No scheduled message history.</p>)}
       </div>}
-      <p className="mt-3 px-2 text-[14px] text-text-2">{page&&!!activeRows.length&&scheduleHeld+" "}Local timezone: {localTimezone}</p>
+      <p className="mt-3 px-2 text-[14px] text-text-2">{page&&!!activeRows.length&&scheduleNote+" "}Local timezone: {localTimezone}</p>
     </div>}
   </>;
   return page ? <section aria-label="Scheduled messages">{content}</section>
-    : <Sheet open={!!pane} finalFocus={()=>!left.current} onOpenChange={open=>{if(!open)close();}} title={pane==="create"?"Schedule message":"Scheduled messages"} description={pane==="create"?scheduleHeld+" Be online when you save.":scheduleHeld}>{content}</Sheet>;
+    : <Sheet open={!!pane} finalFocus={()=>!left.current} onOpenChange={open=>{if(!open)close();}} title={pane==="create"?"Schedule message":"Scheduled messages"} description={pane==="create"?scheduleHeld+" Be online when you save.":scheduleNote}>{content}</Sheet>;
 }

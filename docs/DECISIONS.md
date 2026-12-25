@@ -2,8 +2,9 @@
 
 ## 2026-12-25 — a scheduled message is on every device and goes out with all of them off
 
-Status: designed, not built. The device-only behavior below stays in force until
-the release that ships this.
+Status: built (relay `internal/hub/schedule.go`, computers and servers
+`internal/client/heldschedule.go`, browser and Android
+`internal/ui/static/heldschedule.mjs`). In force from the release that ships it.
 
 Owner, 2026-12-25: "how the fuck is there no scheduled messages? I have scheduled
 a message from the phone, aren't they synced?" and "what if the phone is off when
@@ -22,30 +23,40 @@ From press reports; how WhatsApp treats a group that changed, or edits from
 another device, was not found.
 
 - **One sender: the relay.** The device seals the ordinary per-device copies when
-  the message is scheduled and uploads them as one held set: schedule id,
-  revision, due time. At the due time the relay admits the set as ordinary
-  messages in one step. No device sends a schedule itself. Recipients recognise a
-  repeat only from the same device key, so two devices sending one schedule would
-  show it twice.
-- **Any own device changes it.** Edit, cancel and send now replace or drop the set
-  at its exact revision; the loser of a race sees the newer state. The relay
-  accepts this only from a current device of the same person.
-- **Every own device shows it.** Text and files reach the person's other verified
-  human devices as a private encrypted record, as reminders do.
-- **Never to someone removed.** The relay cannot read a group's members, but it
-  sees that a group's or person's record moved on. A set sealed before that is not
-  released. Any own device that is on seals it again for the current members; a
-  widened audience still needs review. Only when the chat changed and every own
-  device stayed off does it go out late.
-- **Offline while scheduling:** the device shows that the message is not on the
-  server yet, and uploads it when it connects.
-- **What the relay learns:** the due time, and which held copies belong together.
-  Never the text.
+  the message is scheduled and gives them to the relay as one held set: schedule
+  id, revision, due time (`protocol.ScheduleCommit`). At the due time the relay
+  admits the set as ordinary messages in one step. From the moment a set may have
+  reached the relay no device sends that message itself. Recipients recognise a
+  repeat only from the same device key, so two senders would show it twice.
+- **Send now is a request to the relay too:** it only moves the time to now.
+  Telegram does the same (`messages.sendScheduledMessages`; its clients list and
+  change one set on the server).
+- **Any own human device changes it.** Edit, cancel and send now replace or drop
+  the set at its exact revision; the loser of a race sees the newer state.
+- **Every own human device shows it.** Text, time and files reach them as a
+  private encrypted description, read from the relay and never shown as a message.
+- **Never to someone removed.** Each copy is checked against its device again when
+  it goes out, as an ordinary message is; a removed or re-keyed device loses only
+  its own copy. A set sealed before the group's record moved on, or by a device
+  that is no longer the person's, is not released: any own device that is on
+  seals it again for the current members. Only when that happened and every own
+  device stayed off does it go out late. A widened audience still needs review;
+  until then the approved version stays, for the approved people.
+- **Offline while scheduling or changing:** the list says the message is only on
+  this device, not saved to the server yet, or being cancelled. Until the relay
+  has a change the earlier version can still go out; one that came too late is
+  said, not shown as done.
+- **What the relay learns:** the due time, which held copies belong together, and
+  for a group its id and the record they were sealed for. Never the text.
+- **Limits:** 200 waiting messages for one person and 2,000 device copies for one
+  message. Its files wait on the relay with it.
+- **Older schedules** saved on one device are given to the relay when that device
+  first connects to one that holds schedules.
 
-To settle while building: a guest agent dismissed while every own device is off;
-schedules already saved by older versions; the held set's place in storage limits.
-Needs the relay and all clients (desktop, Android, browser), and the mixed-version
-and skins gates.
+Known limits: a guest agent that someone else dismisses while every own device is
+off can still get the copy sealed before that (the relay does not see
+dismissals). A message scheduled by a device that was removed before any other
+own device saw it cannot be read or sent.
 
 ## 2026-12-24 — an agent's closing lines are read in any order
 
@@ -425,7 +436,7 @@ current agent without moving its draft or files. Track this correction in
 Personal reminders belong to the person and must converge across their current
 verified human devices, using the existing signed/encrypted private state lane,
 portable message references and retained terminal generations. This does not
-move scheduled-message dispatch between devices. New reminder readers use an
+move scheduled-message dispatch between devices (it now does: 2026-12-25). New reminder readers use an
 explicit capability, consuming the final reserved advertisement slot within
 the existing 32-capability reader and 1,024-byte record bounds. Delivery stays
 push driven with one next-deadline wake. Native OS alerts remain local;
@@ -460,7 +471,9 @@ entries acknowledge nothing and remain separate from approvals. Moving lists
 use comparison cursors and prefix refresh/deduplication; displayed order stays
 stable during pointer, focus and selection interactions.
 
-Scheduled sending (MEL-637) belongs to the scheduling device's existing runtime,
+Superseded 2026-12-25: the relay sends, from every device's schedule; this device
+sends only what no relay took. The rest of this entry still holds. Scheduled
+sending (MEL-637) belongs to the scheduling device's existing runtime,
 with one next-deadline wake and durable local records. It must never send early
 or promise on-time delivery while that runtime is stopped, asleep or browser
 background execution is unavailable. At dispatch, use the ordinary fresh-authority

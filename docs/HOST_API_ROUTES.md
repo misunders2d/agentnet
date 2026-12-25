@@ -422,15 +422,28 @@ route a click back to the exact message; do not promise that behavior there.
 
 ## Scheduled messages
 
-These optional routes belong to the selected local workspace/device. They do
-not schedule an agent job. A browser must have its AgentNet page open; a native
-sender must be running. Pending work dispatches at or after its deadline when
-connectivity and current chat information permit. Mobile process limits can
-delay it. No relay-side timer or closed-page browser execution is promised.
+These optional routes show the person's scheduled messages, whichever of their
+own devices made them, and do not schedule an agent job. A message is saved on
+this device first; the device then gives it, sealed, to the relay, which sends it
+at its time with every device off.
+
+A waiting row's `sync` says where it is. Show it: until the relay has a change,
+the earlier version can still go out.
+
+| `sync` | Meaning |
+|---|---|
+| `server` | The relay has it and sends it on time. A due time already past means it is on its way (Send now). |
+| `device` | Only on this device, which must be on and online: the relay does not have it yet, or is older and cannot hold it. |
+| `saving` | A change is not on the relay yet. |
+| `cancelling` | With `state:"cancelled"`: the cancel is not on the relay yet. The row stays in the active list until it is. |
+
+A row without `sync` is final. A change that reached the relay too late ends as
+`sent` with a `detail` that says so. Any own device's change arrives with the
+ordinary change signal, under the same `id` and a new `rev`.
 
 On a schedule listed by `GET /api/schedules`, `detail` is a fixed,
 person-safe sentence from the host saying why it waits or stopped (never
-addresses, keys or request text). Show it for a `needs_review` record; an
+addresses, keys or request text). Show it for a `needs_review` or `sent` record; an
 empty `detail` means no cause was recorded. Accepted-message rows
 (`retry_send`, `discard_send`, `hold_send`) are not covered by this rule.
 No schedule result (list, lookup or action) carries the host's private
@@ -438,13 +451,13 @@ technical cause.
 
 | Route | Platforms | Purpose | Request | Response |
 |---|---|---|---|---|
-| `GET /api/schedules` | D B | List this device's schedules, optionally for one exact conversation. | Optional `conv`; `all=1` includes terminal records, absent/0 lists active records | `ScheduledSend[]` |
+| `GET /api/schedules` | D B | List the person's schedules, optionally for one exact conversation. | Optional `conv`; `all=1` includes terminal records, absent/0 lists active records, with a cancel still under way | `ScheduledSend[]` |
 | `GET /api/schedules?id=…` | D B | Read one exact schedule, or 404. Cannot combine with a nonempty `conv` or `all`. | Exact 32-lowercase-hex `id` | `ScheduledSend` |
 | `GET /api/schedule/audience` | D B | Read the current verified audience for explicit review. Reads do not change a saved ceiling. | `conv`, optional existing `topic` | `{persons,pids,author_pid?}` |
 | `POST /api/schedule/create` | D B | Durably save an ordinary human chat message locally. | `ScheduleDraft`, optional stable `id`, no positive `rev` | `ScheduledSend` |
 | `POST /api/schedule/edit` | D B | Change a mutable schedule at its exact revision. | `ScheduleDraft` with `id` and positive `rev` | `ScheduledSend` |
 | `POST /api/schedule/cancel` | D B | Cancel a mutable schedule. | `{id,rev}` | `ScheduledSend` |
-| `POST /api/schedule/send_now` | D B | Dispatch through the same guarded sender now, retaining its approved audience. | `{id,rev}` | `ScheduledSend` |
+| `POST /api/schedule/send_now` | D B | Send it now, retaining its approved audience. The relay sends what it holds, so the answer may still be `pending` with its due time moved to now. | `{id,rev}` | `ScheduledSend` |
 | `POST /api/schedule/retry_send` | D | Retry one accepted chat message (a row with `queued_send`) under its id; its audience is read anew. | `{id}` | `ScheduledSend` |
 | `POST /api/schedule/discard_send` | D | The person's cancel of one accepted chat message. A message already stored for sending stays sent (refused). | `{id}` | `ScheduledSend` |
 | `POST /api/schedule/hold_send` | D | The person's Cancel of an accepted chat message whose files the page can no longer put back in a draft (after a restart). It stops sending and keeps the body, file pointers and kept files on this device; the row becomes `needs_review` with Retry and Discard. It races an attempt like `discard_send`; a message already stored stays sent (refused). Holding a row already stopped answers the same row. | `{id}` | `ScheduledSend` |
@@ -468,8 +481,8 @@ and reverify them; `files:[]` removes them.
 
 `ScheduledSend` returns the draft fields, `id`, `rev`, `state`, the saved audience,
 file descriptors `{sha256,size,name}`, and optional fixed `detail`. States are
-`pending`, `dispatching`, `sent`, `cancelled`, `needs_review`. **Sent means queued
-in the ordinary outbox, not delivered.** A same-scope text/time edit omitting
+`pending`, `dispatching`, `sent`, `cancelled`, `needs_review`. **Sent means the
+relay sent it, or it is queued in the ordinary outbox: not delivered.** A same-scope text/time edit omitting
 `audience` retains its ceiling. Scope changes or reapproval require a newly
 reviewed exact audience; Send now never recaptures one silently.
 

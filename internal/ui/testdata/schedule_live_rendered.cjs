@@ -35,6 +35,7 @@ const {chromium}=require(process.env.AGENTNET_PLAYWRIGHT),assert=require('node:a
   assert(await time.evaluate(e=>e===e.getRootNode().activeElement),'push preserves time-field focus');
   assert.equal(await time.inputValue(),new Date(newDue).toISOString().slice(11,16));
   await list().getByRole('button',{name:'Save schedule changes',exact:true}).click();await list().getByRole('button',{name:'Edit schedule',exact:true}).waitFor();
+  await until(async()=>(await rows())[0].sync==='server',Date.now()+15000,'the change on the relay'); // which sends it from now on
   const [edited]=await rows();assert.equal(edited.id,saved.id);assert.equal(edited.rev,2);assert.deepEqual(edited.files,saved.files);assert.deepEqual(edited.audience,saved.audience);assert.equal(Date.parse(edited.due),newDue);
   await chats();await field().fill('Draft survives a real push');
   await command('push');await page.waitForFunction(()=>[...document.querySelector('#skin').shadowRoot.querySelectorAll('[data-mid]')].filter(e=>e.textContent.includes('Schedule edit push signal')).length>=2);

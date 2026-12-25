@@ -1,6 +1,6 @@
 // Shared scheduled-message UI. Entries supply their existing draft/host binding;
 // this never invokes ordinary Send, switches workspaces or installs a timer.
-import {captureSchedule,clearScheduledDraft,localScheduleTime,scheduleDue,scheduleEdit,scheduleHeld,scheduleReason,scheduleRefused,scheduleStanding,scheduleSummary,scheduleWaiting,submitSchedule} from './schedule-model.mjs';
+import {captureSchedule,clearScheduledDraft,localScheduleTime,scheduleDue,scheduleEdit,scheduleNote,scheduleReason,scheduleRefused,scheduleStanding,scheduleSummary,scheduleWaiting,submitSchedule} from './schedule-model.mjs';
 import {scheduleSaves} from './schedule-saves.mjs';
 
 const states=Object.freeze({pending:'Pending',dispatching:'Preparing to send',sent:'Queued to send',cancelled:'Cancelled',needs_review:'Needs review'});
@@ -30,7 +30,7 @@ export function mountSchedule({root,host,owner,context,capture,getDraft,setDraft
   let dead=false,pane=null,conv='',epoch=0,listRequest=0,busy=false,loading=false,notice='',snapshot=null,audience=null,due='',rows=[],selected=null,editBody='',editTime='',removeFiles=false,review=null,approved,found=null,forgetting=false,historyOpen=false,inOutbox=false,editing=false;
   let unsaved=new Set(),lastBlocking,ledger,off,historyRows=[],historyLoaded=false,historyLoading=false,historyRequest=0,selectedReminder=null,opening=null,changing=null,checking=null,listFailed=false;
   const menu=node('div','',{className:'topics-actions'}),hint=para(''),dialog=node('dialog','',{className:'topics-list an-schedule-dialog'}),content=node('div');
-  const heading=node('h2'),runtime=para(scheduleHeld);
+  const heading=node('h2'),runtime=para(scheduleNote);
   const entryButton=button('Schedule…',()=>{
     const draft=getDraft(context().conv),prepared=!!draft?.text?.trim()||!!draft?.files?.length;
     void (!eligibility()&&prepared?openCreate():openList());
