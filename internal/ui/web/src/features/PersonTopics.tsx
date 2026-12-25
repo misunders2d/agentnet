@@ -23,17 +23,35 @@ export function PersonTopics({ dm, main, onMain }: { dm: T.DMThread; main: strin
  const [views,setViews]=useState<Record<string,T.DMThread>>({});
  const [open,setOpen]=useState(false);
  const [loading,setLoading]=useState(true),[failed,setFailed]=useState("");
- const stamps=useRef<Record<string,string>>({});
+ const stamps=useRef<Record<string,string>>({}),asked=useRef<Record<string,string>>({}),mounted=useRef(true);
+ const stamp=(r:T.DMSummary)=>JSON.stringify([r.count,r.last_at,r.unread]);
+ useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
  useEffect(()=>{
   let alive=true;
   const cached=store.get().views;
   const available:Record<string,T.DMThread>={};
   for(const r of roots){const view=r.id===dm.id?dm:views[r.id]||cached[r.id] as T.DMThread|undefined;if(view)available[r.id]=view;}
-  const stamp=(r:T.DMSummary)=>JSON.stringify([r.count,r.last_at,r.unread]);
   const currentRoot=roots.find(r=>r.id===dm.id);if(currentRoot)stamps.current[dm.id]=stamp(currentRoot);
-  setViews(available);
+  // Keep a sibling read that landed after this render.
+  setViews(now=>Object.fromEntries(roots.flatMap(r=>{const view=r.id===dm.id?dm:now[r.id]||available[r.id];return view?[[r.id,view]]:[];})));
   const missing=roots.filter(r=>r.id!==dm.id&&(!available[r.id]||stamps.current[r.id]!==stamp(r)));
-  if(!open){setLoading(!!missing.length);setFailed("");return;}
+  if(!open){
+   setLoading(!!missing.length);setFailed("");
+   // The tabs show sibling roots' topics too: read each sibling once for
+   // each summary it reports, so an unrelated update reads nothing. A
+   // failed read waits for the next summary or for All topics.
+   for(const r of missing){
+    const at=stamp(r);
+    if(asked.current[r.id]===at)continue;
+    asked.current[r.id]=at;
+    void store.api.dm(r.id).then(view=>{
+     if(!mounted.current||asked.current[r.id]!==at)return;
+     stamps.current[r.id]=at;setViews(now=>({...now,[r.id]:view}));
+     setLoading(missing.some(m=>stamps.current[m.id]!==stamp(m)));
+    },()=>{});
+   }
+   return;
+  }
   setLoading(!!missing.length);setFailed("");
   if(missing.length)void Promise.allSettled(missing.map(r=>store.api.dm(r.id))).then(results=>{
    if(!alive)return;
