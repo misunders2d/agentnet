@@ -642,6 +642,13 @@ const server=http.createServer((req,res)=>{
    await page.evaluate(()=>fixture.tick());await page.waitForTimeout(180);
    const fetched=await page.evaluate(()=>fixture.requests.filter(r=>r.path.startsWith('/api/dm?')).map(r=>new URL(r.path,location.origin).searchParams.get('id')));
    assert(fetched.slice(before).every(id=>id==='a'.repeat(64)),'closed bar has no inactive-root fanout');
+   for(const root of ['c','d'])assert.equal(fetched.filter(id=>id===root.repeat(64)).length,1,'an unopened sibling root is read once for one summary');
+   if(width>1000){// A sibling root's topic updates its tab while All topics stays closed.
+    const nav=page.getByRole('navigation',{name:'Topics',exact:true}),sibling=n=>nav.getByRole('button',{name:'Sibling plan'+(n?', '+n+' unread':''),exact:true});
+    const change=(unread,at)=>page.evaluate(([unread,at])=>{const v=fixture.views[fixture.ids.other],id='9'.repeat(32);v.topics=[...v.topics.filter(t=>t.id!==id),{...v.topics[0],id,title:'Sibling plan',state:'active',unread}];fixture.overview.dms=fixture.overview.dms.map(d=>d.id===fixture.ids.other?{...d,unread,last_at:at}:d);fixture.tick();},[unread,at]);
+    await change(2,'2026-10-07T12:00:02Z');await sibling(2).waitFor();await change(0,'2026-10-07T12:00:02Z');await sibling(0).waitFor();
+    await page.evaluate(()=>{const v=fixture.views[fixture.ids.other];v.topics=v.topics.filter(t=>t.id!=='9'.repeat(32));fixture.overview.dms=fixture.overview.dms.map(d=>d.id===fixture.ids.other?{...d,last_at:'2026-10-07T12:00:00Z'}:d);fixture.tick();});await sibling(0).waitFor({state:'detached'});
+   }
    await all().click();await list().getByRole('button',{name:/Other historical flow/}).waitFor();
    assert(!await list().innerText().then(text=>text.includes('PRIVATE REMOVED ORIGINAL')),'deleted original never disclosed');
    await list().getByRole('button',{name:/Empty topic/}).waitFor();await shot('flat-list');
@@ -688,8 +695,9 @@ const server=http.createServer((req,res)=>{
    await shown('Main planning').waitFor();
    assert.equal(await page.getByRole('navigation',{name:'Topics',exact:true}).getByRole('button',{name:'Main',exact:true}).getAttribute('aria-pressed'),'true','persisted Main survives earlier-root recovery and reload');
    await shot('main-reloaded');
-   await page.evaluate(()=>fixture.delay=fixture.ids.deleted);await all().click();
-   await page.waitForFunction(()=>fixture.requests.some(r=>r.path.includes('/api/dm?id='+fixture.ids.deleted)));
+   // A changed summary makes a new read of that root, held here.
+   const heldFrom=await page.evaluate(()=>{fixture.delay=fixture.ids.deleted;fixture.overview.dms=fixture.overview.dms.map(d=>d.id===fixture.ids.deleted?{...d,last_at:'2026-10-07T13:00:00Z'}:d);const n=fixture.requests.length;fixture.tick();return n;});
+   await page.waitForFunction(n=>fixture.requests.slice(n).some(r=>r.path.includes('/api/dm?id='+fixture.ids.deleted)),heldFrom);await all().click();
    await page.evaluate(()=>fixture.open(fixture.ids.other,'conversation'));
    await shown('Other historical flow').waitFor();
    await list().waitFor({state:'hidden'});
