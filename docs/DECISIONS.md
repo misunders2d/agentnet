@@ -11,7 +11,7 @@ it's scheduled to go off?". He was offered three fixes (show and manage schedule
 on every device; the server holds the encrypted message and releases it on time,
 knowing only when; correct the laptop's clock) and answered "fix it". This
 replaces the rule that scheduled sending belongs to the scheduling device
-(October 16, MEL-637) and the sentence of October 15 that dispatch does not move
+(October 16, MEL-637) and the line in the reminder decision (MEL-670) that dispatch does not move
 between devices.
 
 Reference: WhatsApp's scheduled messages (November 2026) are encrypted and queued
