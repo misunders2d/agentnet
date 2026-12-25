@@ -21,7 +21,7 @@ import (
 	"time"
 )
 
-//go:embed klipy.mjs browser-back.mjs conversation-links.mjs android.js pictures.mjs index.html loader.js core.css skin-base.css skinbar.mjs skinbar.css skin-choice.mjs skins device.mjs engine.mjs spoilers.mjs chatprojection.mjs directtopics.mjs devicehistory.mjs historyarchive.mjs historywindow.mjs historycontribution.mjs topictransfer.mjs wire.mjs optimistic.mjs vendor/age.mjs vendor/qr.mjs vendor/idb.mjs vendor/sse.mjs manifest.webmanifest sw.js workspaces-sw.js drivespace.mjs drivespace.css drivespace-setup.mjs assistant-setup.mjs assistant-setup.css typing.mjs local-skins.mjs skin-gallery.mjs teams.mjs workspaces.mjs workspaces.css setup.mjs getapp.json getapp.mjs landing.mjs landing.css google-signin.mjs
+//go:embed klipy.mjs browser-back.mjs conversation-links.mjs android.js pictures.mjs index.html loader.js core.css skin-base.css skinbar.mjs skinbar.css skin-choice.mjs skins device.mjs engine.mjs spoilers.mjs chatprojection.mjs directtopics.mjs heldschedule.mjs devicehistory.mjs historyarchive.mjs historywindow.mjs historycontribution.mjs topictransfer.mjs wire.mjs optimistic.mjs vendor/age.mjs vendor/qr.mjs vendor/idb.mjs vendor/sse.mjs manifest.webmanifest sw.js workspaces-sw.js drivespace.mjs drivespace.css drivespace-setup.mjs assistant-setup.mjs assistant-setup.css typing.mjs local-skins.mjs skin-gallery.mjs teams.mjs workspaces.mjs workspaces.css setup.mjs getapp.json getapp.mjs landing.mjs landing.css google-signin.mjs
 var files embed.FS
 
 // Open Exchange artwork, kept byte-for-byte in sync with the desktop icon.
@@ -59,6 +59,7 @@ var relayFiles = map[string]string{
 	"/assets/spoilers.mjs":            "spoilers.mjs",
 	"/assets/chatprojection.mjs":      "chatprojection.mjs",
 	"/assets/directtopics.mjs":        "directtopics.mjs",
+	"/assets/heldschedule.mjs":        "heldschedule.mjs",
 	"/assets/devicehistory.mjs":       "devicehistory.mjs",
 	"/assets/historyarchive.mjs":      "historyarchive.mjs",
 	"/assets/historywindow.mjs":       "historywindow.mjs",

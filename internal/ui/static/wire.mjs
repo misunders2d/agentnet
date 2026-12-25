@@ -44,6 +44,7 @@ export const CapHistoryArchive="ha2",SubHistoryArchive="history-archive";
 export const CapOwnSyncV3 = "own3", CapDeviceHistory = CapOwnSyncV3, SubDeviceHistory = "device-history", SubDeviceFile="device-file";
 export const SubTopicSync = "topic-sync";
 export const CapDirectTopicSync="dts1", SubDirectTopicSync="direct-topic-sync";
+export const SubScheduleView="schedule-view"; // what a scheduled message says, for the person's other human devices; read from the relay, never delivered
 export const CapReminderSync = "rem1", SubReminderSync = "reminder-sync";
 // rem2 replaces rem1's capability slot: it reads reminders and blocks (protocol/blocksync.go).
 export const CapReminderSyncV2 = "rem2", SubBlockSync = "block-sync";
@@ -855,8 +856,9 @@ async function checkV2(n) {
     if(n.conv||n.lid||n.root||n.kind!=="message"||!n.replica||n.attachments.length!==1||n.target||n.pid||n.reply_to||n.origin||n.emotion||n.status||n.fan||n.human||n.receiver_route||n.agent_id||n.topic||n.topic_event||n.topic_done||n.quote||n.send_group||n.session||n.fallback)throw Error("history archive: quiet rootless replica required");
     parseHistoryArchive(n.body);if(!n.attachments[0].blob||n.attachments[0].size<1||n.attachments[0].size>HistoryArchiveMaxPart||n.attachments[0].blob.size>HistoryArchiveMaxPart+(Math.floor(HistoryArchiveMaxPart/65536)+1)*16+16+4096)throw Error("history archive exceeds bound");return;
   }
-  if(n.sub===SubModelSync || n.sub===SubReadSync || n.sub===SubInvitationSync || n.sub===SubTopicSync || n.sub===SubTopicStateSync || n.sub===SubReminderSync || n.sub===SubBlockSync || n.sub===SubDirectTopicSync || n.sub===SubDeviceHistory || n.sub===SubDeviceFile) {
+  if(n.sub===SubScheduleView || n.sub===SubModelSync || n.sub===SubReadSync || n.sub===SubInvitationSync || n.sub===SubTopicSync || n.sub===SubTopicStateSync || n.sub===SubReminderSync || n.sub===SubBlockSync || n.sub===SubDirectTopicSync || n.sub===SubDeviceHistory || n.sub===SubDeviceFile) {
     if(n.conv || n.lid || n.root || n.kind!=="message" || !n.replica || n.target || n.pid || (n.attachments.length && n.sub!==SubDeviceFile) || n.attachments.length>1 || n.reply_to || n.origin || n.emotion || n.status || n.fan || n.human || n.receiver_route || n.agent_id || n.topic || n.topic_event || n.topic_done || n.quote)throw Error("read sync: quiet rootless reference carrier required");
+    if(n.sub===SubScheduleView){if(n.send_group||n.session||n.fallback)throw Error("schedule view: quiet carrier required");parseScheduleView(n.body);return;}
     if(n.sub===SubModelSync){if(n.send_group||n.session||n.fallback)throw Error("model sync: quiet carrier required");parseModelSync(n.body);return;}
     if(n.sub===SubDeviceHistory||n.sub===SubDeviceFile){if(n.send_group||n.session||n.fallback)throw Error("device history: quiet carrier required");parseDeviceHistory(n.body,n.sub===SubDeviceFile);return;}
     if(n.sub===SubDirectTopicSync){if(n.send_group||n.session||n.fallback)throw Error("direct topic sync: quiet carrier required");parseDirectTopicSync(n.body);return;}
@@ -952,7 +954,7 @@ export async function seal(m, keys, recipient) {
   // A turn that asks for the recipient's attention names its channel
   // (envelope.SealAttention); only version 2 carries it.
   const chan = m.chan || "";
-  if ((inner.sub === SubHistoryArchive || inner.sub === SubRootSync || inner.sub === SubModelSync || inner.sub === SubReadSync || inner.sub === SubInvitationSync || inner.sub === SubTopicSync || inner.sub === SubTopicStateSync || inner.sub === SubReminderSync || inner.sub === SubBlockSync || inner.sub === SubDirectTopicSync || inner.sub === SubDeviceHistory || inner.sub === SubDeviceFile) && chan) throw new Error("root sync carries no attention");
+  if ((inner.sub === SubHistoryArchive || inner.sub === SubRootSync || inner.sub === SubModelSync || inner.sub === SubReadSync || inner.sub === SubScheduleView || inner.sub === SubInvitationSync || inner.sub === SubTopicSync || inner.sub === SubTopicStateSync || inner.sub === SubReminderSync || inner.sub === SubBlockSync || inner.sub === SubDirectTopicSync || inner.sub === SubDeviceHistory || inner.sub === SubDeviceFile) && chan) throw new Error("root sync carries no attention");
   if (chan && (v !== Version2 || !validChannel(chan))) throw new Error("attention needs a version 2 message and a notification channel");
   const env = { v, id: m.id, from: m.from, to: m.to, ts: m.ts, kind: m.kind, ct,
     blobs: attachments.map((a) => a.blob), session: inner.session, fallback: inner.fallback, attn: !!chan, chan };
@@ -1040,7 +1042,7 @@ export async function open(json, keys, selfAddress, sender) {
     throw new Error("encrypted header does not match signed envelope");
   }
   await checkV2(n);
-  if ((n.sub === SubHistoryArchive || n.sub === SubRootSync || n.sub === SubModelSync || n.sub === SubReadSync || n.sub === SubInvitationSync || n.sub === SubTopicSync || n.sub === SubTopicStateSync || n.sub === SubReminderSync || n.sub === SubBlockSync || n.sub === SubDirectTopicSync || n.sub === SubDeviceHistory || n.sub === SubDeviceFile) && e.attn) throw new Error("root sync carries no attention");
+  if ((n.sub === SubHistoryArchive || n.sub === SubScheduleView || n.sub === SubRootSync || n.sub === SubModelSync || n.sub === SubReadSync || n.sub === SubInvitationSync || n.sub === SubTopicSync || n.sub === SubTopicStateSync || n.sub === SubReminderSync || n.sub === SubBlockSync || n.sub === SubDirectTopicSync || n.sub === SubDeviceHistory || n.sub === SubDeviceFile) && e.attn) throw new Error("root sync carries no attention");
   if (n.attachments.length !== e.blobs.length) throw new Error("encrypted manifest does not match signed attachments");
   n.attachments.forEach((a, i) => {
     const b = e.blobs[i];
@@ -1257,6 +1259,15 @@ export function parseReminderSync(json){
 // are held quietly on every own device; the newest revision wins.
 export const validBlockMark=m=>validID(m.person)&&typeof m.blocked==="boolean"&&validFingerprint(m.writer)&&Number.isSafeInteger(m.revision)&&m.revision>=1;
 export const blockMarkNewer=(a,b)=>!b||a.revision>b.revision||a.revision===b.revision&&a.writer>b.writer;
+// parseScheduleView is protocol.ParseScheduleView: what a scheduled message
+// says, for the person's other devices. Its author is checked by the caller.
+export function parseScheduleView(json){
+ const r=strictRecord(json,MaxBody,"schedule view",{v:"int",id:"string",conv:"string",topic:"string",body:"string",body_in_copy:"boolean",reply_to:"string",quote:"string",due:"int",timezone:"string",persons:"array",pids:"array",author_pid:"string",files:"array"});
+ const s={id:r.id||"",conv:r.conv||"",topic:r.topic||"",body:r.body||"",body_in_copy:!!r.body_in_copy,reply_to:r.reply_to||"",quote:r.quote||"",due:r.due||0,timezone:r.timezone||"",persons:r.persons||[],pids:r.pids||[],author_pid:r.author_pid||"",
+  files:(r.files||[]).map(f=>{const x=strict(f,"schedule view file",{sha256:"string",size:"int",name:"string"});return {sha256:x.sha256||"",size:x.size||0,name:x.name||""};})};
+ if(r.v!==1||!validID(s.id)||!validHash(s.conv)||[s.topic,s.reply_to,s.quote,s.author_pid].some(id=>id&&!validID(id))||s.due<=0||s.due>8640000000000||utf8.encode(s.timezone).length>64||s.body_in_copy&&s.body||![...s.persons,...s.pids].every(validID)||s.files.some(f=>!validHash(f.sha256)||f.size<0||!f.name))throw Error("schedule: invalid view");
+ return s;
+}
 export function parseBlockSync(json){
  const r=strictRecord(json,65536,"block sync",{v:"number",person:"string",roster:"string",blocks:"array"});
  if(r.v!==1||!validID(r.person)||!validHash(r.roster)||!r.blocks?.length||r.blocks.length>64)throw Error("block sync: invalid owner or blocks");

@@ -45,6 +45,10 @@ func TestScheduleEngineRealIndexedDB(t *testing.T) {
 	testOwnDeviceModuleIndexedDB(t, "schedule_engine_check.mjs", "scheduleIDBResult")
 }
 
+func TestBrowserHeldScheduleRealIndexedDB(t *testing.T) {
+	testOwnDeviceModuleIndexedDB(t, "heldschedule_engine_check.mjs", "heldScheduleResult")
+}
+
 func testOwnDeviceModuleIndexedDB(t *testing.T, module, resultField string) {
 	chrome := os.Getenv("AGENTNET_CHROME")
 	if chrome == "" {
