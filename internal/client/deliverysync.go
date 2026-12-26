@@ -16,7 +16,9 @@ CREATE TABLE delivery_marks(
  PRIMARY KEY(owner,fingerprint,conv,lid,hash));
 `
 
-var deliverySyncSchema = deliveryInboxSchema + viewTable("delivery_marks", "delivery_marks", func(row string) string {
+var deliverySyncSchema = deliveryInboxSchema + deliveryQueueSchema +
+	deliveryTrigger("INSERT", "insert") + deliveryTrigger("UPDATE OF state", "update") +
+	viewTable("delivery_marks", "delivery_marks", func(row string) string {
 	return "SELECT CASE WHEN " + row + ".conv='' THEN '*' ELSE 'c:'||" + row + ".conv END AS k"
 })
 

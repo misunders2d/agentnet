@@ -2239,10 +2239,11 @@ func (a *Agent) historyTurn(ctx context.Context) {
 	}
 	more := a.historyStep(ctx) // live arrivals first, before the independent state sweeps
 	upkeepMore := a.runHistoryUpkeep()
+	deliveries := a.syncDeliveries(ctx)
 	direct := a.runDirectHistoryUpkeep()
 	// Pace consecutive background pages. Once caught up, the next push
 	// is new work and must not wait out the previous turn's disk latency.
-	again := upkeepMore || more || direct
+	again := deliveries || upkeepMore || more || direct
 	rest := w.historyRest(time.Since(started), again && a.pacedSync())
 	if again {
 		a.convWork.due(convHistory) // one page per sync; the next follows after its rest

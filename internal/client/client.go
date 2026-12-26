@@ -977,6 +977,10 @@ func (a *Agent) handedOver(env envelope.Envelope, state, path string) (SendResul
 		return SendResult{}, err
 	}
 	a.sendRetry.succeeded()
+	if state == protocol.StateCustody || state == protocol.StateDelivered {
+		a.convWork.due(convHistory)
+		a.kickAfter(50 * time.Millisecond)
+	}
 	if len(env.Blobs) != 0 {
 		a.removeSpoolFiles(env)
 	}
