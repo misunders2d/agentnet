@@ -2238,8 +2238,7 @@ func (a *Agent) historyTurn(ctx context.Context) {
 		a.restartDeferredHistory(started)
 	}
 	more := a.historyStep(ctx) // live arrivals first, before the independent state sweeps
-	upkeepMore := a.runHistoryUpkeep()
-	deliveries := a.syncDeliveries(ctx)
+	upkeepMore, deliveries := a.runHistoryUpkeep(), a.syncDeliveries(ctx)
 	direct := a.runDirectHistoryUpkeep()
 	// Pace consecutive background pages. Once caught up, the next push
 	// is new work and must not wait out the previous turn's disk latency.
