@@ -31,6 +31,10 @@ import (
 // "version" prints the version in <its file>.fakeversion if present, else
 // AGENTNET_FAKE_VERSION, and "sleep" waits.
 func TestMain(m *testing.M) {
+	if os.Getenv("AGENTNET_TEST_AS_PROGRAM") == "1" { // the test binary stands in for agentnet
+		main()
+		os.Exit(0)
+	}
 	// Tests do not run inside the developer's assistant session: a request
 	// made here must not try to return to it. Nor inside an agent run, whose
 	// guard would refuse the commands tested here (runguard.go).

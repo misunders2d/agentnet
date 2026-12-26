@@ -59,6 +59,7 @@ func TestIdleLookupPlans(t *testing.T) {
 			{"HistoryProgress", historyCopyStates, nil, "SEARCH o USING COVERING INDEX outbox_carrier_state (id=?)"},
 			{"deviceHistoryProgress", deviceHistoryCopyStates, nil, "SEARCH o USING COVERING INDEX outbox_carrier_state (id=?)"},
 			{"convControls", convControlsSQL(convControlsIn, convControlsOut), []any{"c1", "self", "fp", "c1"}, "SEARCH o USING INDEX outbox_conv_ref (conv=? AND ref_id>?)"},
+			{"legacyControls", legacyControlsQuery, []any{"peer/x", "self", "fp", "peer/x"}, "SEARCH o USING INDEX outbox_ref (ref_id>?)"},
 			{"reply receiver", replyReceiverWaiting, []any{"b"}, "SEARCH o USING INDEX outbox_reply_receiver (reply_receiver=?)"},
 			{"syncWindow", syncWindowQuery, []any{"peer/x", "f", "peer/x", "f"}, "COVERING INDEX outbox_archive_staged"},
 			{"conversationPeers", conversationPeersQuery, nil, "COVERING INDEX outbox_direct_peer"},
@@ -73,6 +74,99 @@ func TestIdleLookupPlans(t *testing.T) {
 			}
 		}
 	}
+}
+
+// A device thread's controls are the rows device_thread_links names for its
+// peer: native ones by sender or recipient, imported ones by the peer their
+// history names, and no chat's.
+func TestLegacyControlsMatchThreadLinks(t *testing.T) {
+	s := idleStores(t)["fresh"]
+	for _, q := range []string{
+		`INSERT INTO inbox(id,sender,ts,kind,body,received_at,state,sub,ref_id,ref_fp,conv) VALUES
+			('in-native','peer/x',1,'message','b',1,'','reaction','m','f',NULL),('in-other','peer/y',1,'message','b',1,'','reaction','m','f',NULL),('both','peer/x',1,'message','b',1,'','reaction','m','f',NULL),
+			('in-imported','me/phone',1,'message','b',1,'','status','m','f',NULL),('in-moved','peer/x',1,'message','b',1,'','status','m','f',NULL),
+			('in-chat','peer/x',1,'message','b',1,'','reaction','m','f','C'),('in-plain','peer/x',1,'message','b',1,'',NULL,NULL,NULL,NULL)`,
+		`INSERT INTO outbox(id,recipient,body,envelope,state,created_at,sub,ref_id,ref_fp,conv) VALUES
+			('out-native','peer/x','b','{}','delivered',1,'revision','m','f',NULL),('out-other','peer/y','b','{}','delivered',1,'revision','m','f',NULL),('both','peer/y','b','{}','delivered',1,'revision','m','f',NULL),
+			('out-imported','me/phone','b','{}','delivered',1,'status','m','f',NULL),('out-moved','peer/x','b','{}','delivered',1,'status','m','f',NULL),
+			('out-chat','peer/x','b','{}','delivered',1,'revision','m','f','C'),('out-plain','peer/x','b','{}','delivered',1,NULL,NULL,NULL,NULL)`,
+		`INSERT INTO device_history_rows(storage,id,recipient,recipient_fp,peer,direction,author_fp,hash,reply_to,at) VALUES
+			('in','in-imported','','','peer/x','in','','','',1),('in','in-moved','','','peer/y','in','','','',1),
+			('out','out-imported','','','peer/x','out','','','',1),('out','out-moved','','','peer/y','out','','','',1),
+			('in','out-other','','','peer/x','in','','','',1)`,
+	} {
+		if _, err := s.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for peer, want := range map[string]string{
+		"peer/x": "[in/both in/in-imported in/in-native out/out-imported out/out-native]", "peer/y": "[in/in-moved in/in-other out/both out/out-moved out/out-other]", "me/phone": "[]",
+	} {
+		rows, err := legacyControlsIn(s.db, peer, "self", "fp")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got, linked []string
+		for _, r := range rows {
+			storage := "in"
+			if r.isOut {
+				storage = "out"
+			}
+			got = append(got, storage+"/"+r.id)
+			if r.isOut && (r.author != "self" || r.authorFP != "fp") {
+				t.Errorf("%s: %+v", peer, r)
+			}
+		}
+		links, err := s.db.Query(`SELECT l.storage||'/'||l.id FROM device_thread_links l WHERE l.peer=? AND l.id NOT LIKE '%plain'`, peer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for links.Next() {
+			var id string
+			if err := links.Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			linked = append(linked, id)
+		}
+		links.Close()
+		slices.Sort(got)
+		slices.Sort(linked)
+		if fmt.Sprint(got) != want || fmt.Sprint(linked) != want {
+			t.Errorf("%s: controls %v, thread links %v, want %s", peer, got, linked, want)
+		}
+	}
+}
+
+// Where a history file's request stands is extra: when that lookup fails, the
+// chat still opens and the file can still be requested.
+func TestConvMessagesFilesWithoutRequestState(t *testing.T) {
+	s := idleStores(t)["fresh"]
+	for _, q := range []string{
+		`INSERT INTO inbox(id,sender,ts,kind,body,received_at,received_ms,state,conv,lid,verified_by) VALUES('m','peer/x',1,'message','b',1,1000,'','C','m','f')`,
+		`INSERT INTO attachments(message_id,blob_id,name,size,sha256,ct_size,ct_sha256) VALUES('m','` + historyBlob + `0','a',1,'x',0,''),('m','` + historyBlob + `1','b',1,'y',0,'')`,
+		`INSERT INTO file_requests(message_id,sha256,state,updated_at) VALUES('m','y','requested',1)`,
+	} {
+		if _, err := s.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := func(states ...string) {
+		t.Helper()
+		msgs, err := s.convMessages("C", "me/desk", "fp", nil)
+		if err != nil || len(msgs) != 1 || len(msgs[0].Attachments) != 2 {
+			t.Fatalf("%v %+v", err, msgs)
+		}
+		for i, f := range msgs[0].Attachments {
+			if f.Name != string("ab"[i]) || f.Availability != states[i] {
+				t.Errorf("file %d: %s %q, want %q", i, f.Name, f.Availability, states[i])
+			}
+		}
+	}
+	want("requestable", "requested")
+	if _, err := s.db.Exec(`DROP TABLE file_requests`); err != nil {
+		t.Fatal(err)
+	}
+	want("requestable", "requestable")
 }
 
 // A history-archive part's uploads (sent_attachments, uploads; the part is an

@@ -415,17 +415,19 @@ func TestRelayAttachmentDriveConsentNetworkDoesNotBlockLocalCustody(t *testing.T
 			}()
 			select {
 			case <-blocked:
-			case <-time.After(time.Second):
-				t.Fatal("consent did not reach provider gate")
+			case code := <-callback:
+				t.Fatal("consent did not reach provider gate", code)
 			}
 			uploaded := make(chan string, 1)
 			data := []byte("local custody during slow OAuth folder setup")
 			go func() { uploaded <- a.upload(t, h, b.addr, data) }()
+			// The provider holds consent until unblock: whichever ends first
+			// tells, however slow the machine is.
 			var id string
 			select {
 			case id = <-uploaded:
-			case <-time.After(500 * time.Millisecond):
-				t.Fatal("OAuth network held the local custody lock")
+			case code := <-callback:
+				t.Fatal("OAuth network held the local custody lock", code)
 			}
 			if err := blobfile.Check(h.blobPath(id, true), int64(len(data)), digest(data)); err != nil {
 				t.Fatal(err)

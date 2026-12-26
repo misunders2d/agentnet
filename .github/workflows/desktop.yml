@@ -1,7 +1,7 @@
 name: desktop
 # The AgentNet app for Windows, macOS and Linux (desktop/build.sh): the
 # shell's own tests, then the installers, kept as artifacts for a week.
-# Called by go.yml (every run) and release.yml (a release's version).
+# Called by go.yml (Linux only on a pull request) and release.yml (a release's version).
 on:
   workflow_call:
     inputs:

@@ -62,13 +62,27 @@ func (f *faults) take(r *http.Request) *fault {
 	return nil
 }
 
+// faultRT is a transport faults can join while its agent runs: runAgent puts
+// one in place before the daemon starts, so nothing swaps a transport in use.
 type faultRT struct {
 	base http.RoundTripper
-	f    *faults
+	mu   sync.Mutex
+	all  []*faults
 }
 
-func (rt faultRT) RoundTrip(r *http.Request) (*http.Response, error) {
-	rule := rt.f.take(r)
+func (rt *faultRT) take(r *http.Request) *fault {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	for _, f := range rt.all {
+		if rule := f.take(r); rule != nil {
+			return rule
+		}
+	}
+	return nil
+}
+
+func (rt *faultRT) RoundTrip(r *http.Request) (*http.Response, error) {
+	rule := rt.take(r)
 	if rule == nil {
 		return rt.base.RoundTrip(r)
 	}
@@ -80,10 +94,52 @@ func (rt faultRT) RoundTrip(r *http.Request) (*http.Response, error) {
 	return nil, errInjected
 }
 
+// CloseIdleConnections keeps Close releasing the agent's Hub connections.
+func (rt *faultRT) CloseIdleConnections() {
+	if c, ok := rt.base.(interface{ CloseIdleConnections() }); ok {
+		c.CloseIdleConnections()
+	}
+}
+
+func faultPoint(a *Agent) *faultRT {
+	rt, ok := a.hub.http.Transport.(*faultRT)
+	if !ok {
+		rt = &faultRT{base: a.hub.http.Transport}
+		a.hub.http.Transport = rt
+	}
+	return rt
+}
+
 func injectFaults(a *Agent) *faults {
-	f := &faults{}
-	a.hub.http.Transport = faultRT{a.hub.http.Transport, f}
+	f, rt := &faults{}, faultPoint(a)
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	rt.all = append(rt.all, f)
 	return f
+}
+
+// Faults join an agent whose daemon is already sending (run with -race): on
+// 967551da this helper swapped the transport under it and failed a release run.
+func TestFaultsJoinARunningAgent(t *testing.T) {
+	w := newWorld(t, "")
+	runAgent(t, w.alice)
+	ctx, stop := context.WithCancel(tctx(t))
+	busy := make(chan struct{})
+	go func() {
+		defer close(busy)
+		for ctx.Err() == nil {
+			_ = w.alice.hub.do(ctx, "GET", "/v1/version", nil, nil)
+		}
+	}()
+	injectFaults(w.alice).add("GET", "/v1/version", 1, false)
+	eventually(t, "the fault to be used", func() bool {
+		rt := faultPoint(w.alice)
+		rt.all[0].mu.Lock()
+		defer rt.all[0].mu.Unlock()
+		return rt.all[0].rules[0].times == 0
+	})
+	stop()
+	<-busy
 }
 
 func tctx(t *testing.T) context.Context {
@@ -151,6 +207,7 @@ func mustJoin(t *testing.T, home, code, name string) *Agent {
 func runAgent(t *testing.T, a *Agent) func() {
 	t.Helper()
 	startLog(t, a, t.Logf)
+	faultPoint(a)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { a.Run(ctx, RunOptions{}); close(done) }()
@@ -238,7 +295,7 @@ func TestJoinResponseLostThenRetried(t *testing.T) {
 
 	f := &faults{}
 	f.add("POST", "/v1/join", 1, true)
-	wrapTransport = func(rt http.RoundTripper) http.RoundTripper { return faultRT{rt, f} }
+	wrapTransport = func(rt http.RoundTripper) http.RoundTripper { return &faultRT{base: rt, all: []*faults{f}} }
 	_, err := Join(tctx(t), home, code, "desk")
 	wrapTransport = nil
 	if err == nil {

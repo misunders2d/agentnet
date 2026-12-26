@@ -1057,14 +1057,15 @@ func (s *store) withoutErased(peer, selfFP string, links []link) ([]link, error)
 // left to show: it is then left out of conversation lists until a later
 // turn arrives.
 func (s *store) convDeleted(conv, selfFP string) bool {
-	var deleted, visible int
-	s.db.QueryRow(`SELECT count(*) FROM conv_erased WHERE conv = ?`, conv).Scan(&deleted)
-	if deleted == 0 {
+	var deleted, visible bool
+	s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM conv_erased WHERE conv = ?)`, conv).Scan(&deleted)
+	if !deleted {
 		return false
 	}
-	s.db.QueryRow(`SELECT (SELECT count(*) FROM inbox i WHERE i.conv = ? AND i.local = 0 AND i.ref_id IS NULL AND coalesce(i.sub, '') IN `+erasableSubs+` AND NOT `+erasedIn+`)
-		+ (SELECT count(*) FROM outbox o WHERE o.conv = ? AND o.ref_id IS NULL AND coalesce(o.sub, '') IN `+erasableSubs+` AND NOT `+erasedOut+`)`, conv, conv, selfFP).Scan(&visible)
-	return visible == 0
+	// The first turn left answers it: a long chat's other turns are not read.
+	s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM inbox i WHERE i.conv = ? AND i.local = 0 AND i.ref_id IS NULL AND coalesce(i.sub, '') IN `+erasableSubs+` AND NOT `+erasedIn+`)
+		OR EXISTS(SELECT 1 FROM outbox o WHERE o.conv = ? AND o.ref_id IS NULL AND coalesce(o.sub, '') IN `+erasableSubs+` AND NOT `+erasedOut+`)`, conv, conv, selfFP).Scan(&visible)
+	return !visible
 }
 
 // DeviceChatNote is what a device topic or chat deletion says (ui

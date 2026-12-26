@@ -349,7 +349,7 @@ func TestGroupGuestCapturedMessageControls(t *testing.T) {
 	}
 	// Produce a real V3 control through Revise, hold its actual network POST,
 	// then change the reader's signed sessions before retrying that same copy.
-	transport := member.hub.http.Transport.(*humanEditOfflineTransport)
+	transport := faultPoint(member).base.(*humanEditOfflineTransport)
 	transport.target.Store(guest.Address)
 	transport.blocked.Store(true)
 	if _, e = member.Revise(tctx(t), anchoredRef, "Queued captured revision"); e != nil {

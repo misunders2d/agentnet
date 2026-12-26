@@ -416,14 +416,26 @@ func (s *store) cursor(harness, session string) (pos int64, known bool, err erro
 }
 
 // setCursor moves a session's cursor forward (never back) and forgets
-// sessions unused for attentionKeep days.
+// sessions unused for attentionKeep days. A check that moves nothing writes
+// nothing, except the last use once a day: an idle Pi session checks again at
+// every database write (hooks/agentnet-pi.ts), so a check that always wrote
+// was its own next wake, about once a second for as long as Pi stayed open,
+// and each write told the open page that everything had changed.
 func (s *store) setCursor(harness, session string, pos int64) error {
 	now := time.Now()
+	var had, seen int64
+	err := s.db.QueryRow(`SELECT pos, seen_at FROM attention WHERE harness = ? AND session = ?`, harness, session).Scan(&had, &seen)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if err == nil && had >= pos && seen > now.AddDate(0, 0, -1).Unix() {
+		return nil
+	}
 	if _, err := s.db.Exec(`INSERT INTO attention(harness, session, pos, seen_at) VALUES(?, ?, ?, ?)
 		ON CONFLICT(harness, session) DO UPDATE SET pos = max(pos, excluded.pos), seen_at = excluded.seen_at`,
 		harness, session, pos, now.Unix()); err != nil {
 		return err
 	}
-	_, err := s.db.Exec(`DELETE FROM attention WHERE seen_at < ?`, now.AddDate(0, 0, -attentionKeep).Unix())
+	_, err = s.db.Exec(`DELETE FROM attention WHERE seen_at < ?`, now.AddDate(0, 0, -attentionKeep).Unix())
 	return err
 }

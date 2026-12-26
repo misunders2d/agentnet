@@ -27,7 +27,7 @@ func warmSend(t *testing.T, w *world, a *Agent, send func() ConvSent) (ConvSent,
 		at := a.MemberView().At
 		w.hub.SetHold(nil)
 		send()
-		time.Sleep(200 * time.Millisecond) // its receipts and background work
+		asksNothing(t, w, a) // its receipts and background work
 		w.hub.SetHold(func(r *http.Request) {
 			if r.Header.Get(protocol.HeaderAgent) == a.Address {
 				time.Sleep(sendRelayAway)
@@ -48,6 +48,30 @@ func warmSend(t *testing.T, w *world, a *Agent, send func() ConvSent) (ConvSent,
 	}
 	t.Fatal("member lists kept arriving")
 	return ConvSent{}, nil, 0
+}
+
+// asksNothing waits until a has asked the Hub nothing for a second. A fixed wait let
+// a slow machine's leftovers from the setup count as the measured send's.
+func asksNothing(t *testing.T, w *world, a *Agent) {
+	t.Helper()
+	asked := func() (n int) {
+		for _, r := range w.hub.Requests() {
+			if strings.HasPrefix(r, a.Address+" ") {
+				n++
+			}
+		}
+		return n
+	}
+	n, since, from := asked(), time.Now(), time.Now()
+	for time.Since(since) < time.Second {
+		if time.Since(from) > 30*time.Second {
+			t.Fatal("the agent kept asking the Hub with nothing to do")
+		}
+		time.Sleep(20 * time.Millisecond)
+		if now := asked(); now != n {
+			n, since = now, time.Now()
+		}
+	}
 }
 
 // wantOneTrip: the send asked nothing first, and every copy is with the Hub.

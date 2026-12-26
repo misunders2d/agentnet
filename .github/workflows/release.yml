@@ -1,7 +1,8 @@
 name: release
-# A tag vX.Y.Z makes a DRAFT release with the agentnet program for every
+# A tag vX.Y.Z, on a commit whose every check passed (scripts/release-ready.sh;
+# anything missing, running, skipped or failed stops here), makes a DRAFT with the agentnet program for every
 # system (scripts/build.sh), desktop installers (desktop.yml), the Android APK
-# and one SHA256SUMS over all of them. The owner checks and publishes it;
+# and one SHA256SUMS over all of them. docs/RELEASE.md says how to publish it;
 # the relay's "Get AgentNet" links work once it is published.
 on:
   push:
@@ -15,17 +16,38 @@ on:
 permissions:
   contents: read
 jobs:
-  app:
-    uses: ./.github/workflows/desktop.yml
-    with:
-      version: ${{ inputs.release_tag || github.ref_name }}
-      ref: refs/tags/${{ inputs.release_tag || github.ref_name }}
-  program:
+  ready:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      commit: ${{ steps.ready.outputs.commit }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: refs/tags/${{ inputs.release_tag || github.ref_name }}
+      - id: ready
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          commit=$(git rev-parse HEAD)
+          scripts/release-ready.sh "$commit"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+  app:
+    needs: ready
+    uses: ./.github/workflows/desktop.yml
+    with:
+      version: ${{ inputs.release_tag || github.ref_name }}
+      ref: ${{ needs.ready.outputs.commit }}
+  program:
+    needs: ready
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.ready.outputs.commit }}
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -44,12 +66,13 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   android:
+    needs: ready
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          ref: refs/tags/${{ inputs.release_tag || github.ref_name }}
+          ref: ${{ needs.ready.outputs.commit }}
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -85,11 +108,22 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   draft:
-    needs: [app, program, android]
+    needs: [ready, app, program, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write # this job only: it creates the draft release
+      actions: read
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.release_tag || github.ref_name }}
+      - name: still the same commit, still ready
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ needs.ready.outputs.commit }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$COMMIT"
+          scripts/release-ready.sh "$COMMIT"
       - uses: actions/download-artifact@v4
         with:
           path: files

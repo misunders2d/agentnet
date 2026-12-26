@@ -358,12 +358,19 @@ func (a *Agent) mayDeliverReadSync(env envelope.Envelope) (bool, bool, error) {
 	if state != stateQueued {
 		return true, false, nil
 	}
-	if err = a.refreshRecipientPerson(context.Background(), env.To, map[string]error{}); err != nil {
-		return true, false, err
-	}
 	r, err := protocol.ParseReadSync([]byte(body))
 	if err == nil {
-		err = readSyncAuthority(a.store.db, r, env.From, a.Self().Fingerprint(), env.To, fp)
+		// As at admission: a roster the connected stream's member list names is
+		// this person's newest. Anything it does not prove still asks the relay.
+		authority := func() error {
+			return readSyncAuthority(a.store.db, r, env.From, a.Self().Fingerprint(), env.To, fp)
+		}
+		if !a.listedPerson(r.Person) || authority() != nil {
+			if err = a.refreshRecipientPerson(context.Background(), env.To, map[string]error{}); err != nil {
+				return true, false, err
+			}
+		}
+		err = authority()
 	}
 	key, pending, found, e := a.store.peer(env.To)
 	if e != nil {

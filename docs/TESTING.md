@@ -220,7 +220,7 @@ are unchanged.
 
 ## Release gates: how to run them
 
-The rules are in AGENTS.md. The mixed-version gate in full, unchanged:
+[RELEASE.md](RELEASE.md) is the procedure; these are its gates in full.
 
 - **Mixed-version gate, required before every release** ("older apps must not
   impede others"): `TestMixedVersion` (itest/mixedversion_test.go) runs real
@@ -254,4 +254,36 @@ The rules are in AGENTS.md. The mixed-version gate in full, unchanged:
   every screen, set `AGENTNET_THEME_SHOTS=DIR`: a person or agent still looks
   at them, since a rule cannot see everything.
 
-The skins gate's steps are in AGENTS.md ("Skins gate").
+- **Skins gate, required before every release** (owner rule, v0.8.25: "if we
+  ever change the contract, the skins should also be updated"). The skin
+  contract is docs/UI_SKINS.md with its route reference docs/HOST_API_ROUTES.md
+  and the Comic kit (internal/ui/web/src/skin/README.md). Before tagging, in an
+  agentnet-skins checkout pin `upstream.json` to the release candidate and run
+  `AGENTNET_SOURCE=<this repository> npm test`: every skin in the collection,
+  standalone and overlay, must pass against the candidate, and Pulp must pass
+  the theme check too (docs/TESTING.md, "Theme check"). A skin that fails is
+  fixed in agentnet-skins (and its gallery release republished) or the contract
+  change is reverted; never release past it. A skin's `agentnet` field names the
+  release it was checked against.
+
+- **Responsiveness gate, required before every release** (owner, October 26–27, 2026; later owner
+  clarification): the next release must show intended local feedback in under
+  one second. This is a ceiling: still fix proven interface bugs and avoidable
+  blocking, and aim for immediate local updates. Sergey explicitly removed Telegram login and live Slack/Telegram
+  comparisons; this is an acceptance target, not measured parity. Every reachable
+  user interaction must have an explicit inventory entry and an executed
+  rendered test: every clickable control, menu option, dialog action and
+  meaningful state across supported platforms and skins. Shared-handler tests
+  and representative workload counts do not establish complete control coverage.
+  Measure input-to-visible-feedback and input-to-confirmed-result separately,
+  with normal and 10x history, cold/warm views and concurrent synchronization.
+  Record the measured conditions and enforce the under-1100-ms local-feedback
+  bound (owner, 2026-11-08: "if it's slightly above 1 s - that's also
+  acceptable"; the latency fixture, its verdict and the coverage gate use
+  <1100 ms).
+  Slow, failing, skipped or untested required
+  interactions block publication. Earlier accepted latency/physical-device
+  limits do not waive this next-release gate. Preserve truthful pending,
+  delivery, permission and failure states; optimistic success must not hide
+  delays. [docs/INTERACTION_COVERAGE.md](INTERACTION_COVERAGE.md) records the
+  inventory, acceptance and outstanding evidence.

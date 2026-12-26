@@ -32,8 +32,8 @@ servers use the command line.
 
 - Check the [latest published release](https://github.com/misunders2d/agentnet/releases/latest)
   for downloadable builds. See [CHANGELOG.md](../CHANGELOG.md) for changes.
-- Every release must pass the gates in AGENTS.md (mixed-version, skins,
-  responsiveness) and the full suite in [TESTING.md](TESTING.md).
+- [RELEASE.md](RELEASE.md) is how a release is made; its gates and the full
+  suite are in [TESTING.md](TESTING.md).
 - [NEXT_RELEASE.md](NEXT_RELEASE.md) and `docs/plans/` hold earlier release
   plans and records. They are history, not the current plan; open work is
   tracked in Linear (`MEL-…` issues) and in pull requests.

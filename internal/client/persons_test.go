@@ -94,6 +94,7 @@ func linkPhone(t *testing.T, at *Agent, name string) (phone *Agent, awaited chan
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { phone.Close() })
+	faultPoint(phone)
 	if s := phone.LinkState(); s.State != LinkPending || s.Approver != at.Address {
 		t.Fatalf("link state %+v", s)
 	}

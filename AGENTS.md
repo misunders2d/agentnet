@@ -4,7 +4,7 @@ AgentNet is a small, self-hosted communicator for coding agents: one Go
 program, `agentnet`, that is both the laptop client and the Hub.
 
 - **Start**: [docs/HANDOFF.md](docs/HANDOFF.md) (current scope, architecture, file map; past releases in [docs/HANDOFF_RELEASE_LOG.md](docs/HANDOFF_RELEASE_LOG.md)).
-- **Tests, CI partitions, release-gate runs**: [docs/TESTING.md](docs/TESTING.md).
+- **Tests, CI partitions, release-gate runs**: [docs/TESTING.md](docs/TESTING.md). **Releasing**: [docs/RELEASE.md](docs/RELEASE.md).
 - **Also**: [docs/DECISIONS.md](docs/DECISIONS.md) (decisions, Linear map), [README.md](README.md), [docs/revival/INSTALL.md](docs/revival/INSTALL.md); `docs/revival/M1.md` … `M4.md` record each part's design, tests and honest limits.
 
 ## Task routing
@@ -25,7 +25,7 @@ Read the area's doc before changing it. `focus X` is `scripts/test-focus.sh X`;
 | UI server | `internal/ui/server.go`, `live.go` | `ui.Live` | `ui/doc.go`, HOST_API_ROUTES.md | `focus ui-server` |
 | UI / Comic | `internal/ui/web/src/` | `web/src/store.ts` | `internal/ui/web/CONTRACTS.md` | `go test ./internal/ui -run TestTypeScriptViewTypes` |
 | Boundaries | `internal/arch_test.go` | none | this file | `focus arch` |
-| Release, CI | `.github/workflows/go.yml` | none | TESTING.md, NEXT_RELEASE.md | `scripts/check-changed.sh` |
+| Release, CI | `.github/workflows/go.yml` | none | TESTING.md, RELEASE.md | `scripts/check-changed.sh` |
 
 Docs are under `docs/`; Go paths under `internal/`. The retired bundled app
 (`internal/ui/static/app.js` and its siblings) has been removed; Classic and
@@ -219,33 +219,22 @@ Pulp live in `agentnet-skins`, and `internal/arch_test.go` keeps it out.
   Missing counterpart/reuse evidence or failing immediate/error/recovery behavior
   blocks acceptance of the interaction change and publication. Record evidence
   in [docs/INTERACTION_COVERAGE.md](docs/INTERACTION_COVERAGE.md).
-- **Next-release responsiveness gate** (owner, October 26–27, 2026; later owner
-  clarification): the next release must show intended local feedback in under
-  one second. This is a ceiling: still fix proven interface bugs and avoidable
-  blocking, and aim for immediate local updates. Sergey explicitly removed Telegram login and live Slack/Telegram
-  comparisons; this is an acceptance target, not measured parity. Every reachable
-  user interaction must have an explicit inventory entry and an executed
-  rendered test: every clickable control, menu option, dialog action and
-  meaningful state across supported platforms and skins. Shared-handler tests
-  and representative workload counts do not establish complete control coverage.
-  Measure input-to-visible-feedback and input-to-confirmed-result separately,
-  with normal and 10x history, cold/warm views and concurrent synchronization.
-  Record the measured conditions and enforce the under-1100-ms local-feedback
-  bound (owner, 2026-11-08: "if it's slightly above 1 s - that's also
-  acceptable"; the latency fixture, its verdict and the coverage gate use
-  <1100 ms).
-  Slow, failing, skipped or untested required
-  interactions block publication. Earlier accepted latency/physical-device
-  limits do not waive this next-release gate. Preserve truthful pending,
-  delivery, permission and failure states; optimistic success must not hide
-  delays. [docs/INTERACTION_COVERAGE.md](docs/INTERACTION_COVERAGE.md) records the
-  inventory, acceptance and outstanding evidence.
-- **Batch verification before expensive runs.** Reproduce and fix known issues
-  with cheap, focused checks first. Collect failures from an existing full run,
-  address them together, and start another full/platform suite only when the
-  integrated candidate is stable. Do not spend a separate 20–30-minute run on
-  each bug. Retain valid evidence for unchanged code and rerun affected checks
-  after a fix; complete the required release gates before publishing.
+- **Every control answers in under 1100 ms** (owner, October 26–27 and
+  2026-11-08), with normal and 10x history and while syncing. It is a ceiling:
+  aim for immediate. Every reachable control, menu option, dialog action and
+  state has an inventory entry in
+  [docs/INTERACTION_COVERAGE.md](docs/INTERACTION_COVERAGE.md) and a rendered
+  test that ran. Slow, failing, skipped or untested ones block a release. In
+  full: [docs/TESTING.md](docs/TESTING.md), "Responsiveness gate".
+- **Build exactly what was approved** (owner, 2026-12-26: "I approved a
+  specific design"). A test, a reviewer or your own better idea never changes it. Ask
+  before departing from it, and never let him find out from the release.
+- **One release for everything that is ready, and only when every check has
+  passed on that commit** (owner, 2026-12-26). v0.11.44 was published while its
+  checks still ran, and they failed. [docs/RELEASE.md](docs/RELEASE.md) is the
+  whole procedure; follow it line by line. Until then: cheap focused checks
+  first, collect failures and fix them together, keep valid results for
+  unchanged code.
 - Credit participating coding agents in commit trailers: Codex uses
   `Co-authored-by: Codex <noreply@openai.com>` and Claude uses
   `Co-authored-by: Claude <noreply@anthropic.com>`. Credit actual contributors;
@@ -259,26 +248,10 @@ Pulp live in `agentnet-skins`, and `internal/arch_test.go` keeps it out.
   Platform-specific and opt-in skips must not be reported as executed tests.
   Add a focused regression for every bug. Tests that need a real model or
   infrastructure are opt-in (`AGENTNET_LIVE=claude`, `scripts/hub-container-test.sh`).
-- **Mixed-version gate, required before every release** ("older apps must not
-  impede others"): `TestMixedVersion` (itest/mixedversion_test.go) runs real
-  programs: a relay built from this source as the next release (latest-only
-  policy on), devices on this source, and devices on the newest published
-  release tag below HEAD (v0.8.16 for v0.8.17), built from that tag. It checks
-  that suspension of outdated devices leaves the others' DMs and groups
-  undisturbed and nothing loops, and that an update by hand delivers the
-  backlog. How to run it: [docs/TESTING.md](docs/TESTING.md). Without the tag
-  it skips, and a skip is not a pass.
-- **Skins gate, required before every release** (owner rule, v0.8.25: "if we
-  ever change the contract, the skins should also be updated"). The skin
-  contract is docs/UI_SKINS.md with its route reference docs/HOST_API_ROUTES.md
-  and the Comic kit (internal/ui/web/src/skin/README.md). Before tagging, in an
-  agentnet-skins checkout pin `upstream.json` to the release candidate and run
-  `AGENTNET_SOURCE=<this repository> npm test`: every skin in the collection,
-  standalone and overlay, must pass against the candidate, and Pulp must pass
-  the theme check too (docs/TESTING.md, "Theme check"). A skin that fails is
-  fixed in agentnet-skins (and its gallery release republished) or the contract
-  change is reverted; never release past it. A skin's `agentnet` field names the
-  release it was checked against.
+- **Gates before every release**, how to run them in
+  [docs/TESTING.md](docs/TESTING.md): mixed versions ("older apps must not
+  impede others"), skins ("if we ever change the contract, the skins should
+  also be updated"), theme check, responsiveness, Android. A skip is not a pass.
 - Claims must match evidence: cross-compiling is not running on that OS;
   a local container test is not a platform deployment.
 - Schema changes are new SQL steps appended in the owning store; never edit

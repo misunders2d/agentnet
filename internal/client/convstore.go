@@ -1133,12 +1133,6 @@ func (s *store) convMessages(conv, self, selfFP string, own map[string]bool, sel
 		}
 		scanned = append(scanned, &m)
 	}
-	fileKey := func(m ConvMessage) string {
-		if m.Via != "" {
-			return "in/" + m.ID // received from another device of this person
-		}
-		return m.Dir + "/" + m.ID
-	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
@@ -1178,25 +1172,29 @@ func (s *store) convMessages(conv, self, selfFP string, own map[string]bool, sel
 		}
 		out[i].State, out[i].Detail = notSentFirst(out[i].State, out[i].Detail, out[i].Copies)
 	}
-	var files, receivedFiles, sentFiles map[string][]FileInfo
-	if partial || only {
-		// Keep the exact chosen copy's manifest and file order. Batch the
-		// indexed lookups so a native correction doesn't queue a separate
-		// read for every previously delivered message.
-		var inIDs, outIDs []string
-		for _, m := range out {
-			if m.Dir == "out" && m.Via == "" {
-				outIDs = append(outIDs, m.ID)
-			} else {
-				inIDs = append(inIDs, m.ID)
-			}
+	// Keep the exact chosen copy's manifest and file order. Looking the files
+	// up by message reads their own index; joining from the chat read every
+	// message's row of a long chat, with its text, to find a few files.
+	var inIDs, outIDs []string
+	for _, m := range out {
+		if m.Dir == "out" && m.Via == "" {
+			outIDs = append(outIDs, m.ID)
+		} else {
+			inIDs = append(inIDs, m.ID)
 		}
-		receivedFiles, sentFiles, err = s.pageFiles(inIDs, outIDs)
-	} else {
-		files, err = s.convFiles(conv)
 	}
+	receivedFiles, sentFiles, err := s.pageFiles(inIDs, outIDs)
 	if err != nil {
 		return nil, err
+	}
+	if !partial && !only {
+		// Known from history only: where its request stands. A failed lookup
+		// leaves that file "requestable"; it never fails the chat.
+		for id, files := range receivedFiles {
+			for i := range files {
+				markHistoryAvailabilityIn(s.db, id, files[i:i+1])
+			}
+		}
 	}
 	for i := range out {
 		// Preserve the exact chosen physical copy, including own-device inbox
@@ -1209,14 +1207,10 @@ func (s *store) convMessages(conv, self, selfFP string, own map[string]bool, sel
 			}
 			out[i].humanRaw = ""
 		}
-		if partial || only {
-			if out[i].Dir == "out" && out[i].Via == "" {
-				out[i].Attachments = sentFiles[out[i].ID]
-			} else {
-				out[i].Attachments = receivedFiles[out[i].ID]
-			}
+		if out[i].Dir == "out" && out[i].Via == "" {
+			out[i].Attachments = sentFiles[out[i].ID]
 		} else {
-			out[i].Attachments = files[fileKey(out[i])]
+			out[i].Attachments = receivedFiles[out[i].ID]
 		}
 		target := ""
 		if out[i].Target != nil {
@@ -1228,47 +1222,6 @@ func (s *store) convMessages(conv, self, selfFP string, own map[string]bool, sel
 		for _, copy := range out[i].Copies {
 			if copy.State == "custody" || copy.State == "delivered" {
 				out[i].SendStopped, out[i].DeliveryUncertain = false, false
-			}
-		}
-	}
-	return out, nil
-}
-
-// convFiles returns the files of conv's messages by "in/ID" and "out/ID".
-func (s *store) convFiles(conv string) (map[string][]FileInfo, error) {
-	out := map[string][]FileInfo{}
-	rows, err := s.db.Query(`
-		SELECT 'in/' || a.message_id, a.blob_id, a.name, a.size, a.sha256, a.ct_size, a.ct_sha256, coalesce(a.saved_path, ''), a.rowid, 0
-		  FROM attachments a JOIN inbox i ON i.id = a.message_id WHERE i.conv = ? AND i.local = 0
-		UNION ALL
-		SELECT 'out/' || f.message_id, f.blob_id, f.name, f.size, f.sha256, 0, '', '', f.rowid, 1
-		  FROM sent_attachments f JOIN outbox o ON o.id = f.message_id WHERE o.conv = ?
-		ORDER BY 10, 9`, conv, conv)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var key string
-		var f FileInfo
-		var rowid, sent int64
-		if err := rows.Scan(&key, &f.BlobID, &f.Name, &f.Size, &f.SHA256, &f.ctSize, &f.ctSHA256, &f.SavedPath, &rowid, &sent); err != nil {
-			return nil, err
-		}
-		out[key] = append(out[key], f)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	rows.Close()
-	for key, files := range out { // known from history only: where its request stands
-		for i, f := range files {
-			if strings.HasPrefix(f.BlobID, historyBlob) {
-				files[i].Availability = "requestable"
-				var state string
-				if s.db.QueryRow(`SELECT state FROM file_requests WHERE message_id = ? AND sha256 = ?`, strings.TrimPrefix(key, "in/"), f.SHA256).Scan(&state) == nil {
-					files[i].Availability = state
-				}
 			}
 		}
 	}

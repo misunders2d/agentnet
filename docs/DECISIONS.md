@@ -1930,3 +1930,25 @@ slack-style options". Telegram Desktop (source ee5819b) is the model for the row
   they have no bubble and the time is on the picture. While a message waits with
   something to say, failed, or is being changed, it keeps its bubble.
 - Reactions are neutral; yours has an outline.
+
+## December 26, 2026 — how releases are made (owner)
+
+The owner: "this is the THIRD release today", "ONE release instead of" three,
+"do the tests better". He had also said "release when all
+green, of course", and v0.11.44 was published at 16:03 UTC while
+[its run](https://github.com/misunders2d/agentnet/actions/runs/51969309590)
+was unfinished; it ended failed at 16:26 (a data race in a test's own fault
+injection, and three Mac jobs that never got a machine). Its message row was
+not the one he had approved, and nobody told him. An idle Pi session kept both
+his laptops reading their whole database, which no check looked for.
+
+The speed checks AGENTS.md requires had not run on it either: the last such run
+was for v0.11.38, on December 23.
+
+From now on [RELEASE.md](RELEASE.md) is the procedure, and the release job
+itself refuses a commit without a passed full run (`scripts/release-ready.sh`).
+A pull request runs all Linux jobs, race suite included; Windows, macOS and
+Android run once for the candidate, or on the branch when the change is theirs.
+Merging used to repeat all of it: about 56 jobs, twice per change, with five
+Macs for the whole account. On v0.11.44 `scripts/idle-check.sh` fails on both
+laptops (146 and 51 MiB/s).
