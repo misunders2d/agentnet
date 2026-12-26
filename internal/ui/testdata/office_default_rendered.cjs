@@ -5,6 +5,7 @@
 // program's catalog without Office opens Comic. MEL-823: Office's message
 // column fills a laptop's conversation pane; Comic keeps its 880px column.
 //   node office_default_rendered.cjs DAEMON_URL_WITH_TOKEN
+const { openTools } = require('./message_tools.cjs');
 const path = require('path'), assert = require('node:assert/strict');
 const { chromium } = require(process.env.AGENTNET_PLAYWRIGHT || 'playwright-core');
 const [target] = process.argv.slice(2);
@@ -175,7 +176,7 @@ const origin = new URL(target).origin;
       assertBubbleWidths(col, view.touch ? 245 : 632, view.touch ? 318 : 640, view.tag);
       if (!view.touch) {
         for (const bubble of await fresh.page.locator('[data-part=bubble]').filter({ hasText: 'Это длинное сообщение' }).all()) {
-          await bubble.hover();
+          await openTools(bubble.locator('xpath=ancestor::*[@data-mid][1]'));
           const actions = bubble.getByRole('button', { name: 'More actions' });
           const box = await actions.boundingBox();
           assert(box && box.x >= view.width - col.pane && box.x + box.width <= view.width, 'message actions fit inside the pane');

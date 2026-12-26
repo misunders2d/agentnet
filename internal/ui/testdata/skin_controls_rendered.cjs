@@ -1,4 +1,5 @@
 // Disposable public-host fixtures with actual skin source and existing style/assets.
+const { openTools } = require('./message_tools.cjs');
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),assert=require('node:assert/strict');
 const {chromium}=require(process.env.AGENTNET_PLAYWRIGHT);
 const repo=process.env.AGENTNET_SOURCE||path.resolve(__dirname,'../../..'),collection=process.env.AGENTNET_COLLECTION_SOURCE||path.resolve(repo,'../agentnet-skins'),preview=process.env.AGENTNET_UI_PREVIEW_DIR;
@@ -73,7 +74,7 @@ const server=http.createServer((req,res)=>{
    await field.fill('Ordinary composer send');await composer.getByRole('button',{name:/^Send/}).click();await page.waitForFunction(()=>posts.length===1);
    assert.equal(await page.evaluate(()=>posts[0].body.quote||''),'','ordinary composer send has no quote');
    const parent=row('1');await parent.scrollIntoViewIfNeeded();
-   if(width>=1024){await parent.hover();await parent.getByRole('button',{name:'Reply',exact:true}).click();}
+   if(width>=1024){await openTools(parent);await parent.getByRole('button',{name:'Reply',exact:true}).click();}
    else{const actions=parent.getByRole('button',{name:'Message actions',exact:true});await actions.focus();await actions.press('Enter');await app.getByRole('button',{name:'Reply',exact:true}).click();}
    await composer.getByRole('button',{name:'Cancel reply',exact:true}).waitFor();await field.fill('Chosen quoted send');await composer.getByRole('button',{name:/^Send/}).click();await page.waitForFunction(()=>posts.length===2);
    assert.deepEqual(await page.evaluate(()=>({quote:posts[1].body.quote,reply:posts[1].body.reply_to})),{quote:'1'.repeat(32),reply:'1'.repeat(32)},'explicit Reply preserves one quote and exact correlation');

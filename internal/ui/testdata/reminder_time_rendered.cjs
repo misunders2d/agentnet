@@ -1,4 +1,5 @@
 // Actual Comic reminder controls over disposable native installation.
+const { openTools } = require('./message_tools.cjs');
 const {chromium}=require(process.env.AGENTNET_PLAYWRIGHT),assert=require('node:assert/strict'),path=require('node:path'),fs=require('node:fs');
 (async()=>{
  const browser=await chromium.launch({headless:true,executablePath:process.env.AGENTNET_CHROMIUM||'/usr/bin/chromium'});
@@ -21,7 +22,7 @@ const {chromium}=require(process.env.AGENTNET_PLAYWRIGHT),assert=require('node:a
    await page.getByRole('list',{name:'Chats',exact:true}).getByRole('button',{name:/^Laptop\b/}).click();
    const msg=page.locator('[data-mid="'+process.env.PARITY_FIRST+'"]');await msg.waitFor();
    if(width===390){await msg.getByRole('button',{name:'Message actions'}).focus();await page.keyboard.press('Enter');await page.getByRole('button',{name:'Remind me…',exact:true}).click();}
-   else {await msg.locator('[role="group"]').hover();await msg.getByRole('button',{name:'More actions'}).click();await page.getByRole('menuitem',{name:'Remind me…'}).click();}
+   else {await openTools(msg);await msg.getByRole('button',{name:'More actions'}).click();await page.getByRole('menuitem',{name:'Remind me…'}).click();}
    let sheet=page.getByRole('dialog',{name:'Remind me later'});await sheet.waitFor();
    const year=new Date().getFullYear()+1;
    for(const [index,month,day,hour,minute] of [[0,3,1,9,45],[1,4,1,17,20]]){
@@ -97,10 +98,10 @@ const {chromium}=require(process.env.AGENTNET_PLAYWRIGHT),assert=require('node:a
     await msg.locator('[data-reminder-change]').waitFor({state:'detached'});
    }
    if(width>=1024){
-    const bubble=msg.locator('[data-message-bubble]');await bubble.hover();
+    await openTools(msg);
     const more=msg.getByRole('button',{name:'More actions',exact:true});await more.waitFor();
     const geometry=await more.evaluate(b=>({toolbar:b.parentElement.getBoundingClientRect().bottom,bubble:b.closest('[data-message-bubble]').getBoundingClientRect().bottom}));
-    assert(geometry.toolbar<=geometry.bubble+1,'hover toolbar stays above the reminder action line');
+    assert(geometry.toolbar<=geometry.bubble+6,'the message controls stay off the reminder action line');
     await more.focus();await more.press('Enter');await page.getByRole('menuitem',{name:'Details',exact:true}).waitFor();await page.keyboard.press('Escape');
    }
    await msg.getByRole('button',{name:'Cancel',exact:true}).click();await msg.getByRole('button',{name:'Change…'}).waitFor({state:'detached'});
@@ -108,7 +109,7 @@ const {chromium}=require(process.env.AGENTNET_PLAYWRIGHT),assert=require('node:a
    // Ordinary pointer actions, never forced: changing, cancelling and
    // finishing a reminder must coexist with hover/focus message tools.
    if(width===390){await msg.getByRole('button',{name:'Message actions'}).focus();await page.keyboard.press('Enter');await page.getByRole('button',{name:'Remind me…',exact:true}).click();}
-   else {await msg.locator('[data-message-bubble]').hover();await msg.getByRole('button',{name:'More actions'}).click();await page.getByRole('menuitem',{name:'Remind me…'}).click();}
+   else {await openTools(msg);await msg.getByRole('button',{name:'More actions'}).click();await page.getByRole('menuitem',{name:'Remind me…'}).click();}
    const again=page.getByRole('dialog',{name:'Remind me later',exact:true});await again.waitFor();await again.getByRole('button',{name:'Remind me',exact:true}).click();await again.waitFor({state:'hidden'});
    await msg.getByRole('button',{name:'Change…',exact:true}).waitFor();
    await msg.getByRole('button',{name:'Done',exact:true}).click();await msg.getByRole('button',{name:'Change…'}).waitFor({state:'detached'});

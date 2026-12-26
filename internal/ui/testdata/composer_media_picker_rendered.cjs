@@ -418,13 +418,12 @@ async function online(browser, skin, phone, picture, pack) {
     // message it is the message: no bubble around it, its own shape, the time on it.
     const alone = page.locator('[data-mid="m-sticker"] [data-bare-gif]');
     await alone.locator('img,canvas').first().waitFor();
-    // A wide window shows the time beside the name instead, never on the picture.
     const fit = await alone.evaluate(el => {
       const art = el.querySelector('img,canvas'), a = art.getBoundingClientRect(), b = el.getBoundingClientRect(), t = el.querySelector('time')?.getBoundingClientRect();
       const shape = art.naturalWidth ? art.naturalWidth / art.naturalHeight : art.width / art.height;
       return {gap: Math.max(...['left', 'top', 'right', 'bottom'].map(k => Math.abs(a[k] - b[k]))), off: Math.abs(a.width / a.height - shape), time: t ? t.top > a.top && t.bottom <= a.bottom && t.right <= a.right : null};
     });
-    assert(fit.gap <= 1 && fit.off < .02 && fit.time === (phone || null), tag + ' GIF alone ' + JSON.stringify(fit));
+    assert(fit.gap <= 1 && fit.off < .02 && fit.time === true, tag + ' GIF alone ' + JSON.stringify(fit));
     assert.equal(await page.getByText('Load from KLIPY').count(), 0);
     await shot('received');
     // A reply, a reply to picked words and a forward are the same: only what

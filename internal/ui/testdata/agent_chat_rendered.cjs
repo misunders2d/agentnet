@@ -1,4 +1,5 @@
 // Inert public-host fixture; production skins, no Hub, credentials or harness.
+const { openTools } = require('./message_tools.cjs');
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),assert=require('node:assert/strict');
 const {chromium}=require(process.env.AGENTNET_PLAYWRIGHT||'playwright-core');
 const settle=async page=>{await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));await page.evaluate(async()=>{await document.fonts.ready;await Promise.all(document.querySelector('#skin').shadowRoot.querySelector('.skin-root').getAnimations({subtree:true}).filter(a=>a.effect.getComputedTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{})));});};
@@ -407,7 +408,7 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://127.0
 
    if(process.env.AGENTNET_ASSIGN_MESSAGE){
     const source=roomMsg(third.id);
-    if(width>=1024){await source.locator('[data-message-bubble]').hover();await source.getByRole('button',{name:'More actions',exact:true}).click();await page.getByRole('menuitem',{name:'Assign to your agent…',exact:true}).click();}
+    if(width>=1024){await openTools(source);await source.getByRole('button',{name:'More actions',exact:true}).click();await page.getByRole('menuitem',{name:'Assign to your agent…',exact:true}).click();}
     else{await source.getByRole('button',{name:'Message actions',exact:true}).focus();await source.getByRole('button',{name:'Message actions',exact:true}).click();await page.getByRole('button',{name:'Assign to your agent…',exact:true}).click();}
     const assign=page.getByRole('dialog',{name:'Assign to your agent',exact:true});await assign.getByRole('combobox',{name:'Your agent',exact:true}).selectOption(remote+'#'+remoteID);
     await assign.getByRole('textbox',{name:'What should it do?',exact:true}).fill('Review the selected request');

@@ -1,5 +1,6 @@
 // Inert captured-host fixture: bundled skins and native DTO-shaped synthetic data.
 // No static rebuild, Hub, credentials or harness.
+const { openTools } = require('./message_tools.cjs');
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),assert=require('node:assert/strict');
 const {chromium}=require(process.env.AGENTNET_PLAYWRIGHT||'playwright-core');
 const settle=async page=>{await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));await page.evaluate(async()=>{
@@ -960,7 +961,7 @@ if(completion){
    if(mode==='single'){
     assert.match(await first.innerText(),/Grouped exact-agent question/,'original request body unchanged');
     if(width===390){const actions=first.getByRole('button',{name:'Message actions',exact:true});await actions.focus();await actions.press('Enter');}
-    else{await first.hover();await first.getByRole('button',{name:'More actions',exact:true}).click();}
+    else{await openTools(first);await first.getByRole('button',{name:'More actions',exact:true}).click();}
     await page.getByRole(width===390?'button':'menuitem',{name:'Details',exact:true}).click();
     const details=page.getByRole('dialog',{name:'Message details',exact:true});await details.waitFor();
     assert.equal(await details.getByText('Waiting to send from here',{exact:true}).count(),3,'three secondary transport copies remain queued');
@@ -1629,7 +1630,7 @@ if(process.env.AGENTNET_LONG_LINK_REGRESSION==='1'){
   assert.equal(await linkMenu.count(),0,'A plain click opens no menu');
   await page.evaluate(()=>{window.copiedText=null;});
   const copyItems=async(row=message)=>{if(width===390){const actions=row.getByRole('button',{name:'Message actions',exact:true});await actions.focus();await actions.press('Enter');return page.getByRole('dialog').getByRole('button',{name:/^Copy link/});}
-   await row.hover();await row.getByRole('button',{name:'More actions',exact:true}).click();return page.getByRole('menuitem',{name:/^Copy link/});};
+   await openTools(row);await row.getByRole('button',{name:'More actions',exact:true}).click();return page.getByRole('menuitem',{name:/^Copy link/});};
   const items=await copyItems();await items.first().waitFor();
   {const texts=await items.allInnerTexts(),url2=await page.evaluate(()=>fixture.url2);report.items=texts;
    assert.equal(texts.length,2,'Actions list each shown link once; code and code blocks add none');
@@ -1708,7 +1709,7 @@ if(process.env.AGENTNET_LONG_LINK_REGRESSION==='1'){
   if(skin==='comic'){
    await page.evaluate(()=>{window.copiedText=null;Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.copiedText=text;}}});});
    if(width===390){const actions=message.getByRole('button',{name:'Message actions',exact:true});await actions.focus();await actions.press('Enter');await page.getByRole('dialog').getByRole('button',{name:'Copy text',exact:true}).click();}
-   else{await message.hover();await message.getByRole('button',{name:'More actions',exact:true}).click();await page.getByRole('menuitem',{name:'Copy text',exact:true}).click();}
+   else{await openTools(message);await message.getByRole('button',{name:'More actions',exact:true}).click();await page.getByRole('menuitem',{name:'Copy text',exact:true}).click();}
    assert.equal(await page.evaluate(()=>window.copiedText),body,'Copy message retains the entire original URL');
   }
   await settle(page);const shot=path.join(evidence,skin+'-long-links-'+width+'.png');await page.screenshot({path:shot});shots.push(shot);
@@ -1876,7 +1877,7 @@ if(process.env.AGENTNET_GUI_INVITE_LABELS==='1'){
   const invite=await page.evaluate(()=>fixture.requests.find(r=>r.path==='/api/dm/agent/invite').body);assert.equal(invite.host,'aster/laptop');assert.equal(invite.agent_id,'a'.repeat(32));assert.equal(invite.topic,'');assert.deepEqual(invite.share,[]);
   // Reminder presets use their visible title and still respond to label clicks.
   const row=page.locator('[data-mid="context"]');await row.scrollIntoViewIfNeeded();
-  if(width===1280){await row.hover();await row.getByRole('button',{name:'More actions',exact:true}).click();await page.getByRole('menuitem',{name:'Remind me…',exact:true}).click();}
+  if(width===1280){await openTools(row);await row.getByRole('button',{name:'More actions',exact:true}).click();await page.getByRole('menuitem',{name:'Remind me…',exact:true}).click();}
   else{await row.getByRole('button',{name:/^(More|Message) actions$/}).click();await page.getByRole('dialog').getByRole('button',{name:'Remind me…',exact:true}).click();}
   const reminder=page.getByRole('dialog',{name:'Remind me later',exact:true});await reminder.waitFor();await names(reminder,'remind-when');
   await reminder.getByRole('radio',{name:'At a time I choose',exact:true}).locator('..').click();assert(await reminder.getByRole('radio',{name:'At a time I choose',exact:true}).isChecked());
@@ -1899,7 +1900,7 @@ if(process.env.AGENTNET_Q1_CLARIFICATION_REGRESSION==='1'){
     if(skin==='comic'){
      const row=page.locator('[data-mid="'+id+'"]');await row.scrollIntoViewIfNeeded();
      if(width===390){await row.getByRole('button',{name:/^(Message|More) actions$/}).click();await page.getByRole('dialog').getByRole('button',{name:'Reply',exact:true}).click();}
-     else{await row.hover();await row.getByRole('button',{name:'Reply',exact:true}).click();}
+     else{await openTools(row);await row.getByRole('button',{name:'Reply',exact:true}).click();}
     }else if(skin==='zoom'){
      await page.locator('#m-'+id).locator('.mc-bubble').click();await page.locator('.zoom-message').getByRole('button',{name:'Reply',exact:true}).click();
     }else await page.locator('#m-'+id).getByRole('button',{name:'Reply',exact:true}).click();
@@ -2006,7 +2007,7 @@ if(process.env.AGENTNET_COMPOSER_FOLLOWUP_REGRESSION==='1'){
    assert.equal(await page.evaluate(()=>fixture.requests.filter(r=>['/api/request/followup','/api/dm/agent/ask'].includes(r.path)).length),0,'ambiguous work never guesses or starts another run');
    const request=page.locator('[data-mid="'+('1'.repeat(32))+'"]');await request.waitFor();
    if(width===390){const actions=request.getByRole('button',{name:'Message actions',exact:true});await actions.focus();await actions.press('Enter');await page.getByRole('dialog').getByRole('button',{name:'Reply',exact:true}).click();}
-   else{await request.hover();await request.getByRole('button',{name:'Reply',exact:true}).click();}
+   else{await openTools(request);await request.getByRole('button',{name:'Reply',exact:true}).click();}
    assert.match(await field.inputValue(),/@.*Analyst/,'exact reply keeps the existing agent tag');
    await form.locator('[data-part="send"]').click();await page.waitForFunction(()=>fixture.requests.filter(r=>r.path==='/api/request/followup').length===1);
    const call=await page.evaluate(()=>fixture.requests.find(r=>r.path==='/api/request/followup').body);assert.equal(call.ref.id,'1'.repeat(32));assert.equal(call.attempt,1);
@@ -2081,7 +2082,7 @@ if(process.env.AGENTNET_FOLLOWUP_REGRESSION==='1'){
    const calls=()=>page.evaluate(()=>fixture.requests.filter(r=>r.path==='/api/request/followup'));
    const request=page.locator('[data-mid="'+('1'.repeat(32))+'"]');await request.waitFor();
    if(width===390){const actions=request.getByRole('button',{name:'Message actions',exact:true});await actions.focus();await actions.press('Enter');}
-   else{await request.hover();await request.getByRole('button',{name:'More actions',exact:true}).click();}
+   else{await openTools(request);await request.getByRole('button',{name:'More actions',exact:true}).click();}
    assert.equal(await page.getByRole(width===390?'button':'menuitem',{name:'Follow up with this agent…',exact:true}).count(),0,'redundant message action is removed');
    await page.keyboard.press('Escape');assert.equal(await page.getByRole('dialog',{name:'Follow up with the same agent',exact:true}).count(),0);
    await choose(' A staged correction');assert.deepEqual(await calls(),[],'typing the next tag submits nothing');
@@ -2145,7 +2146,7 @@ if(process.env.AGENTNET_CONTINUATION_REGRESSION==='1'){
    const request=page.locator('[data-mid="needs-answer-exact"]');await request.waitFor();
    const continuationReply=request.getByRole('button',{name:'Reply',exact:true});
    const note=page.locator('[data-mid="ordinary-quote"]');await note.waitFor();
-   if(width===390){const actions=note.getByRole('button',{name:/^(Message actions|More actions)$/});await actions.focus();await actions.press('Enter');await page.getByRole('dialog').getByRole('button',{name:'Reply',exact:true}).click();}else{await note.hover();await note.getByRole('button',{name:'Reply',exact:true}).click();}
+   if(width===390){const actions=note.getByRole('button',{name:/^(Message actions|More actions)$/});await actions.focus();await actions.press('Enter');await page.getByRole('dialog').getByRole('button',{name:'Reply',exact:true}).click();}else{await openTools(note);await note.getByRole('button',{name:'Reply',exact:true}).click();}
    assert.equal(await page.getByRole('dialog',{name:'Answer your agent',exact:true}).count(),0,'Ordinary Reply only quotes a message');
    assert.equal(await page.evaluate(()=>fixture.requests.filter(r=>(r.path==='/api/operator/decide'||r.path==='/api/act'&&r.body?.do!=='read')).length),0,'Ordinary initial quote never submits a continuation');
    assert(!await page.evaluate(()=>fixture.requests.some(r=>['/api/dm/send','/api/dm/agent/ask','/api/send'].includes(r.path))),'Clarification and quote never create another request/manual answer');

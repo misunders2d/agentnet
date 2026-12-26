@@ -1,5 +1,6 @@
 // Production skin packages over the public Host API, with inert local data.
 // No relay, identity, model, private globals or external requests.
+const { openTools } = require('./message_tools.cjs');
 const fs = require('node:fs'), path = require('node:path'), http = require('node:http');
 const assert = require('node:assert/strict');
 const { chromium } = require(process.env.AGENTNET_PLAYWRIGHT);
@@ -369,7 +370,7 @@ const server = http.createServer((req, res) => {
         if(process.env.P11_HISTORY_IMPORT_ONLY){
           const original=await page.evaluate(()=>JSON.stringify(fixture.thread.messages));
           const mainRow=page.locator('[data-mid="'+ 'a'.repeat(32)+'"]');
-          if(width>600){await mainRow.hover();await mainRow.getByRole('button',{name:'More actions',exact:true}).click();await page.getByRole('menuitem',{name:'Select',exact:true}).click();}
+          if(width>600){await openTools(mainRow);await mainRow.getByRole('button',{name:'More actions',exact:true}).click();await page.getByRole('menuitem',{name:'Select',exact:true}).click();}
           else{const actions=mainRow.getByRole('button',{name:/^(Message actions|More actions)$/});await actions.focus();await actions.press('Enter');await page.getByRole('button',{name:'Select',exact:true}).click();}
           await page.getByText('1 message selected',{exact:true}).waitFor();
           await all().click();await page.getByRole('dialog',{name:'All topics',exact:true}).getByRole('button',{name:/^Topic 1(?:\b)/}).click();
@@ -431,7 +432,7 @@ const server = http.createServer((req, res) => {
           assert.deepEqual(badgeCounts,{active:4,archived:0},tag+': All topics badges belong to the selected Pi full tuple, independent of first same-host Claude summary');
           await scoped.getByRole('button',{name:width>600?'Close':'Back to the conversation',exact:true}).click();await scoped.waitFor({state:'hidden'});
           const row=page.locator('[data-mid="'+ '1'.repeat(32)+'"]');
-          if(width>600){await row.hover();await page.getByRole('button',{name:'More actions',exact:true}).click();await page.getByRole('menuitem',{name:'Select',exact:true}).click();}
+          if(width>600){await openTools(row);await page.getByRole('button',{name:'More actions',exact:true}).click();await page.getByRole('menuitem',{name:'Select',exact:true}).click();}
           else{const actions=page.getByRole('button',{name:/^(Message actions|More actions)$/});await actions.focus();await actions.click();await page.getByRole('button',{name:'Select',exact:true}).click();}
           await page.getByRole('button',{name:'Move to topic',exact:true}).click();
           let sheet=page.getByRole('dialog',{name:'Move selected messages',exact:true});
@@ -456,7 +457,7 @@ const server = http.createServer((req, res) => {
           const merged=await page.evaluate(()=>fixture.requests.filter(r=>r.path==='/api/topic/organization/apply').at(-1));assert.equal(merged.body.merge,'1'.repeat(32));
           const originalRows=await page.evaluate(()=>fixture.directMessages.map(({placement,...m})=>m));
           const selectedRow=page.locator('[data-mid="'+ '1'.repeat(32)+'"]');
-          if(width>600){await selectedRow.hover();await page.getByRole('button',{name:'More actions',exact:true}).click();await page.getByRole('menuitem',{name:'Select',exact:true}).click();}
+          if(width>600){await openTools(selectedRow);await page.getByRole('button',{name:'More actions',exact:true}).click();await page.getByRole('menuitem',{name:'Select',exact:true}).click();}
           else{const actions=selectedRow.getByRole('button',{name:/^(Message actions|More actions)$/});await actions.focus();await actions.click();await page.getByRole('button',{name:'Select',exact:true}).click();}
           await page.getByRole('button',{name:'Move to topic',exact:true}).click();
           sheet=page.getByRole('dialog',{name:'Move selected messages',exact:true});
@@ -484,7 +485,7 @@ const server = http.createServer((req, res) => {
 
         if(process.env.P11_ORGANIZE_ONLY){
           const mainRow=page.locator('[data-mid="'+ 'a'.repeat(32)+'"]');
-          if(width>600){await mainRow.hover();await page.getByRole('button',{name:'More actions',exact:true}).click();await page.getByRole('menuitem',{name:'Select',exact:true}).click();}
+          if(width>600){await openTools(mainRow);await page.getByRole('button',{name:'More actions',exact:true}).click();await page.getByRole('menuitem',{name:'Select',exact:true}).click();}
           else{const actions=page.getByRole('button',{name:/^(Message actions|More actions)$/});await actions.focus();await actions.click();await page.getByRole('button',{name:'Select',exact:true}).click();}
           await page.getByText('1 message selected',{exact:true}).waitFor();
           await all().click();await page.getByRole('dialog',{name:'All topics',exact:true}).getByRole('button',{name:/^Topic 1(?:\b)/}).click();
@@ -601,7 +602,7 @@ const server = http.createServer((req, res) => {
             await page.getByText('Quick main flow message',{exact:false}).first().waitFor();
             if(skin==='comic'){
               // MEL-910: "Move to topic…" replaces "Make a topic": the move review with exactly this message, into a new topic.
-              if(width>600){await page.getByText('Quick main flow message',{exact:false}).first().hover();await page.getByRole('button',{name:'More actions',exact:true}).click();await page.getByRole('menuitem',{name:'Move to topic…',exact:true}).click();}
+              if(width>600){await openTools(page.locator('[data-mid]').filter({hasText:'Quick main flow message'}).first());await page.getByRole('button',{name:'More actions',exact:true}).click();await page.getByRole('menuitem',{name:'Move to topic…',exact:true}).click();}
               else{const actions=page.getByRole('button',{name:/^(Message actions|More actions)$/});await actions.focus();await actions.click();await page.getByRole('button',{name:'Move to topic…',exact:true}).click();}
               const move=page.getByRole('dialog',{name:'Move selected messages',exact:true});await move.getByText('1 message selected').waitFor();
               await move.getByLabel('New topic name').fill('Quick main flow message');await move.getByRole('button',{name:'Review move',exact:true}).click();await move.getByRole('button',{name:'Move 1 message',exact:true}).click();
