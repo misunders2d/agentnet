@@ -655,6 +655,8 @@ function Picture({ m, f, time, onFailed, onOpen }: { m: AnyMsg; f: FileItem; tim
   const layout = useContext(PictureLayout);
   const hold = useContext(Hold);
   const box = useRef<HTMLButtonElement>(null);
+  // The picture alone sets the width here; the link under it wraps.
+  const drive = !isThreadMsg(m) && <div className={hold === "card" ? "" : "w-0 min-w-full"}><SaveToDrive m={m} index={f.index} /></div>;
   const key = pictureKey(m, f);
   const known = pictures.get(key);
   const [url, setUrl] = useState(known?.picture ? known.url : "");
@@ -704,7 +706,7 @@ function Picture({ m, f, time, onFailed, onOpen }: { m: AnyMsg; f: FileItem; tim
         />
         {time}
         </div>
-        {!isThreadMsg(m) && <SaveToDrive m={m} index={f.index} />}
+        {drive}
       </div>
     );
   }
@@ -735,7 +737,7 @@ function Picture({ m, f, time, onFailed, onOpen }: { m: AnyMsg; f: FileItem; tim
       </button>
       {time}
       </div>
-      {!isThreadMsg(m) && <SaveToDrive m={m} index={f.index} />}
+      {drive}
     </div>
   );
 }

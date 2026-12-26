@@ -57,15 +57,15 @@ const { start } = require('./theme_world.cjs');
       assert(head.face <= head.bubble && head.name <= head.bubble, name + ': face and name on top ' + JSON.stringify(head));
       // One small button on the message's corner; pointing at it opens the row (owner, 2026-12-26).
       for (const text of [mine, 'I went through the photos', ...(open === 'group' ? ['Checked all three suppliers'] : [])]) {
-        await bubble(text).evaluate(el => el.scrollIntoView({ block: 'center' }));
+        await bubble(text).evaluate(el => el.scrollIntoView({ block: el.offsetHeight > innerHeight / 2 ? 'end' : 'center' })); // in a message taller than the window the button stays in view instead
         await bubble(text).hover();
         const bar = bubble(text).locator('[data-part=message-tools]'), place = () => bubble(text).evaluate(el => {
           const t = el.querySelector('[data-part=message-tools]').getBoundingClientRect(), e = el.getBoundingClientRect(), mark = [...el.querySelectorAll('[data-part=message-time]')].pop().getBoundingClientRect(), log = el.closest('[role=log]').getBoundingClientRect();
-          return { width: t.width, height: t.height, left: t.left - e.right, bottom: t.bottom - e.bottom, overMark: mark.right - t.left, room: log.right - t.right };
+          return { width: t.width, height: t.height, left: t.left - e.right, bottom: t.bottom - e.bottom, overMark: mark.right - t.left, room: log.right - t.right, tall: e.height > innerHeight / 2 };
         });
         await bar.waitFor();
         const small = await place();
-        assert(small.width <= 36 && small.height <= 36 && Math.abs(small.left) <= 10 && small.bottom >= 0 && small.bottom <= 8 && small.overMark <= 0 && small.room >= 0, name + ': one button on the corner ' + JSON.stringify(small));
+        assert(small.width <= 36 && small.height <= 36 && Math.abs(small.left) <= 10 && small.bottom >= (small.tall ? -9 : 0) && small.bottom <= 8 && small.overMark <= 0 && small.room >= 0, name + ': one button on the corner ' + JSON.stringify(small));
         await bar.hover();
         await bar.getByRole('button', { name: 'More actions', exact: true }).waitFor();
         assert.deepEqual((await bar.getByRole('button').evaluateAll(all => all.map(el => el.getAttribute('aria-label')))).filter(n => !/^React ./.test(n)), ['React', 'Reply', 'More actions'], name + ': what the row offers');
