@@ -121,9 +121,14 @@ for(const v of JSON.parse(await readFile(new URL("delivery_sync_vectors.json",im
  check((await carriers()).length===0,"no rd3 carrier for an old reader");
  await caps(p,[wire.CapReadSyncV3,wire.CapReadSyncV2]);
  a.resetProfileCache(false);
+ // A message the relay takes while the phone is still being looked up.
+ const during={...original,id:wire.newID(),lid:wire.newID(),body:"sent meanwhile",at:a.now()+60000},profile=a.profile.bind(a);
+ a.profile=async address=>{const found=await profile(address);if(address===p.address)await a.store.write([{s:"outbox",k:during.id,v:during}]);return found;};
+ await a.syncDeliveries();a.profile=profile;
  await a.syncDeliveries();
  const first=await receive(wire.SubReadSync),batch=wire.parseReadSync(first.body);
- check(batch.deliveries.length===1&&batch.deliveries[0].state==="custody","own delivery never counts as peer delivery");
+ check(batch.deliveries.length===2&&batch.deliveries.every(d=>d.state==="custody"),"own delivery never counts as peer delivery");
+ check(batch.deliveries.some(d=>d.lid===during.lid),"a message sent as the phone was found has its check");
  const copy={id:ownCopy.id,lid:original.lid,conv,topic:original.topic,from:a.address,fp:a.fp,own:true,kind:"message",body:original.body,at:original.at};
  const shown=async m=>(await p.convMessages(conv,[m],[]))[0].delivery;
  check(await shown(copy)==="custody","one check when the original arrives later");
@@ -139,6 +144,9 @@ for(const v of JSON.parse(await readFile(new URL("delivery_sync_vectors.json",im
  check(await shown(copy)==="delivered","late duplicate does not downgrade");
  await a.syncDeliveries();
  check((await carriers()).length===2,"no per-copy flood or repeat sweep");
+ // What the relay says when asked counts as much as what it pushed.
+ await a.setOutState(during.id,"delivered");await a.syncDeliveries();await receive(wire.SubReadSync);
+ check(await shown({...copy,id:wire.newID(),lid:during.lid,body:during.body,topic:during.topic,at:during.at})==="delivered","a delivery learned by asking the relay reaches the phone");
  // One reader has it, the other's device waits. Once that one is suspended
  // nobody waits for it, here or on the phone.
  const pair={...original,id:wire.newID(),lid:wire.newID(),body:"two readers",state:"delivered"};

@@ -225,7 +225,7 @@ export async function openIDB(name = "agentnet", lock, onUpgrade) {
       const tx = db.transaction(s);
       // Most list and attention keys are absent. Probe a bounded range of
       // keys in this same snapshot first. Never load unrelated values.
-      if (s === "kv" && keys.length >= 64 && keys.every(k => typeof k === "string" && /^(attention|room-memberships|deleted-account)\//.test(k))) {
+      if (s === "kv" && keys.length >= 64 && keys.every(k => typeof k === "string" && /^(attention|delivery|room-memberships|deleted-account)\//.test(k))) {
         const wanted = new Set(keys);
         let lo = keys[0], hi = lo;
         for (const k of wanted) { if (k < lo) lo = k; if (k > hi) hi = k; }
@@ -2683,14 +2683,20 @@ export class Engine {
 
   async deliveryStep(own,dev) {
     const fp=dev.fingerprint,key="delivery-reader/"+fp,prefix="delivery-dirty/"+fp+"/",checks=[],ops=[];
-    const cursor=await this.groupRead(checks,"kv",key)||{before:[this.now()+1,""],left:2000};
+    const cursor=await this.groupRead(checks,"kv",key);
     const keys=(await this.store.keysAfter("kv",prefix,64)).filter(k=>k.startsWith(prefix));
-    if(!keys.length&&!cursor.left)return false;
+    if(cursor&&!keys.length&&!cursor.left)return false;
     const batch={v:3,person:own.person,roster:own.hash,refs:[],deliveries:[]};
     await this.readSyncAuthority(batch,this.address,this.fp,dev.address,fp,checks);
     if(!await this.recipientAvailable(dev,checks)||!await this.recipientAvailable({address:this.address,fingerprint:this.fp},checks)||!await stateWindow(this.store,dev))return false;
     const pin=await this.groupRead(checks,"pins",dev.address);
     if(!await wire.profileSupports(await this.profile(dev.address),dev.address,(await this.pubOf(pin)).sign_key,wire.CapReadSyncV3))return false;
+    if(!cursor){
+      // Known first, looked back over next: from here on every change of a
+      // sent message is noted, so none can fall between the two.
+      await this.store.write([{s:"kv",k:key,v:{before:[Number.MAX_SAFE_INTEGER,""],left:2000}}],checks);
+      return true;
+    }
     const work=new Map(),next=structuredClone(cursor);
     if(keys.length){
       for(const k of keys){
@@ -2859,15 +2865,27 @@ export class Engine {
   deliveryKey(owner,d) { return "delivery/"+owner+"/"+d.fingerprint+"/"+d.conv+"/"+d.lid; }
 
   // Only a signed mark authenticates the original in a forwarded history row.
-  async siblingDelivery(m) {
-    const own=this.me,fp=m.claimed_key||m.author_fp||m.fp;
-    if(own?.state!=="self"||!fp||m.from===this.address||!own.devices.some(d=>d.address===m.from&&d.fingerprint===fp))return "";
-    const key=this.deliveryKey(own.person,{fingerprint:fp,conv:m.conv||"",lid:m.conv?m.lid:m.id});
-    const mark=await this.store.get("kv",key);
-    if(!mark||mark.sender!==m.from||!await this.recipientAvailable({address:m.from,fingerprint:fp}))return "";
-    const hash=m.conv?await wire.groupHistoryContentHash(m.conv,m):m.device_history?.hash;
-    return hash===mark.hash?mark.state:"";
+  // One read finds the marks of all rows; most rows have none.
+  async siblingDeliveries(rows) {
+    const own=this.me,out=rows.map(()=>""),asked=[],usable=new Map();
+    if(own?.state==="self")rows.forEach((m,i)=>{
+      const fp=m.claimed_key||m.author_fp||m.fp;
+      if(fp&&m.from!==this.address&&own.devices.some(d=>d.address===m.from&&d.fingerprint===fp))
+        asked.push({m,i,fp,key:this.deliveryKey(own.person,{fingerprint:fp,conv:m.conv||"",lid:m.conv?m.lid:m.id})});
+    });
+    if(!asked.length)return out;
+    const marks=await this.store.getMany("kv",asked.map(x=>x.key));
+    await Promise.all(asked.map(async({m,i,fp},n)=>{
+      const mark=marks[n];
+      if(mark?.sender!==m.from)return;
+      if(!usable.has(fp))usable.set(fp,this.recipientAvailable({address:m.from,fingerprint:fp}));
+      if(!await usable.get(fp))return;
+      const hash=m.conv?await wire.groupHistoryContentHash(m.conv,m):m.device_history?.hash;
+      if(hash===mark.hash)out[i]=mark.state;
+    }));
+    return out;
   }
+  async siblingDelivery(m) { return (await this.siblingDeliveries([m]))[0]; }
 
   async admitReadSync(n,env,pin, admission = null) {
     const r=wire.parseReadSync(n.body),checks=[],ops=[];
@@ -5670,7 +5688,9 @@ export class Engine {
     for (;;) {
       const rec = await this.store.get("outbox", id);
       if (!rec || rec.state === state || outStateProtected(rec.state, state)) return;
-      try { await this.store.write([{ s: "outbox", k: id, v: { ...rec, state } }], [{ s: "outbox", k: id, v: rec }]); break; }
+      const next = { ...rec, state }, ops = [{ s: "outbox", k: id, v: next }], checks = [{ s: "outbox", k: id, v: rec }];
+      const wake = await this.deliveryChange(next, ops, checks);
+      try { await this.store.write(ops, checks); if (wake) this.wakeDeliveries(); break; }
       catch (e) { if (!(e instanceof StoreConflict)) throw e; } // a concurrent change (a deletion) is kept
     }
     this.changed();
@@ -10839,9 +10859,8 @@ export class Engine {
       return { ...m, ...h, id: m.id, at: h.ts * 1000, sub: "", fp: "", excerpt_pid: m.pid, claimed_key: h.from_key,
         attachments: m.attachments, history: true, synced_from: m.from, replica: true, state: "" };
     });
-    await Promise.all(received.map(async (m,i)=>{
-      if(m.own&&!m.excerpt_pid)received[i]={...m,delivery:await this.siblingDelivery(m)};
-    }));
+    const own=[...received.keys()].filter(i=>received[i].own&&!received[i].excerpt_pid);
+    (await this.siblingDeliveries(own.map(i=>received[i]))).forEach((delivery,n)=>{received[own[n]]={...received[own[n]],delivery};});
     const rows = sortChatDisplay([...received, ...sent].filter(m=>!wire.topicRename(m.topic_event)&&!wire.conversationResources(m.topic_event)));
     view?.canonicalRows?.set(convId, rows);
     return rows;

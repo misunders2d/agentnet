@@ -71,9 +71,9 @@ if (typeof document !== "undefined") for (const type of ["keydown", "pointerdown
 // button (history_view_reactions_button.cpp; chat.style reactionCornerCenter),
 // on the left for a message on the right; pointing at it opens Slack's row of a
 // few emoji, all emoji, Reply and "…" (owner, 2026-12-26). The button never
-// moves: the row opens beside it over the empty side of the chat, or above it
-// (below at the top edge) where there is none, so it never covers the message's
-// time. A message that takes no reactions has "…" there instead. In a message
+// moves: the row opens beside it over the empty side of the chat, or below it
+// where there is none, so it covers neither the message's words nor its time
+// (above it only for the last message of the chat, with no room below). A message that takes no reactions has "…" there instead. In a message
 // taller than the window it stays in view. toolRoom is its overhang.
 export const toolRoom = "[--tool:2.75rem] fine-only:[--tool:2rem] [--tools:var(--tool)]";
 export function Toolbar({ m, ctx, can, acts, left, menuOpen, onMenuOpen, title, onMoreEmoji, quoteOf }: { m: AnyMsg; ctx: Ctx; can: Can; acts: Acts; left?: boolean; menuOpen: boolean; onMenuOpen: (open: boolean) => void; title?: string; onMoreEmoji: () => void; quoteOf: () => ReplyQuote | null }) {
@@ -93,7 +93,7 @@ export function Toolbar({ m, ctx, can, acts, left, menuOpen, onMenuOpen, title, 
     if (!el || open || !can.react) return;
     const at = el.getBoundingClientRect(), pane = chat?.getBoundingClientRect(), row = at.height * 5.5 + 8;
     const fits = !pane || (left ? at.left - row >= pane.left : at.right + row <= pane.right);
-    setSide(fits ? "" : at.top - at.height - 8 >= pane.top ? "above" : "below");
+    setSide(fits ? "" : at.bottom + at.height + 8 <= pane.bottom ? "below" : "above");
     setOpen(true);
   };
   const hide = () => { if (bar.current && !toolsHeld(bar.current)) setOpen(false); };
@@ -278,8 +278,8 @@ export function ActionSheet({ open, onOpenChange, m, ctx, can, acts, who, onMore
         </div>
       )}
       <div className="flex flex-col">
-        {can.reply && quote && <SheetItem icon={<IconQuote size={22} />} label="Quote" onClick={quoteReply} />}
-        {can.reply && <SheetItem icon={<IconArrowBackUp size={22} />} label="Reply" onClick={reply} />}
+        {can.reply && quote && <SheetItem icon={<IconQuote size={20} />} label="Quote" onClick={quoteReply} />}
+        {can.reply && <SheetItem icon={<IconArrowBackUp size={20} />} label="Reply" onClick={reply} />}
         <Items can={can} acts={{ ...acts, copy: close(acts.copy), copyLink: acts.copyLink && (href => { onOpenChange(false); acts.copyLink!(href); }), unread: acts.unread && close(acts.unread), unreadFrom: acts.unreadFrom && close(acts.unreadFrom), edit: close(acts.edit), del: close(acts.del), details: close(acts.details), select: acts.select && close(acts.select), remind: acts.remind && close(acts.remind), move: acts.move && close(acts.move), assign: acts.assign && close(acts.assign), drive: acts.drive && close(acts.drive) }} m={m}
           render={(icon, label, onClick, danger, detail) => <SheetItem key={detail ? "link " + detail : label} icon={icon} label={detail ? <LinkLabel label={label} href={detail} /> : label} onClick={onClick} danger={danger} />} />
       </div>

@@ -48,11 +48,12 @@ const settled = page => page.evaluate(() => new Promise(done => {
       const root = document.querySelector('#skin').shadowRoot, says = el => (el.getAttribute('aria-label') || el.textContent).replace(/\d+:\d\d [AP]M/g, '').replace(/\s+/g, ' ').trim();
       const all = [...root.querySelectorAll('button,[role=tab],[role^=menuitem],[role=switch],summary,a[href]')].filter(el => el.getBoundingClientRect().width);
       const el = all.find(el => says(el) === name) || all.find(el => says(el).startsWith(name)); if (!el) return null;
-      el.scrollIntoView({ block: 'nearest' }); const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2];
+      el.scrollIntoView({ block: 'nearest' }); const r = el.getBoundingClientRect(); if (r.width < 4) { el.focus(); return 'key'; } return [r.left + r.width / 2, r.top + r.height / 2];
     }, name);
     let at = await find(); for (let i = 0; !at && i < 50; i++) { await page.waitForTimeout(100); at = await find(); }
     if (!at) return false;
-    if (touch) await page.touchscreen.tap(...at); else await page.mouse.click(...at);
+    if (at === 'key') await page.keyboard.press('Enter'); // a button only the keyboard and a screen reader reach
+    else if (touch) await page.touchscreen.tap(...at); else await page.mouse.click(...at);
     await settled(page); return true;
   };
 

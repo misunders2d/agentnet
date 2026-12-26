@@ -38,13 +38,17 @@ assert.equal(sentState({ state: 'custody', delivery: 'delivered' }).s, 'delivere
     }
     const row = page.locator('[data-part=message]').filter({ has: bubble(mine) }).first();
     const openMore = async text => { await bubble(text).hover(); await bubble(text).locator('[data-part=message-tools]').hover(); await bubble(text).getByRole('button', { name: 'More actions', exact: true }).click(); };
-    // Nothing the open row shows may cover when the message was sent, or stick out of the chat.
+    // Nothing the open row shows may cover the message's words or when it was sent, or stick out of the chat;
+    // only a message at the chat's bottom edge has no other place for it than its last words.
     const clear = async (at, name) => {
       const hidden = await at.evaluate(el => {
-        const box = e => e.getBoundingClientRect(), t = box([...el.querySelectorAll('[data-part=message-time]')].pop()), log = box(el.closest('[role=log]').parentElement);
-        return [...el.querySelectorAll('[data-part=message-tools] button')].map(b => [b.getAttribute('aria-label'), box(b)]).filter(([, b]) => b.left < t.right && b.right > t.left && b.top < t.bottom && b.bottom > t.top || b.left < log.left || b.right > log.right).map(([label]) => label);
+        const box = e => e.getBoundingClientRect(), t = box([...el.querySelectorAll('[data-part=message-time]')].pop()), log = box(el.closest('[role=log]').parentElement), words = [...el.querySelectorAll('[data-quote-root]')].flatMap(e => { const all = document.createRange(); all.selectNodeContents(e); return [...all.getClientRects()]; });
+        const tools = el.querySelector('[data-part=message-tools]'), at = box(tools), low = at.bottom + at.height + 8 > log.bottom;
+        const shown = r => tools.contains(el.getRootNode().elementFromPoint(r.left + r.width / 2, r.bottom - 3));
+        const over = (b, t) => b.left < t.right && b.right > t.left && b.top < t.bottom && b.bottom > t.top;
+        return [...el.querySelectorAll('[data-part=message-tools] button')].map(b => [b.getAttribute('aria-label'), box(b)]).filter(([, b]) => [t, ...low ? [] : words].some(t => over(b, t)) || b.left < log.left || b.right > log.right || !el.querySelector('[data-popup-open]') && !shown(b)).map(([label]) => label);
       });
-      assert.deepEqual(hidden, [], name + ': the controls cover the time or leave the chat');
+      assert.deepEqual(hidden, [], name + ': the controls cover the words or the time, leave the chat or lie under something');
     };
     if (width === 800) {
       // A narrower window with a mouse has the same controls, on the inner side of your own messages.

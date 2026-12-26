@@ -611,7 +611,8 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
           <PictureLayout.Provider value={layoutPicture}>
           {/* One column of rows, and beside it each run's face over the rows it is for. */}
           <div data-part="message-rows" className="grid grid-cols-[0_minmax(0,1fr)]">
-          {visible.map(it => <div key={it.key} className="col-start-2 min-w-0">{
+          {/* A row is its own layer: the one whose controls are open lies over the next. */}
+          {visible.map(it => <div key={it.key} className="col-start-2 min-w-0 has-[[data-part=message-tools][data-open]]:z-20">{
             it.type === "day" ? <DayChip label={it.label} />
               : it.type === "new" ? <NewLine />
                 : it.type === "gap" ? <div data-history-gap={it.index} className="py-3 text-center text-sm text-text-2">Loading messages…</div>
