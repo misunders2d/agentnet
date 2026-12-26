@@ -807,7 +807,9 @@ func (a *Agent) SendMessage(ctx context.Context, m Outgoing) (SendResult, error)
 	if r, werr := a.waitReceipt(ctx, env.ID, m.Wait); werr == nil && r.State != "" {
 		res.State = r.State
 		if r.State != protocol.StateCustody {
-			a.store.setOutboxState(env.ID, r.State, "", "")
+			if a.store.setOutboxState(env.ID, r.State, "", "") == nil && r.State == protocol.StateDelivered {
+				a.wakeDeliveryMarks()
+			}
 		}
 	}
 	return res, nil // custody stays true even if the wait was cut short
@@ -897,10 +899,19 @@ func (a *Agent) deliver(ctx context.Context, env envelope.Envelope, route *proto
 		state, _, _, _ := a.store.outboxState(env.ID)
 		return SendResult{ID: env.ID, State: state}, err
 	}
+	// Only an original handover creates delivery work. Sending a carrier
+	// never starts another history pass. Group copies share one wake.
+	handover := func(state, path string) (SendResult, error) {
+		result, e := a.handedOver(env, state, path)
+		if e == nil && storedSub == "" && (state == protocol.StateCustody || state == protocol.StateDelivered) {
+			a.wakeDeliveryMarks()
+		}
+		return result, e
+	}
 	if route != nil {
 		r, err := a.sendDirect(ctx, env, *route)
 		if err == nil {
-			return a.handedOver(env, r.State, protocol.PathDirect)
+			return handover(r.State, protocol.PathDirect)
 		}
 		var stopped *directDeliveryStopped
 		if errors.As(err, &stopped) {
@@ -943,7 +954,7 @@ func (a *Agent) deliver(ctx context.Context, env envelope.Envelope, route *proto
 	}
 	switch {
 	case err == nil:
-		return a.handedOver(env, r.State, protocol.PathRelay)
+		return handover(r.State, protocol.PathRelay)
 	case retryable(err):
 		a.retrySendSoon(err)
 		detail := sendErrorDetail(err)
@@ -977,10 +988,6 @@ func (a *Agent) handedOver(env envelope.Envelope, state, path string) (SendResul
 		return SendResult{}, err
 	}
 	a.sendRetry.succeeded()
-	if state == protocol.StateCustody || state == protocol.StateDelivered {
-		a.convWork.due(convHistory)
-		a.kickAfter(50 * time.Millisecond)
-	}
 	if len(env.Blobs) != 0 {
 		a.removeSpoolFiles(env)
 	}
@@ -1249,7 +1256,9 @@ func (a *Agent) Status(ctx context.Context, id string, wait time.Duration) (prot
 	if found {
 		r.Path = protocol.PathRelay
 		if err == nil && r.State != protocol.StateCustody && r.State != state {
-			a.store.setOutboxState(id, r.State, "", "")
+			if a.store.setOutboxState(id, r.State, "", "") == nil && r.State == protocol.StateDelivered {
+				a.wakeDeliveryMarks()
+			}
 		}
 	}
 	return r, err

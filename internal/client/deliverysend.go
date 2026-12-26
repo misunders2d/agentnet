@@ -183,6 +183,16 @@ func (a *Agent) deliveryMark(tx *sql.Tx, w deliveryWork, own, suspended map[stri
 	return d, nil
 }
 
+func (a *Agent) wakeDeliveryMarks() {
+	a.convWork.due(convHistory)
+	if a.pacedSync() {
+		a.kickAfter(50 * time.Millisecond)
+	} else {
+		// A separate CLI process may have completed the handover.
+		notifyDaemon(a.home)
+	}
+}
+
 // This runs outside the clean-store upkeep cache: a capability push can
 // become sufficient even when nothing changed on disk.
 func (a *Agent) syncDeliveries(ctx context.Context) bool {
