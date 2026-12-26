@@ -6,6 +6,19 @@ This record starts with v0.8.1; earlier releases remain on the
 
 ## Unreleased
 
+- Every message shows its time, and yours their checkmark, all the time. The
+  sender's picture stays in view while you read through their messages.
+- Point at a message and one small button shows on its corner. It opens a few
+  emoji, all emoji, Reply and More, beside the message and never over its time.
+- Pictures fill their message edge to edge. A picture without words has no
+  bubble, only its time on the corner, and the same corners as a bubble.
+- "…" offers Quote for the words you selected, as right-click did. In the
+  desktop app on Linux and Mac, Quote now appears at all: it never saw the
+  selected words there.
+- Delivery checks now follow your messages between your phone, browser and
+  computer. One check means the server has the message. Two mean everyone
+  counted for delivery has it. Updated devices also catch up on up to 2,000
+  messages from the last 30 days.
 - Messages that tag an agent or open a new topic can be scheduled too, in
   every chat. The agent gets the message at its time and answers even when all
   your devices are off. A message to several agents is scheduled for each of

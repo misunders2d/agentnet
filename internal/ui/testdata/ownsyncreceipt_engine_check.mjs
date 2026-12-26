@@ -3,6 +3,7 @@
 // did past the receipt's flush: a relay's re-delivery is receipted again,
 // never admitted or applied a second time (client store.seen).
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 import {Engine,memoryStore,HubError} from '../static/engine.mjs';
 import * as wire from '../static/wire.mjs';
 let checks=0;const check=(x,m)=>{assert.ok(x,m);checks++;};
@@ -19,8 +20,8 @@ const fetch=async(url,o={})=>{
  if(p.startsWith('/v1/messages/')&&p.endsWith('/ack')){acks.push({id:p.slice(13,-4),state:JSON.parse(o.body).state});return json({id:p.slice(13,-4),state:JSON.parse(o.body).state});}
  throw Error('Unexpected synthetic route '+p);
 };
-async function caps(e){
- const names=[wire.CapEnv2,wire.CapPerson,wire.CapRootSync,wire.CapReadSync,wire.CapOwnSyncV2,wire.CapTopicStateSync,wire.CapRoom];
+async function caps(e,extra=[]){
+ const names=[wire.CapEnv2,wire.CapPerson,wire.CapRootSync,wire.CapReadSync,wire.CapOwnSyncV2,wire.CapTopicStateSync,wire.CapRoom,...extra];
  const session=wire.newID();profiles.set(e.address,{person:JSON.parse(wire.rosterJSON(e.roster)),sessions:[session],caps:[JSON.parse(wire.capsJSON(await wire.newCaps(e.keys,e.address,session,names)))],live:true});
 }
 async function device(address){
@@ -97,6 +98,74 @@ await a.store.write([{s:'kv',k:'group-invitation/out/'+id,v:{type:'group-invitat
 await a.syncInvitations();
 row=await receive(wire.SubInvitationSync);await again(row,p.invitationViewKey(a.fp,id));
 
+// Shared strict wire limits, including direct and conversation messages.
+for(const v of JSON.parse(await readFile(new URL("delivery_sync_vectors.json",import.meta.url)))){
+ const batch={v:v.legacy?2:3,person:a.me.person,roster:a.me.hash,refs:[],deliveries:Array.from({length:v.count||1},()=>({
+  conv:v.direct?"":conv,fingerprint:a.fp,lid:wire.newID(),hash:v.invalidHash?"bad":conv,state:v.state
+ }))};
+ if(v.duplicate)batch.deliveries.push(batch.deliveries[0]);
+ if(v.mixed)batch.refs.push({conv,fingerprint:a.fp,lid:batch.deliveries[0].lid});
+ const parse=()=>wire.parseReadSync(JSON.stringify(batch));
+ if(v.valid)assert.doesNotThrow(parse,v.name);else assert.throws(parse,v.name);
+}
+
+// Old sessions receive no delivery traffic. Upgrade, backfill once, deliver
+// the carrier ahead of the message, and advance via the actual receipt path.
+{
+ await settle(a);
+ const original={v:2,id:wire.newID(),lid:wire.newID(),conv,to:b.address,person:b.me.person,kind:"message",body:"from desk",topic:wire.newID(),at:a.now(),state:"custody"};
+ const ownCopy={...original,id:wire.newID(),to:p.address,person:a.me.person,own:true,state:"delivered"};
+ await a.store.write([original,ownCopy].map(v=>({s:"outbox",k:v.id,v})));
+ const carriers=async()=> (await a.store.outboxSub(wire.SubReadSync)).filter(r=>r.required_cap===wire.CapReadSyncV3);
+ await a.syncDeliveries();
+ check((await carriers()).length===0,"no rd3 carrier for an old reader");
+ await caps(p,[wire.CapReadSyncV3,wire.CapReadSyncV2]);
+ a.resetProfileCache(false);
+ // A message the relay takes while the phone is still being looked up.
+ const during={...original,id:wire.newID(),lid:wire.newID(),body:"sent meanwhile",at:a.now()+60000},profile=a.profile.bind(a);
+ a.profile=async address=>{const found=await profile(address);if(address===p.address)await a.store.write([{s:"outbox",k:during.id,v:during}]);return found;};
+ await a.syncDeliveries();a.profile=profile;
+ await a.syncDeliveries();
+ const first=await receive(wire.SubReadSync),batch=wire.parseReadSync(first.body);
+ check(batch.deliveries.length===2&&batch.deliveries.every(d=>d.state==="custody"),"own delivery never counts as peer delivery");
+ check(batch.deliveries.some(d=>d.lid===during.lid),"a message sent as the phone was found has its check");
+ const copy={id:ownCopy.id,lid:original.lid,conv,topic:original.topic,from:a.address,fp:a.fp,own:true,kind:"message",body:original.body,at:original.at};
+ const shown=async m=>(await p.convMessages(conv,[m],[]))[0].delivery;
+ check(await shown(copy)==="custody","one check when the original arrives later");
+ check(!await shown({...copy,body:"different"}),"no check on different content");
+ check(!await shown({...copy,lid:wire.newID()}),"no inferred check");
+ await a.dispatch("receipt",JSON.stringify({id:original.id,state:"delivered",seq:1}));
+ await a.syncDeliveries();
+ const last=await receive(wire.SubReadSync);
+ check(await shown(copy)==="delivered","peer receipt advances the check");
+ await p.onMessage(last.envelope);
+ await p.onMessage(first.envelope);
+ await p.flushReceipts();
+ check(await shown(copy)==="delivered","late duplicate does not downgrade");
+ await a.syncDeliveries();
+ check((await carriers()).length===2,"no per-copy flood or repeat sweep");
+ // What the relay says when asked counts as much as what it pushed.
+ await a.setOutState(during.id,"delivered");await a.syncDeliveries();await receive(wire.SubReadSync);
+ check(await shown({...copy,id:wire.newID(),lid:during.lid,body:during.body,topic:during.topic,at:during.at})==="delivered","a delivery learned by asking the relay reaches the phone");
+ // One reader has it, the other's device waits. Once that one is suspended
+ // nobody waits for it, here or on the phone.
+ const pair={...original,id:wire.newID(),lid:wire.newID(),body:"two readers",state:"delivered"};
+ await a.store.write([pair,{...pair,id:wire.newID(),to:"cara/desk",person:"d".repeat(32),state:"custody"}].map(v=>({s:"outbox",k:v.id,v})));
+ await a.store.write([{s:"kv",k:"delivery-dirty/"+p.fp+"/"+conv+"/"+pair.lid,v:{conv,lid:pair.lid,id:pair.id}}]);
+ await a.syncDeliveries();await receive(wire.SubReadSync);
+ const pairCopy={...copy,id:wire.newID(),lid:pair.lid,topic:pair.topic,body:pair.body};
+ check(await shown(pairCopy)==="custody","one check while a reader's device waits");
+ a.members={list:[{address:"cara/desk",suspended:true}]};
+ await a.keepMemberFacts({});await a.syncDeliveries();await receive(wire.SubReadSync);
+ check(await shown(pairCopy)==="delivered","two checks once that device is suspended");
+ const pin=await p.store.get("pins",a.address),fake=structuredClone(batch);
+ fake.deliveries[0].fingerprint=b.fp;
+ await assert.rejects(p.admitReadSync({body:JSON.stringify(fake)},{from:a.address},pin));
+ const revoked="revoked-device/"+a.address+"/"+a.fp;
+ await p.store.write([{s:"kv",k:revoked,v:{address:a.address,fingerprint:a.fp}}]);
+ await assert.rejects(p.admitReadSync({body:first.body},{from:a.address},pin));
+ check(!await shown(copy),"revoked signer excluded");
+}
 check(acks.every(x=>x.state==='delivered'),'no carrier was ever receipted as anything but delivered');
 // A receipt can be upgraded while the Hub commits the page. Only the
 // unchanged rows may disappear, and a legacy response covers just one ID.

@@ -87,6 +87,40 @@ window.audit = ({ touch = false } = {}) => {
     if (d < 24) add('must stand out', mine, d, 24, ' own message colour');
   }
 
+  // Every message on screen says who wrote it, when, and for your own how far
+  // it got, without pointing at it (owner, 2026-12-26). What is missing is not
+  // drawn, so these look at the messages, not at what is visible.
+  const log = root.querySelector('[data-part=timeline]')?.parentElement, pane = log?.getBoundingClientRect();
+  if (log) {
+    // A control of the chat drawn over it, not its own parts and not an open window.
+    const covered = (el, r) => { const n = root.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2), row = el.closest('[data-part=message]'); return !!n && log.contains(n) && !n.contains(el) && !el.contains(n) && !!(n.closest('button,[data-part=message-tools]') && !(row && row.contains(n) && !n.closest('[data-part=message-tools]'))); };
+    const seen = el => { if (!el) return false; const r = el.getBoundingClientRect(); return r.width > 1 && r.height > 1 && r.top >= pane.top - 1 && r.bottom <= pane.bottom + 1 && css(el).visibility === 'visible' && fade(el) > .05 && !covered(el, r); };
+    const rows = [...log.querySelectorAll('[data-part=message]')].filter(el => el.querySelector('[data-part=bubble]')), author = el => el.dataset.author || el.dataset.from;
+    let run = [];
+    const judge = () => {
+      const visible = run.filter(el => { const b = el.querySelector('[data-part=bubble]').getBoundingClientRect(); return Math.min(b.bottom, pane.bottom) - Math.max(b.top, pane.top) > Math.min(56, b.height - 2); });
+      if (visible.length && !(touch && run[0].dataset.from === 'me')) {
+        const from = visible[0].getBoundingClientRect().top, to = visible[visible.length - 1].querySelector('[data-part=bubble]').getBoundingClientRect().bottom;
+        const beside = [...log.querySelectorAll('[data-part=message-face]')].filter(el => { const r = el.getBoundingClientRect(); return r.bottom > from && r.top < to; }), faces = [...run.flatMap(el => [...el.querySelectorAll('[data-part=message-name]')]), ...beside];
+        // A run tall enough to hold a face has one in view; a name is enough only for a sliver at the edge.
+        if (!(to - Math.max(from, pane.top) > 72 && Math.min(to, pane.bottom) - from > 72 ? beside : faces).some(seen)) add('message without its author', visible[0].querySelector('[data-part=bubble]'), 'not on screen', 'name or face');
+      }
+      for (const el of visible) {
+        const bubble = el.querySelector('[data-part=bubble]'), b = bubble.getBoundingClientRect(); if (b.bottom > pane.bottom - 2) continue; // its end is further down
+        const times = [...bubble.querySelectorAll('[data-part=message-time] time')].filter(seen);
+        if (times.length !== 1) add(times.length ? 'message with two times' : 'message without its time', bubble, times.length || 'not shown', 'one time');
+        for (const t of times) {
+          const r = t.getBoundingClientRect(), under = [...bubble.querySelectorAll('[data-animated-control]')].some(c => { const o = c.getBoundingClientRect(); return o.left < r.right && o.right > r.left && o.top < r.bottom && o.bottom > r.top; });
+          if (under || r.left < b.left || r.right > b.right) add('message time covered or outside', bubble, Math.round(r.right - b.right), 'inside, clear of playback');
+        }
+        if (el.dataset.from === 'me' && !el.querySelector('[data-message-deleted]') && !seen(bubble.querySelector('[data-delivery] svg'))) add('own message without its mark', bubble, 'not shown', 'clock, check, checks or warning');
+      }
+      run = [];
+    };
+    for (const el of rows) { if (run.length && (author(run[0]) !== author(el) || el.querySelector('[data-part=message-name]'))) judge(); run.push(el); }
+    if (run.length) judge();
+  }
+
   const floats = (el, other) => { for (let n = el; n && !n.contains(other); n = up(n)) if (css(n).position !== 'static' && css(n).position !== 'relative') return true; return false; };
   // Targets: 44px on touch, 32px with a mouse, by where a press lands.
   const want = touch ? 44 : 32, press = [];

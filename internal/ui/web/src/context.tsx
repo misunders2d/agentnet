@@ -52,13 +52,14 @@ export function useWide(): boolean {
 }
 
 /** A mouse/trackpad remains usable in a narrow window; width chooses layout. */
-export function useHoverPointer(): boolean {
-  const q = "(any-hover: hover) and (any-pointer: fine)";
+export function useHoverPointer(minWidth = 0): boolean {
+  const q = "(any-hover: hover) and (any-pointer: fine)" + (minWidth ? " and (min-width: " + minWidth + "px)" : "");
   const [hover, setHover] = useState(() => matchMedia(q).matches);
   useEffect(() => {
     const m = matchMedia(q), on = () => setHover(m.matches);
+    on();
     m.addEventListener("change", on);
     return () => m.removeEventListener("change", on);
-  }, []);
+  }, [q]);
   return hover;
 }

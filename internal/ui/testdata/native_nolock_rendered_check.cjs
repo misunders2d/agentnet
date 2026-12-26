@@ -12,6 +12,7 @@
 //  - With locks, the same native page writes as usual and a second page waits.
 //   node native_nolock_rendered_check.cjs <page URL with token> <DM id>
 // NOLOCK_EVIDENCE=<dir> receives the result JSON.
+const { openTools } = require('./message_tools.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const {chromium} = require(process.env.AGENTNET_PLAYWRIGHT);
@@ -308,7 +309,7 @@ let current = null; // the page under check, for a failure screenshot
       await discard.filter({hasText: 'Stop'}).first().click(); await first.waitForTimeout(500);
       assert.deepEqual(schedule, ['/api/schedule/hold_send'], 'only a hold reaches the host');
       // Reply on the stored message: the draft change is refused and says so truthfully.
-      const stored = first.locator('[data-mid="' + 'b'.repeat(32) + '"]'); await stored.hover();
+      const stored = first.locator('[data-mid="' + 'b'.repeat(32) + '"]'); await openTools(stored);
       await stored.getByRole('button', {name: 'Reply', exact: true}).click();
       await first.getByText('Drafts are read-only in this window: this change wasn’t saved.').first().waitFor();
       assert.equal(await first.getByText(/Keep this window open/).count(), 0, 'no keep-open advice');

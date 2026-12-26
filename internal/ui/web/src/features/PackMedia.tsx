@@ -79,7 +79,7 @@ export function PackMedia(props: PackProps) {
 
 function SharedClip(props: PackProps) {
   const { klipy, on } = useKlipy();
-  if (!on) return <span className="block rounded-[18px] bg-ink/[.06] p-3 pb-9 text-sm">
+  if (!on) return <span className="block rounded-[var(--an-bubble-radius,18px)] bg-ink/[.06] p-3 pb-9 text-sm">
     {mediaLabel(props.item)}<span className="block text-text-2">{klipy ? "KLIPY is off on this device. Turn it on in the picker to view." : "Online media is off for this workspace."}</span>
   </span>;
   return <Picture {...props} klipy={klipy} />;
@@ -112,12 +112,12 @@ function Picture({ item, small, sending, klipy }: PackProps & { klipy?: Klipy })
   return <span ref={frame} className="group/media relative block max-w-full" style={box}>
     {failed && (
       <button type="button" onClick={(e) => { e.stopPropagation(); setAttempt((n) => n + 1); }}
-        className="grid size-full max-w-full place-items-center overflow-hidden rounded-[18px] bg-ink/[.06] p-2 text-center text-[14px] font-semibold">
+        className="grid size-full max-w-full place-items-center overflow-hidden rounded-[var(--an-bubble-radius,18px)] bg-ink/[.06] p-2 text-center text-[14px] font-semibold">
         <span className="min-w-0 max-w-full"><span className="block truncate">{klipy ? "Couldn’t load from KLIPY" : mediaLabel(item)}</span><span className="block font-normal underline">Show again</span></span>
       </button>
     )}
-    {url === undefined && klipy && <span role="status" className="grid size-full place-items-center rounded-[18px] bg-ink/[.06] text-sm">Loading…</span>}
-    {url && <AnimatedImage src={url} alt={item.name + (gif ? " GIF" : " sticker")} animated={moves(item)} kind="sticker" className={"size-full" + (gif ? " !flex !rounded-[18px]" : "")} mediaClassName="block size-full object-contain"
+    {url === undefined && klipy && <span role="status" className="grid size-full place-items-center rounded-[var(--an-bubble-radius,18px)] bg-ink/[.06] text-sm">Loading…</span>}
+    {url && <AnimatedImage src={url} alt={item.name + (gif ? " GIF" : " sticker")} animated={moves(item)} kind="sticker" className={"size-full" + (gif ? " !flex !rounded-[var(--an-bubble-radius,18px)]" : "")} mediaClassName="block size-full object-contain"
       controlClassName={gif && !small ? "left-0 top-0 !bg-transparent !shadow-none [&>svg]:size-7 [&>svg]:rounded-full [&>svg]:bg-black/65 [&>svg]:p-1.5 fine-only:data-[animated-control=pause]:opacity-0 group-hover/media:!opacity-100 focus-visible:!opacity-100" : undefined}
       onDimensions={(w, h) => { if (gif && w && h) { shapes.set(item.id, w / h); setSeen(w / h); } }} />}
     {url && klipy && <ProviderCredit credit={credit} />}

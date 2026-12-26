@@ -2,6 +2,7 @@
 // message shows pending immediately, the composer clears, and the send still
 // carries the preview, in a person DM, a group and to an agent. A slow,
 // failing or blocked lookup goes without it by the bound; order holds.
+const { openTools } = require('./message_tools.cjs');
 const assert = require('node:assert/strict');
 const { chromium } = require(process.env.AGENTNET_PLAYWRIGHT);
 
@@ -103,7 +104,7 @@ async function newTopic(page) {
 
     // 1b. A reply in the same DM.
     const parent = page.locator('[data-mid="picture-message"]');
-    await parent.hover();
+    await openTools(parent);
     await parent.getByRole('button', { name: 'Reply', exact: true }).click();
     await field.click();
     await field.pressSequentially('reply with video ');
@@ -270,7 +271,7 @@ async function newTopic(page) {
       assert.deepEqual([list[0].route, list[0].preview], ['dm', true], 'android DM carries the preview');
 
       const parent = page.locator('[data-mid="picture-message"]');
-      await parent.hover();
+      await openTools(parent);
       await parent.getByRole('button', { name: 'Reply', exact: true }).click();
       await field.click();
       await field.pressSequentially('android reply ');

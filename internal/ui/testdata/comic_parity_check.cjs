@@ -6,6 +6,7 @@
 // 1440x900 light and 390x844 dark (touch). No visible text names an
 // address or a terminal command. Needs AGENTNET_PLAYWRIGHT; optional
 // AGENTNET_SCREENSHOTS (a directory outside the repository).
+const { openTools } = require('./message_tools.cjs');
 const { chromium } = require(process.env.AGENTNET_PLAYWRIGHT);
 const assert = require('node:assert/strict');
 const url = process.env.PARITY_URL, first = process.env.PARITY_FIRST, due = process.env.PARITY_DUE;
@@ -60,7 +61,7 @@ async function desktop(browser) {
 
   // Remind me… from the first message's menu.
   const msg = p.locator('[data-mid="' + first + '"]');
-  await msg.locator('[role="group"]').hover();
+  await openTools(msg);
   await msg.getByRole('button', { name: 'More actions' }).click();
   await p.getByRole('menuitem', { name: 'Remind me…' }).click();
   const sheet = p.getByRole('dialog', { name: 'Remind me later' });

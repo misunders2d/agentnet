@@ -75,7 +75,7 @@ function contentType(filePath) {
 
     assert.deepEqual(pageErrors, [], "unexpected page errors: " + pageErrors.join("\n"));
     assert.deepEqual(consoleErrors, [], "unexpected console errors: " + consoleErrors.join("\n"));
-    assert.equal(summary.schemaVersion, 16);
+    assert.equal(summary.schemaVersion, 17);
     assert.equal(summary.reopenedFileEdit, true);
     assert.equal(summary.atomicRacesVerified.length, 7);
     console.log("edit attachments idb rendered PASS", JSON.stringify(summary));

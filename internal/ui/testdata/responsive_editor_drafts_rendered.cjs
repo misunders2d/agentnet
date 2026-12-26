@@ -1,5 +1,6 @@
 // Actual ChatList -> openChat -> Store -> Timeline, public Go DTO seed.
 // Only the invented Host's stored rows change; no firstUnread is injected.
+const { openTools } = require('./message_tools.cjs');
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os'),http=require('node:http'),{execFileSync}=require('node:child_process');
 const {chromium}=require(process.env.AGENTNET_PLAYWRIGHT),web=path.resolve(__dirname,'../web'),work=fs.mkdtempSync(path.join(os.tmpdir(),'agentnet-normal-row-'));
 const evidence=process.env.AGENTNET_NORMAL_ROW_EVIDENCE;if(evidence)fs.mkdirSync(evidence,{recursive:true,mode:0o700});
@@ -57,7 +58,7 @@ const touch=async(page)=>{const cdp=await page.context().newCDPSession(page);awa
  const edit=async()=>{const row=page.locator('[data-mid]').first();await row.hover();const editItem=page.getByRole('menuitem',{name:'Edit',exact:true}).or(page.getByRole('button',{name:'Edit',exact:true}));
   // A phone width draws no "•••" (owner, 2026-12-04): long-press the message there, then tap Edit.
   if(page.viewportSize().width<640){const fingers=await touch(page);await fingers.longPress(row.locator('[data-message-bubble]'));await editItem.waitFor();await fingers.tap(editItem);await fingers.off();}
-  else{await row.getByRole('button',{name:'More actions',exact:true}).click();await editItem.click();}await page.getByRole('textbox',{name:'New text',exact:true}).waitFor();};
+  else{await openTools(row);await row.getByRole('button',{name:'More actions',exact:true}).click();await editItem.click();}await page.getByRole('textbox',{name:'New text',exact:true}).waitFor();};
  await edit();await page.getByRole('textbox',{name:'New text',exact:true}).fill('Retain this exact typed draft');
  const values=[{width:1440,value:await page.getByRole('textbox',{name:'New text',exact:true}).inputValue()}];
  for(const width of [390,1440]){await page.setViewportSize({width,height:960});await page.waitForFunction(()=>!document.querySelector('[aria-label="New text"]'));await edit();values.push({width,value:await page.getByRole('textbox',{name:'New text',exact:true}).inputValue()});}

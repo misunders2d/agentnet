@@ -807,7 +807,9 @@ func (a *Agent) SendMessage(ctx context.Context, m Outgoing) (SendResult, error)
 	if r, werr := a.waitReceipt(ctx, env.ID, m.Wait); werr == nil && r.State != "" {
 		res.State = r.State
 		if r.State != protocol.StateCustody {
-			a.store.setOutboxState(env.ID, r.State, "", "")
+			if a.store.setOutboxState(env.ID, r.State, "", "") == nil && r.State == protocol.StateDelivered {
+				a.wakeDeliveryMarks()
+			}
 		}
 	}
 	return res, nil // custody stays true even if the wait was cut short
@@ -875,7 +877,7 @@ func (a *Agent) deliver(ctx context.Context, env envelope.Envelope, route *proto
 			}
 			// Waiting copies release when the recipient's signed capabilities
 			// change; progress is never sent unmarked to an older session.
-			if (n.steer || n.proposal || conv != "" || sub == envelope.SubHistoryArchive || required == protocol.CapHistoryArchive || required == protocol.CapModelSync || required == protocol.CapModelSyncV2 || required == protocol.CapOwnSyncV2 || required == protocol.CapOwnSyncV3 || required == protocol.CapReadSync || required == protocol.CapReadSyncV2 || required == protocol.CapDirectTopicSync || required == protocol.CapTopicStateSync || required == protocol.CapTopicStateSyncV2 || required == protocol.CapReminderSync || required == protocol.CapReminderSyncV2 || required == protocol.CapProgress || required == protocol.CapAgentReaction || required == protocol.CapReminderSyncV3) && errors.Is(err, errAgentIdentityUnsupported) {
+			if (n.steer || n.proposal || conv != "" || sub == envelope.SubHistoryArchive || required == protocol.CapHistoryArchive || required == protocol.CapModelSync || required == protocol.CapModelSyncV2 || required == protocol.CapOwnSyncV2 || required == protocol.CapOwnSyncV3 || required == protocol.CapReadSync || required == protocol.CapReadSyncV2 || required == protocol.CapReadSyncV3 || required == protocol.CapDirectTopicSync || required == protocol.CapTopicStateSync || required == protocol.CapTopicStateSyncV2 || required == protocol.CapReminderSync || required == protocol.CapReminderSyncV2 || required == protocol.CapProgress || required == protocol.CapAgentReaction || required == protocol.CapReminderSyncV3) && errors.Is(err, errAgentIdentityUnsupported) {
 				return SendResult{ID: env.ID, State: stateConvWaiting, Detail: WaitPeerUpdate + err.Error()}, a.store.setOutboxState(env.ID, stateConvWaiting, WaitPeerUpdate+err.Error(), "")
 			}
 			if retryable(err) {
@@ -897,10 +899,19 @@ func (a *Agent) deliver(ctx context.Context, env envelope.Envelope, route *proto
 		state, _, _, _ := a.store.outboxState(env.ID)
 		return SendResult{ID: env.ID, State: state}, err
 	}
+	// Only an original handover creates delivery work. Sending a carrier
+	// never starts another history pass. Group copies share one wake.
+	handover := func(state, path string) (SendResult, error) {
+		result, e := a.handedOver(env, state, path)
+		if e == nil && storedSub == "" && (state == protocol.StateCustody || state == protocol.StateDelivered) {
+			a.wakeDeliveryMarks()
+		}
+		return result, e
+	}
 	if route != nil {
 		r, err := a.sendDirect(ctx, env, *route)
 		if err == nil {
-			return a.handedOver(env, r.State, protocol.PathDirect)
+			return handover(r.State, protocol.PathDirect)
 		}
 		var stopped *directDeliveryStopped
 		if errors.As(err, &stopped) {
@@ -943,7 +954,7 @@ func (a *Agent) deliver(ctx context.Context, env envelope.Envelope, route *proto
 	}
 	switch {
 	case err == nil:
-		return a.handedOver(env, r.State, protocol.PathRelay)
+		return handover(r.State, protocol.PathRelay)
 	case retryable(err):
 		a.retrySendSoon(err)
 		detail := sendErrorDetail(err)
@@ -1245,7 +1256,9 @@ func (a *Agent) Status(ctx context.Context, id string, wait time.Duration) (prot
 	if found {
 		r.Path = protocol.PathRelay
 		if err == nil && r.State != protocol.StateCustody && r.State != state {
-			a.store.setOutboxState(id, r.State, "", "")
+			if a.store.setOutboxState(id, r.State, "", "") == nil && r.State == protocol.StateDelivered {
+				a.wakeDeliveryMarks()
+			}
 		}
 	}
 	return r, err

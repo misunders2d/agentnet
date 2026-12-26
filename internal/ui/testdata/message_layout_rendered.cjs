@@ -1,8 +1,15 @@
 // The message layout, tags and one message menu (owner, 2026-12-25;
 // docs/INTERACTION_COVERAGE.md, "Message layout, tags and the message menu").
 const assert = require('node:assert/strict'), path = require('node:path');
-const { chromium } = require(process.env.AGENTNET_PLAYWRIGHT);
+const { chromium, webkit } = require(process.env.AGENTNET_PLAYWRIGHT);
 const { start } = require('./theme_world.cjs');
+
+// A message asked of several agents got only as far as the copy that got least far.
+const source = require('node:fs').readFileSync(path.join(__dirname, '../web/src/features/Message.tsx'), 'utf8'), at = source.indexOf('function sentState');
+const sentState = require('node:vm').runInNewContext(require('node:module').stripTypeScriptTypes(source.slice(at, source.indexOf('/** metaMark', at))) + '\nsentState', { problem: s => ['waiting', 'expired', 'not_delivered'].includes(s) });
+for (const [states, want] of [[['delivered', 'delivered'], 'delivered'], [['delivered', 'custody'], 'custody'], [['delivered', 'queued'], 'queued'], [['queued', 'not_delivered'], 'not_delivered'], [['delivered', ''], '']])
+  assert.equal(sentState({}, states.map(state => ({ state }))).s, want, 'the mark of a message to several agents: ' + states);
+assert.equal(sentState({ state: 'custody', delivery: 'delivered' }).s, 'delivered', 'everyone counted wins over one copy');
 
 (async () => {
   const world = await start(), browser = await chromium.launch({ executablePath: process.env.AGENTNET_CHROMIUM });
@@ -30,33 +37,73 @@ const { start } = require('./theme_world.cjs');
       assert.doesNotMatch(await said.innerText(), /aaaaaaaa|Delivered/, name + ': no device line under an agent\u2019s message');
     }
     const row = page.locator('[data-part=message]').filter({ has: bubble(mine) }).first();
-    if (wide) {
-      // Name and time on top, the face beside them; the time is not repeated in the bubble.
-      await row.evaluate(el => el.scrollIntoView({ block: 'center' })); // at the pane's top edge the face slides down to stay in view
-      const head = await row.evaluate(el => ({ face: el.querySelector('[data-part=message-face]').getBoundingClientRect().top, time: el.querySelector('time').getBoundingClientRect().bottom, bubble: el.querySelector('[data-part=bubble]').getBoundingClientRect().top, inside: el.querySelectorAll('[data-part=bubble] time').length }));
-      assert(head.face <= head.bubble && head.time <= head.bubble && !head.inside, name + ': face, name and time on top ' + JSON.stringify(head));
-      // The bar: beside the message and level with its top, never over it (owner, 2026-12-25).
-      for (const text of [mine, 'I went through the photos']) {
+    const openMore = async text => { await bubble(text).hover(); await bubble(text).locator('[data-part=message-tools]').hover(); await bubble(text).getByRole('button', { name: 'More actions', exact: true }).click(); };
+    // Nothing the open row shows may cover the message's words or when it was sent, or stick out of the chat;
+    // only a message at the chat's bottom edge has no other place for it than its last words.
+    const clear = async (at, name) => {
+      const hidden = await at.evaluate(el => {
+        const box = e => e.getBoundingClientRect(), t = box([...el.querySelectorAll('[data-part=message-time]')].pop()), log = box(el.closest('[role=log]').parentElement), words = [...el.querySelectorAll('[data-quote-root]')].flatMap(e => { const all = document.createRange(); all.selectNodeContents(e); return [...all.getClientRects()]; });
+        const tools = el.querySelector('[data-part=message-tools]'), at = box(tools), low = at.bottom + at.height + 8 > log.bottom;
+        const shown = r => tools.contains(el.getRootNode().elementFromPoint(r.left + r.width / 2, r.bottom - 3));
+        const over = (b, t) => b.left < t.right && b.right > t.left && b.top < t.bottom && b.bottom > t.top;
+        return [...el.querySelectorAll('[data-part=message-tools] button')].map(b => [b.getAttribute('aria-label'), box(b)]).filter(([, b]) => [t, ...low ? [] : words].some(t => over(b, t)) || b.left < log.left || b.right > log.right || !el.querySelector('[data-popup-open]') && !shown(b)).map(([label]) => label);
+      });
+      assert.deepEqual(hidden, [], name + ': the controls cover the words or the time, leave the chat or lie under something');
+    };
+    if (width === 800) {
+      // A narrower window with a mouse has the same controls, on the inner side of your own messages.
+      for (const text of [mine, theirs]) {
         await bubble(text).evaluate(el => el.scrollIntoView({ block: 'center' }));
-        await bubble(text).hover();
-        const bar = bubble(text).locator('[data-part=message-tools]');
-        await bar.waitFor();
-        const at = await bubble(text).evaluate(el => {
-          const t = el.querySelector('[data-part=message-tools]').getBoundingClientRect(), e = el.getBoundingClientRect(), log = el.closest('[role=log]').getBoundingClientRect();
-          return { top: t.top - e.top, left: t.left - e.right, room: log.right - t.right, height: t.height };
-        });
-        assert(Math.abs(at.top) <= 2 && at.height <= 40 && at.left >= 2 && at.left <= 12 && at.room >= 0, name + ': the bar is beside the message ' + JSON.stringify(at));
+        await openMore(text);
+        await page.locator('[data-message-menu]').waitFor(); await clear(bubble(text), name);
+        await page.keyboard.press('Escape'); await page.locator('[data-message-menu]').waitFor({ state: 'detached' });
+        assert.equal(await bubble(text).getByRole('button', { name: /^React ./ }).count(), 3, name + ': a few emoji');
+        await page.mouse.move(2, 2);
       }
+    }
+    if (wide) {
+      // The name and the face are on top; the time ends the bubble's last line.
+      await row.evaluate(el => el.scrollIntoView({ block: 'center' })); // at the pane's top edge the face slides down to stay in view
+      const head = await row.evaluate(el => { const top = s => el.querySelector(s).getBoundingClientRect().top, bubble = top('[data-part=bubble]'), name = top('[data-part=message-name]'); return { name, bubble, face: [...el.closest('[data-part=message-rows]').querySelectorAll('[data-part=message-face]')].map(f => f.getBoundingClientRect().top).find(t => Math.abs(t - name) < 24) }; });
+      assert(head.face <= head.bubble && head.name <= head.bubble, name + ': face and name on top ' + JSON.stringify(head));
+      // One small button on the message's corner; pointing at it opens the row (owner, 2026-12-26).
+      for (const text of [mine, 'I went through the photos', ...(open === 'group' ? ['Checked all three suppliers'] : [])]) {
+        await bubble(text).evaluate(el => el.scrollIntoView({ block: el.offsetHeight > innerHeight / 2 ? 'end' : 'center' })); // in a message taller than the window the button stays in view instead
+        await bubble(text).hover();
+        const bar = bubble(text).locator('[data-part=message-tools]'), place = () => bubble(text).evaluate(el => {
+          const t = el.querySelector('[data-part=message-tools]').getBoundingClientRect(), e = el.getBoundingClientRect(), mark = [...el.querySelectorAll('[data-part=message-time]')].pop().getBoundingClientRect(), log = el.closest('[role=log]').getBoundingClientRect();
+          return { width: t.width, height: t.height, left: t.left - e.right, bottom: t.bottom - e.bottom, overMark: mark.right - t.left, room: log.right - t.right, tall: e.height > innerHeight / 2 };
+        });
+        await bar.waitFor();
+        const small = await place();
+        assert(small.width <= 36 && small.height <= 36 && Math.abs(small.left) <= 10 && small.bottom >= (small.tall ? -9 : 0) && small.bottom <= 8 && small.overMark <= 0 && small.room >= 0, name + ': one button on the corner ' + JSON.stringify(small));
+        await bar.hover();
+        await bar.getByRole('button', { name: 'More actions', exact: true }).waitFor();
+        assert.deepEqual((await bar.getByRole('button').evaluateAll(all => all.map(el => el.getAttribute('aria-label')))).filter(n => !/^React ./.test(n)), ['React', 'Reply', 'More actions'], name + ': what the row offers');
+        assert.equal(await bar.getByRole('button', { name: /^React ./ }).count(), 3, name + ': a few emoji');
+        const wideOpen = await place();
+        assert(wideOpen.height <= 36 && wideOpen.room >= 0 && Math.abs(wideOpen.bottom - small.bottom) < 1, name + ': the row opens in place ' + JSON.stringify(wideOpen));
+        await clear(bubble(text), name);
+        await page.mouse.move(2, 2);
+        await bar.waitFor({ state: 'detached' });
+      }
+      // No room above: the row opens in view all the same.
+      await bubble(mine).evaluate(el => el.scrollIntoView({ block: 'start' }));
+      await bubble(mine).hover(); await bubble(mine).locator('[data-part=message-tools]').hover();
+      await bubble(mine).getByRole('button', { name: 'More actions', exact: true }).waitFor();
+      const seen = await bubble(mine).evaluate(el => { const log = el.closest('[role=log]').getBoundingClientRect(); return [...el.querySelectorAll('[data-part=message-tools] button')].every(b => { const r = b.getBoundingClientRect(); return r.top >= log.top - 1 && r.bottom <= log.bottom + 1; }); });
+      assert(seen, name + ': the row stays in view at the top of the chat');
+      await clear(bubble(mine), name); await page.mouse.move(2, 2);
       // "…" and a right-click open the same small menu; no window over the chat.
       const menu = page.locator('[data-message-menu]'), items = async () => { await menu.waitFor(); const list = await menu.locator('[role^=menuitem]').evaluateAll(all => all.map(el => el.getAttribute('aria-label') || el.textContent.trim())); await page.keyboard.press('Escape'); await menu.waitFor({ state: 'detached' }); return list; };
       await bubble(mine).scrollIntoViewIfNeeded();
-      await bubble(mine).hover();
-      await bubble(mine).getByRole('button', { name: 'More actions', exact: true }).click();
+      await openMore(mine);
       const dots = await items();
       await bubble(mine).click({ button: 'right', position: { x: 12, y: 12 } });
       assert.equal(await page.getByRole('dialog').count(), 0, name + ': a right-click opens no window');
-      assert.deepEqual(await items(), dots, name + ': one message menu');
-      assert.deepEqual(dots.slice(0, 1).concat(dots.includes('More reactions') ? 'More reactions' : [], dots.includes('Reply') ? 'Reply' : []), ['React 👍', 'More reactions', 'Reply'], name + ': reactions first ' + dots);
+      const all = await items();
+      assert.deepEqual(all.filter(n => !/^(React .|More reactions$|Reply$)/.test(n)), dots, name + ': one message menu; the row beside "…" already has the emoji and Reply');
+      assert(all[0] === 'React 👍' && all.includes('More reactions') && all.includes('Reply'), name + ': reactions first ' + all);
       // Reply from the menu lands in the message box; a reaction from it shows at once.
       await bubble(mine).click({ button: 'right', position: { x: 12, y: 12 } });
       await menu.getByRole('menuitem', { name: 'Reply', exact: true }).click();
@@ -69,6 +116,18 @@ const { start } = require('./theme_world.cjs');
       assert(await editor.evaluate(el => el.getRootNode().activeElement === el), name + ': edit puts the cursor in the editor');
       await page.keyboard.press('Escape'); await editor.waitFor({ state: 'detached' });
     }
+    if (wide) {
+      // Selected words can be quoted from "…" as from a right-click.
+      await bubble(theirs).evaluate(el => { const p = el.querySelector('[data-quote-root]'), words = document.createTreeWalker(p, NodeFilter.SHOW_TEXT).nextNode(), at = document.createRange(); at.setStart(words, 0); at.setEnd(words, 5); const now = el.getRootNode().getSelection?.() || getSelection(); now.removeAllRanges(); now.addRange(at); });
+      await openMore(theirs);
+      await page.locator('[data-message-menu]').getByRole('menuitem', { name: 'Quote', exact: true }).click();
+      await page.getByRole('button', { name: 'Cancel reply', exact: true }).waitFor();
+      assert.match(await page.locator('[data-part=composer]').innerText(), new RegExp(theirs.slice(0, 5)), name + ': the words picked are quoted');
+      await page.getByRole('button', { name: 'Cancel reply', exact: true }).click();
+    }
+    // Every message says when, inside itself, and yours how far it got.
+    const said = await page.locator('[data-part=bubble]').evaluateAll(all => all.map(el => { const b = el.getBoundingClientRect(), t = [...el.querySelectorAll('[data-part=message-time]')].pop()?.getBoundingClientRect(); return { text: el.textContent.slice(0, 40), mine: el.closest('[data-from]').dataset.from === 'me', mark: !!el.querySelector('[data-delivery]'), corner: t && t.width > 0 && b.right - t.right < 24 && b.bottom - t.bottom < 16 }; }));
+    assert(said.length > 5 && said.every(x => x.corner && (!x.mine || x.mark)), name + ': time and mark in every message ' + JSON.stringify(said.filter(x => !x.corner || x.mine && !x.mark)));
     if (open === 'group') {
       const report = await box(bubble('Checked all three suppliers')), text = await box(bubble('I went through the photos'));
       if (wide) {
@@ -98,6 +157,21 @@ const { start } = require('./theme_world.cjs');
     for (const skin of ['comic', 'office']) for (const width of [1280, 1024, 800, 390]) for (const open of ['group', 'dm']) cases.push([skin, width, open]);
     const done = [];
     for (let i = 0; i < cases.length; i += 4) done.push(...await Promise.all(cases.slice(i, i + 4).map(c => run(...c))));
+    // The desktop app's own engine keeps a selection to itself: words marked with the mouse are quoted there too.
+    if (require('node:fs').existsSync(webkit.executablePath())) {
+      const app = await webkit.launch();
+      try {
+        const page = await app.newPage({ viewport: { width: 1280, height: 860 } }); page.setDefaultTimeout(8000);
+        await page.goto(world.origin + '/?skin=office&theme=light&open=dm'); await page.waitForFunction(() => window.ready);
+        const said = page.locator('[data-part=bubble]', { hasText: 'Great, thank you' }).first(), menu = page.locator('[data-message-menu]');
+        await said.locator('[data-quote-root]').dblclick({ position: { x: 12, y: 12 } });
+        await said.locator('[data-part=message-tools]').hover(); await said.getByRole('button', { name: 'More actions', exact: true }).click();
+        await menu.getByRole('menuitem', { name: 'Quote', exact: true }).click();
+        await page.getByRole('button', { name: 'Cancel reply', exact: true }).waitFor();
+        assert.match(await page.locator('[data-part=composer]').innerText(), /Great/, 'the marked word is quoted in WebKit');
+        done.push('webkit quote');
+      } finally { await app.close(); }
+    } else { assert.notEqual(process.env.AGENTNET_THEME_DESKTOP, 'webkit', 'WebKit is asked for but not installed'); console.log('SKIP the quote in WebKit: not installed here'); }
     console.log('PASS ' + done.join('; '));
   } finally { await browser.close(); world.server.close(); }
 })().catch(e => { console.error(e.stack || e); process.exitCode = 1; });

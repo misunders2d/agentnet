@@ -96,7 +96,7 @@ export function Reactions({ m, ctx, can, wide }: { m: AnyMsg; ctx: Ctx; can: boo
         ];
       })}
       {projected.pending.length > 0 && <span role="status" className="text-[14px] text-text-2">Updating your reaction…</span>}
-      {can && <AddReaction m={m} ctx={ctx} wide={wide} />}
+      {can && !wide && <AddReaction m={m} ctx={ctx} wide={wide} />}
     </div>
   );
 }
@@ -105,7 +105,7 @@ function AgentReactionChip({ emoji, agents, ctx }: { emoji: string; agents: T.Re
   const portal = usePortal();
   return <Popover.Root>
     <Popover.Trigger data-agent-reaction className="inline-flex h-11 items-center" aria-label={emoji + " from " + agents.length + " agents. Show authors"}>
-      <span className="inline-flex h-8 items-center gap-1 rounded-full border-[1.5px] border-agent-ink/40 bg-agent px-2.5 text-[14px] font-bold text-agent-ink"><span className="text-[17px] leading-none">{emoji}</span>{agents.length} agents</span>
+      <span className="inline-flex h-8 items-center gap-1 rounded-full border-[1.5px] border-agent-ink/40 bg-surface px-2.5 text-[14px] font-bold text-agent-ink"><span className="text-[17px] leading-none">{emoji}</span>{agents.length} agents</span>
     </Popover.Trigger>
     <Popover.Portal container={portal}>
       <Popover.Positioner side="top" sideOffset={6} collisionPadding={12} className="z-50">
@@ -118,11 +118,12 @@ function AgentReactionChip({ emoji, agents, ctx }: { emoji: string; agents: T.Re
   </Popover.Root>;
 }
 
-// Chip: a 32px sticker inside a 44px-tall target. Yours is filled with the
-// accent, as in Telegram; never yellow, where a yellow emoji disappears.
+// Chip: a 32px sticker inside a 44px-tall target. An emoji can be any colour,
+// so every chip is the plain surface and yours has the accent as its edge and
+// count (owner, 2026-12-26: a red emoji on an accent fill could not be read).
 function Chip({ children, mine, agent, disabled, label, onClick }: { children: ReactNode; mine?: boolean; agent?: boolean; disabled?: boolean; label: string; onClick?: () => void }) {
   const face = "inline-flex h-8 items-center gap-1 rounded-full border-[1.5px] px-2.5 text-[14px] font-bold transition-transform duration-200 ease-out-soft "
-    + (mine ? "border-agent-fill bg-agent-fill text-on-agent-fill" : agent ? "border-agent-ink/40 bg-agent text-agent-ink" : "border-outline/70 bg-surface text-ink");
+    + (mine ? "border-agent-ink bg-surface text-agent-ink [box-shadow:inset_0_0_0_0.5px_var(--an-agent-ink)]" : agent ? "border-agent-ink/40 bg-surface text-agent-ink" : "border-outline/70 bg-surface text-ink");
   if (disabled) return <span data-agent-reaction={agent ? "" : undefined} className="inline-flex h-11 items-center" title={label} aria-label={label} role="img"><span className={face}>{children}</span></span>;
   return (
     <button type="button" onClick={onClick} title={label} aria-label={label} aria-pressed={mine}
@@ -136,21 +137,22 @@ function AddReaction({ m, ctx, wide }: { m: AnyMsg; ctx: Ctx; wide: boolean }) {
   return (
     <ReactPopover m={m} ctx={ctx} wide={wide}
       trigger={<button type="button" aria-label="Add a reaction" title="Add a reaction" className="group/add inline-grid size-11 place-items-center">
-        <span className="grid size-8 place-items-center rounded-full border-[1.5px] border-dashed border-outline/50 text-text-2 group-hover/add:border-solid group-hover/add:bg-surface"><IconMoodPlus size={17} /></span>
+        <span className="grid size-8 place-items-center rounded-full border border-hairline bg-surface text-text-2 group-hover/add:bg-sunken"><IconMoodPlus size={17} /></span>
       </button>} />
   );
 }
 
-/** ReactPopover: the quick reactions, then the whole picker, anchored to its trigger. */
-export function ReactPopover({ m, ctx, trigger, wide, onDone }: { m: AnyMsg; ctx: Ctx; trigger: ReactElement; wide: boolean; onDone?: () => void }) {
+/** ReactPopover: the quick reactions, then the whole picker (or, with all, the
+ *  picker at once), anchored to its trigger. */
+export function ReactPopover({ m, ctx, trigger, wide, all = false, onDone }: { m: AnyMsg; ctx: Ctx; trigger: ReactElement; wide: boolean; all?: boolean; onDone?: () => void }) {
   const portal = usePortal();
   const [open, setOpen] = useState(false);
-  const [more, setMore] = useState(false);
+  const [more, setMore] = useState(all);
   const react = useReact(m, ctx);
   const mine = useReactionView(m, ctx).list.filter((r) => r.mine).map((r) => r.emoji);
   const pick = (e: string) => { react(e, mine.includes(e)); setOpen(false); onDone?.(); };
   return (
-    <Popover.Root open={open} onOpenChange={(o) => { setOpen(o); if (!o) setMore(false); }}>
+    <Popover.Root open={open} onOpenChange={(o) => { setOpen(o); if (!o) setMore(all); }}>
       <Popover.Trigger render={trigger} />
       <Popover.Portal container={portal}>
         {/* The whole picker takes the height it needs, over the message when there is no room beside it. */}

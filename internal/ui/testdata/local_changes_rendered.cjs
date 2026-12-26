@@ -1,5 +1,6 @@
 // Real Store, Timeline and message controls. Writes are deliberately held;
 // all identities/data are invented. No generated shipping assets are touched.
+const { openTools } = require('./message_tools.cjs');
 const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),http=require('node:http');
 const {execFileSync}=require('node:child_process'),{chromium}=require(process.env.AGENTNET_PLAYWRIGHT);
 const web=path.resolve(__dirname,'../web'),work=fs.mkdtempSync(path.join(os.tmpdir(),'agentnet-local-changes-'));
@@ -194,7 +195,7 @@ function measureEdit(page, id, event, selector, condition = 'visible', key) {
     await dialog.waitFor({state:'hidden'});
     await row.scrollIntoViewIfNeeded();
     if (width > 600) {
-      await row.hover();
+      await openTools(row);
       await row.getByRole('button',{name:'More actions',exact:true}).click();
       await beforePick?.();
       await page.getByRole('menuitem',{name,exact:true}).click();

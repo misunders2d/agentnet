@@ -284,6 +284,7 @@ func (a *Agent) keepMemberFacts(m protocol.Members) {
 		if err := a.store.setConfig(map[string]string{"suspended_devices": string(raw)}); err != nil {
 			a.Logf("keeping the suspended devices: %v", err)
 		}
+		a.wakeDeliveryMarks()
 	}
 }
 

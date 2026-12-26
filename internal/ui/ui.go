@@ -1253,6 +1253,7 @@ type Presence struct {
 
 // Message is one row of a thread.
 type Message struct {
+	Delivery          string                        `json:"delivery,omitempty"`
 	History           bool                          `json:"history,omitempty"`
 	SyncedFrom        string                        `json:"synced_from,omitempty"`
 	FromKey           string                        `json:"from_key,omitempty"`
@@ -1288,12 +1289,11 @@ type Message struct {
 	// stands (client.ExecView): from the executing device only, never from
 	// delivery or presence; absent when it never said. Stale: that device
 	// is not connected now.
-	Exec     *client.ExecView     `json:"exec,omitempty"`
-	Quote    string               `json:"quote,omitempty"`
-	SentAt   time.Time            `json:"sent_at,omitzero"`
-	Proposal *client.ProposalView `json:"proposal,omitempty"`
-	// LocalDetail: as DMMessage.LocalDetail.
-	LocalDetail string `json:"local_detail,omitempty"`
+	Exec        *client.ExecView     `json:"exec,omitempty"`
+	Quote       string               `json:"quote,omitempty"`
+	SentAt      time.Time            `json:"sent_at,omitzero"`
+	Proposal    *client.ProposalView `json:"proposal,omitempty"`
+	LocalDetail string               `json:"local_detail,omitempty"` // as DMMessage.LocalDetail
 }
 
 // Controls is what reactions, edits and deletion did to a message, as

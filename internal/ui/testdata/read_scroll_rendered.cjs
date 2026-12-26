@@ -141,7 +141,7 @@ const server=http.createServer((q,r)=>{if(q.url==='/entry.mjs'){r.setHeader('Con
     const tl=document.querySelector('[data-part="timeline"]'),el=tl.parentElement;
     const frames=[],mounts=[];let running=true,last=tl.querySelectorAll('[data-mid]').length;
     const mo=new MutationObserver(()=>{const c=tl.querySelectorAll('[data-mid]').length;if(c!==last){mounts.push({from:last,to:c,delta:c-last,scrollTop:el.scrollTop});last=c;}});
-    mo.observe(tl,{childList:true});
+    mo.observe(tl,{childList:true,subtree:true}); // rows sit in groups of one author's messages
     const raf=t=>{if(!running)return;frames.push(t);requestAnimationFrame(raf);};
     requestAnimationFrame(raf);
     window.__wheelStop=()=>{running=false;mo.disconnect();const gaps=[];for(let i=1;i<frames.length;i++)gaps.push(+(frames[i]-frames[i-1]).toFixed(1));return{maxGap:Math.max(...gaps,0),mounts,mounted:tl.querySelectorAll('[data-mid]').length,scrollTop:el.scrollTop};};

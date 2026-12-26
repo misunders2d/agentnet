@@ -295,7 +295,7 @@ func insertCopies(tx *sql.Tx, copies []outCopy) error {
 		c.required = guestAgentRequirement(c.required, derived)
 		data, _ := json.Marshal(c.env)
 		body := ""
-		if c.in.Human != nil && c.in.Human.ConversationAudience() || item.Human != nil && item.Human.ConversationAudience() || c.required == protocol.CapTopicContext || c.required == protocol.CapModelSync || c.required == protocol.CapModelSyncV2 || c.required == protocol.CapGroup || c.required == protocol.CapReadSync || c.required == protocol.CapReadSyncV2 || c.required == protocol.CapOwnSyncV2 || c.required == protocol.CapOwnSyncV3 || c.required == protocol.CapDirectTopicSync || c.required == protocol.CapTopicStateSync || c.required == protocol.CapTopicStateSyncV2 || c.required == protocol.CapReminderSync || c.required == protocol.CapReminderSyncV2 {
+		if c.in.Human != nil && c.in.Human.ConversationAudience() || item.Human != nil && item.Human.ConversationAudience() || c.required == protocol.CapTopicContext || c.required == protocol.CapModelSync || c.required == protocol.CapModelSyncV2 || c.required == protocol.CapGroup || c.required == protocol.CapReadSync || c.required == protocol.CapReadSyncV2 || c.required == protocol.CapReadSyncV3 || c.required == protocol.CapOwnSyncV2 || c.required == protocol.CapOwnSyncV3 || c.required == protocol.CapDirectTopicSync || c.required == protocol.CapTopicStateSync || c.required == protocol.CapTopicStateSyncV2 || c.required == protocol.CapReminderSync || c.required == protocol.CapReminderSyncV2 {
 			body = c.in.Body
 		} else if c.in.Sub == envelope.SubHistory {
 			room, err := roomCopy(tx, c.in.Conv, item.Sub, item.Body, humanJSON(item.Human))

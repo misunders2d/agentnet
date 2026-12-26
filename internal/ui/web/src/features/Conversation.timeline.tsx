@@ -19,7 +19,7 @@ import type { T } from "../api";
 import { StopOwnRequest } from "./RequestResolution";
 import { useOwned } from "../owned";
 import { focusComposer } from "./Composer.focus";
-import { MessageView } from "./Message";
+import { MessageView, RunFace } from "./Message";
 import { PictureLayout } from "./Message.files";
 import { MessageRail, rowsWithin } from "./Conversation.rail";
 import { agentLabel, agentOf, ev, foldable, isRequest, isThreadMsg, threadAgentName, whoWrote, working, terminalStopLabel, type AnyMsg, type Ctx } from "./Message.model";
@@ -601,7 +601,7 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
     <div className="relative min-h-0 flex-1">
       <MessageRail items={railItems} ctx={ctx} box={box} log={inner} onSelect={railJump} />
       <div ref={box} onWheel={releaseFocusScroll} onTouchMove={releaseFocusScroll} onPointerDown={releaseEntry} onKeyDown={releaseEntry} onScroll={leaving ? undefined : onScroll} className="dots @container/chat h-full overflow-y-auto overscroll-contain">
-        <div ref={inner} role="log" aria-live="polite" aria-relevant="additions" aria-label="Messages" data-part="timeline" onKeyDownCapture={keyboard} className="mx-auto flex min-h-full w-full max-w-[var(--an-timeline-max,880px)] flex-col justify-end pb-6 pt-3 data-[rail=pad]:pl-10 [&>[data-mid]]:[contain:layout_style] [&>[data-send-group]]:[contain:layout_style]"
+        <div ref={inner} role="log" aria-live="polite" aria-relevant="additions" aria-label="Messages" data-part="timeline" onKeyDownCapture={keyboard} className="mx-auto flex min-h-full w-full max-w-[var(--an-timeline-max,880px)] flex-col justify-end pb-6 pt-3 data-[rail=pad]:pl-10 [&_[data-mid]]:[contain:layout_style] [&>[data-send-group]]:[contain:layout_style]"
           style={reserve || hasLater ? { paddingBottom: reserve + (hasLater ? 80 : 24) } : undefined}>
           {items.length === 0 && empty}
           {from > 0 ? <button type="button" ref={earlierButton} onFocus={() => { earlierFocused.current = true; }} onClick={earlier} className="mx-auto min-h-11 px-4 text-sm font-semibold underline">Earlier messages</button>
@@ -609,17 +609,23 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
             : items.length > 0 && start}
           {begin > 0 && visible[0]?.type !== "day" && groups[from] && <DayChip label={dayLabel(groups[from].m.at)} />}
           <PictureLayout.Provider value={layoutPicture}>
-          {visible.map((it) =>
-            it.type === "day" ? <DayChip key={it.key} label={it.label} />
-              : it.type === "new" ? <NewLine key={it.key} />
-                : it.type === "gap" ? <div key={it.key} data-history-gap={it.index} className="py-3 text-center text-sm text-text-2">Loading messages…</div>
-                : it.targets ? <div key={it.key} data-send-group={isThreadMsg(it.m) ? undefined : it.m.send_group} className="mt-3 rounded-2xl border border-outline/20 py-2">
+          {/* One column of rows, and beside it each run's face over the rows it is for. */}
+          <div data-part="message-rows" className="grid grid-cols-[0_minmax(0,1fr)]">
+          {/* A row is its own layer: the one whose controls are open lies over the next. */}
+          {visible.map(it => <div key={it.key} className="col-start-2 min-w-0 has-[[data-part=message-tools][data-open]]:z-20">{
+            it.type === "day" ? <DayChip label={it.label} />
+              : it.type === "new" ? <NewLine />
+                : it.type === "gap" ? <div data-history-gap={it.index} className="py-3 text-center text-sm text-text-2">Loading messages…</div>
+                : it.targets ? <div data-send-group={isThreadMsg(it.m) ? undefined : it.m.send_group} className="mt-3 rounded-2xl border border-outline/20 py-2">
                     <MessageView m={it.m} targets={it.targets} ctx={ctx} all={messages}
                       first={it.first} last={it.last} grouped onJump={jump} tabStop={it.key === keyboardID} onEntryFocus={entryFocus} formatTime={formatTime}
                       selecting={!!selected} selected={!!selected?.includes(it.m.id)} selectedIds={selected || undefined} onSelect={onSelect} onMove={onMove} />
                   </div>
-                : <MessageView key={it.key} m={it.m} targets={it.events} ctx={ctx} all={messages} first={it.first} last={it.last} status={it.status} compact={it.compact} onJump={jump} tabStop={it.key === keyboardID} onEntryFocus={entryFocus} formatTime={formatTime}
-                    selecting={!!selected} selected={!!selected?.includes(it.m.id)} onSelect={onSelect} onMove={onMove} />)}
+                : <MessageView m={it.m} inRun={inRun(it)} targets={it.events} ctx={ctx} all={messages} first={it.first} last={it.last} status={it.status} compact={it.compact} onJump={jump} tabStop={it.key === keyboardID} onEntryFocus={entryFocus} formatTime={formatTime}
+                    selecting={!!selected} selected={!!selected?.includes(it.m.id)} onSelect={onSelect} onMove={onMove} />
+          }</div>)}
+          {runs(visible).map(run => <RunFace key={"face:" + run.first.key} m={run.first.m} lastID={run.last.m.id} rows={run.rows} ctx={ctx} selecting={!!selected} />)}
+          </div>
           </PictureLayout.Provider>
           {hasLater && <button type="button" onClick={later} className="mx-auto min-h-11 px-4 text-sm font-semibold underline">Later messages</button>}
           {items.length > 0 && !hasLater && end}
@@ -788,6 +794,21 @@ function build(messages: AnyMsg[], ctx: Ctx, firstUnread?: string): Item[] {
     const key = logical && !used.has(logical) ? logical : id.id;
     used.add(key);
     out.push({ type: "msg", key, m, first: !(i > 0 && together(i - 1, i)), last: !(end + 1 < messages.length && together(end, end + 1)), status: i === lastMine, compact: false, ...(targets.length > 1 ? {targets} : {}), ...(events ? {events} : {}) });
+  });
+  return out;
+}
+
+type Row = Item & { type: "msg" };
+const inRun = (it: Item): it is Row => it.type === "msg" && !it.targets && !it.events && !ev(it.m);
+/** runs: each author's messages in a row, and the grid rows they take. */
+function runs(items: Item[]): { first: Row; last: Row; rows: string }[] {
+  const out: { first: Row; last: Row; rows: string }[] = [];
+  let from = 0;
+  items.forEach((it, i) => {
+    if (!inRun(it)) { from = 0; return; }
+    if (!from || it.first) { from = i + 1; out.push({ first: it, last: it, rows: "" }); }
+    const run = out[out.length - 1];
+    run.last = it; run.rows = from + " / " + (i + 2);
   });
   return out;
 }

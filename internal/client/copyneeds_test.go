@@ -197,8 +197,8 @@ func TestEmptyBodyHistoryCopyReleased(t *testing.T) {
 // v01130PeerCaps is the exact 31-cap set advertised by v0.11.30 (47f14172):
 // includes ctl3 and typing1, omits ctl4.
 func v01130PeerCaps() []string {
-	caps := slices.DeleteFunc(slices.Clone(ownCaps), func(c string) bool { return c == protocol.CapControlV2 })
-	caps = append(caps, protocol.CapTyping)
+	caps := slices.DeleteFunc(slices.Clone(ownCaps), func(c string) bool { return c == protocol.CapControlV2 || c == protocol.CapReadSyncV3 })
+	caps = append(caps, protocol.CapControl, protocol.CapTyping)
 	slices.Sort(caps)
 	return caps
 }

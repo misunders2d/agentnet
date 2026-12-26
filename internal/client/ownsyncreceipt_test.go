@@ -77,10 +77,11 @@ func linkedRecording(t *testing.T, a *Agent) (*Agent, *ackLog) {
 	return phone, acks
 }
 
-// ownCarriers lists from's copies of sub sealed for to, oldest first.
+// ownCarriers lists from's copies of sub sealed for to, oldest first. Delivery
+// marks travel as read-sync too, on their own schedule (deliverysync_test.go).
 func ownCarriers(t *testing.T, from, to *Agent, sub string) []envelope.Envelope {
 	t.Helper()
-	rows, err := from.store.db.Query(`SELECT envelope FROM outbox WHERE sub=? AND recipient=? ORDER BY rowid`, sub, to.Address)
+	rows, err := from.store.db.Query(`SELECT envelope FROM outbox WHERE sub=? AND recipient=? AND coalesce(required_cap,'')<>? ORDER BY rowid`, sub, to.Address, protocol.CapReadSyncV3)
 	if err != nil {
 		t.Fatal(err)
 	}

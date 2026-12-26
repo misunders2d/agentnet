@@ -1,6 +1,7 @@
 // Real Store, Timeline, EditBox, MessageFiles and message-change state for MEL-913.
 // Covers Comic and Office at desktop (1440x900) and mobile (390x900) without touching
 // checked-in generated bundles.
+const { openTools } = require('./message_tools.cjs');
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -336,7 +337,7 @@ async function openEditFor(page, mid, mobile) {
     await bubble.click({ button: "right" });
     await page.getByRole("menuitem", { name: "Edit" }).click();
   } else {
-    await row.hover();
+    await openTools(row);
     await row.getByRole("button", { name: "More actions" }).click();
     await page.getByRole("menuitem", { name: "Edit" }).click();
   }

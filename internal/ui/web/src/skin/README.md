@@ -81,8 +81,13 @@ a contract: AgentNet keeps them on the same elements, and
 | `message-rail-time` | The card's sent date and time (`<time datetime>`) beside the sender |
 | `message` | One message (`data-from`: me, person, agent) |
 | `bubble` | Its bubble |
-| `message-face` | From `lg`: the author's picture at the top of a message; it stays in view while a long message scrolls |
-| `message-tools` | From `lg`: the small bar (react, reply, "…") on the top right corner of the message under the mouse or focus |
+| `message-rows` | One author's messages in a row, with the picture's column beside them |
+| `message-run` | That column; `message-face` moves inside it |
+| `message-name` | The author's name over the first message of a row |
+| `message-tail` | Everything under the name: bubble, files, reactions and message state |
+| `message-time` | The time inside the message, with its sending mark; always visible |
+| `message-face` | The author's picture beside their messages in a row; it stays in view while they scroll, at the top from `lg`, at the bottom below |
+| `message-tools` | The button on a message's corner and the row it opens (emoji, all emoji, Reply, "…"); its `border-radius` sets both |
 | `check` | The round mark of a choice in a list (a chosen person or agent); give an empty one an edge people can see |
 | `youtube-preview` | A YouTube link's preview in a message: title, thumbnail, Play |
 | `typing` | Who is typing |
@@ -125,6 +130,8 @@ out keeps Comic's look:
   background (Office draws it a shade darker than the conversation).
 - `--an-timeline-max` (default `880px`): the widest the message column
   grows before it is centred with space on both sides.
+- `--an-bubble-radius` (default `18px`): the corners of a picture or GIF sent
+  without words, which has no bubble. Set it to your bubble's radius.
 - `--an-bubble-max` (default `40rem`, from `lg`): the widest a message's
   text is. Keep a readable line (at most about 80 characters at 16px). A
   message with a table or code uses the whole column; its text still stops
