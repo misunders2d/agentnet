@@ -1912,6 +1912,11 @@ and it is corrected after the release.
 Use `macos-26`, not `macos-15`, as the replacement: WebKit on `macos-15` hangs
 in `TestVideoPosterRendered`, on v0.11.39 too (run 51660765277).
 
+Since December 26, `native_os='["macos-26"]'` also starts the two
+`macos-client` halves, on `macos-26`. The whole package beside everything else
+on one machine no longer fits its 1800 s: job 160806064102 (4ab3f557) ran out
+of time with no test failed.
+
 ## December 26, 2026 — the message row (owner, after a debate of three agents)
 
 The owner's words: "telegram style (reveals on hover), but it reveals

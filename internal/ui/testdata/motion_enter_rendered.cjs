@@ -49,6 +49,7 @@ const server=http.createServer((req,res)=>{if(req.url==='/entry.mjs'){res.setHea
     scroll.scrollTop=1756;card.inert=true;
     const short=getComputedStyle(card).visibility;
     rows.append(rows.firstChild.cloneNode(true));
+    rows.dataset.long='true'; // as the timeline marks more than 500; latency_fixture.mjs checks that on real rows
     await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
     const style=getComputedStyle(card),skipped=style.display==='none'||style.contentVisibility==='hidden';
     card.inert=false;const restored=scroll.scrollTop;card.remove();

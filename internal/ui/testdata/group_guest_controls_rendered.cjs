@@ -1,6 +1,6 @@
 // Inert captured-host fixture: bundled skins and native DTO-shaped synthetic data.
 // No static rebuild, Hub, credentials or harness.
-const { openTools } = require('./message_tools.cjs');
+const { openTools, reply } = require('./message_tools.cjs');
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),assert=require('node:assert/strict');
 const {chromium}=require(process.env.AGENTNET_PLAYWRIGHT||'playwright-core');
 const settle=async page=>{await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));await page.evaluate(async()=>{
@@ -687,7 +687,7 @@ if(process.env.AGENTNET_REPLY_QUOTE==='1'){
    // An ordinary Reply afterwards carries no quote.
    await page.evaluate(()=>{fixture.requests.length=0;});
    if(width===390){const s2=await actions();await s2.getByRole('button',{name:'Reply',exact:true}).click();}
-   else{await row(src).hover();await row(src).getByRole('button',{name:'Reply',exact:true}).click();}
+   else{await reply(row(src));}
    await field.fill('Plain reply');await send.click();
    await page.waitForFunction(()=>fixture.requests.some(r=>r.path==='/api/dm/send'));
    assert.equal(await page.evaluate(()=>fixture.requests.find(r=>r.path==='/api/dm/send').body.body),'Plain reply');
@@ -1380,8 +1380,10 @@ if(process.env.AGENTNET_REACTION_REGRESSION==='1'){
   const chip=emoji=>message().getByRole('button',{name:new RegExp('^'+emoji+' (from|by) ')});
   const stored=()=>page.evaluate(key=>localStorage.getItem(key),key);
   const counts=async()=>JSON.parse(await stored()||'[]');
-  const openPicker=async()=>{await message().getByLabel('Add a reaction',{exact:true}).click();await page.getByRole('button',{name:'React 👍',exact:true}).waitFor();};
-  const choices=()=>page.getByRole('button',{name:/^React /}).evaluateAll(es=>es.map(e=>e.getAttribute('aria-label').slice(6)));
+  // A phone's quick emoji open from the chip row; a mouse's all show in the right-click menu.
+  const wide=width!==390,quick=name=>wide?page.locator('[data-message-menu]').getByRole('menuitemcheckbox',{name,exact:true}):page.getByRole('button',{name,exact:true});
+  const openPicker=async()=>{if(wide)await message().locator('[data-message-bubble]').click({button:'right'});else await message().getByLabel('Add a reaction',{exact:true}).click();await quick('React 👍').waitFor();};
+  const choices=()=>(wide?page.locator('[data-message-menu]').getByRole('menuitemcheckbox',{name:/^React /}):page.getByRole('button',{name:/^React /})).evaluateAll(es=>es.map(e=>e.getAttribute('aria-label').slice(6)));
   const closePicker=async()=>{await page.keyboard.press('Escape');await settle(page);};
   await enter();
   const humanLabels=await message().getByRole('button',{name:/ (from|by) /}).allTextContents();
@@ -1395,8 +1397,8 @@ if(process.env.AGENTNET_REACTION_REGRESSION==='1'){
    const inside=(x,y)=>{const cx=Math.max(b.left+radius,Math.min(x,b.right-radius)),cy=Math.max(b.top+radius,Math.min(y,b.bottom-radius));return Math.hypot(x-cx,y-cy)<=radius+.5;};
    return [...bar.querySelectorAll('button')].every(button=>{const r=button.getBoundingClientRect(),corner=Math.min(parseFloat(getComputedStyle(button).borderTopLeftRadius),r.width/2,r.height/2)*(1-1/Math.sqrt(2));return r.width>=44&&r.height>=44&&[[r.left+corner,r.top+corner],[r.right-corner,r.top+corner],[r.left+corner,r.bottom-corner],[r.right-corner,r.bottom-corner]].every(([x,y])=>inside(x,y));});
   });
-  assert(await fits(),'Reaction paint fits rounded toolbar under custom button radii');
-  const focus=page.getByRole('button',{name:'React 👍',exact:true});await focus.hover();await settle(page);assert(await fits(),'Hover paint stays inside rounded toolbar');await page.keyboard.press('Tab');await focus.focus();assert(await focus.evaluate(e=>getComputedStyle(e).outlineStyle!=='none'),'Visible keyboard focus remains');assert(await fits(),'Focus preserves backgrounds and 44px targets');
+  if(!wide){assert(await fits(),'Reaction paint fits rounded toolbar under custom button radii');
+  const focus=page.getByRole('button',{name:'React 👍',exact:true});await focus.hover();await settle(page);assert(await fits(),'Hover paint stays inside rounded toolbar');await page.keyboard.press('Tab');await focus.focus();assert(await focus.evaluate(e=>getComputedStyle(e).outlineStyle!=='none'),'Visible keyboard focus remains');assert(await fits(),'Focus preserves backgrounds and 44px targets');}
   await closePicker();
   await chip('😂').click();await page.waitForFunction(key=>JSON.parse(localStorage.getItem(key)||'[]').some(([e,n])=>e==='😂'&&n===1),key);
   await chip('😂').click();await page.waitForFunction(()=>fixture.requests.filter(r=>r.path==='/api/message/react').at(-1)?.body.remove===true);await settle(page);
@@ -1406,14 +1408,14 @@ if(process.env.AGENTNET_REACTION_REGRESSION==='1'){
   await page.waitForFunction(key=>JSON.parse(localStorage.getItem(key)||'[]').some(([e,n])=>e==='👍'&&n===1),key);await settle(page);
   await openPicker();assert.deepEqual((await choices()).slice(0,2),['😂','👍'],'Usage ties retain first-use order');
   // Comic toggles in its picker.
-  await page.getByRole('button',{name:'React 👍',exact:true}).click();await settle(page);
+  await quick('React 👍').click();await settle(page);
   assert.deepEqual(await counts(),[['😂',1],['👍',1]],'An owned choice cannot count another addition');
   await chip('👍').click();await page.waitForFunction(key=>JSON.parse(localStorage.getItem(key)||'[]').some(([e,n])=>e==='👍'&&n===2),key);await settle(page);
   await openPicker();assert.deepEqual((await choices()).slice(0,2),['👍','😂']);
   assert(!await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),'Picker does not overflow phone');
   await settle(page);let shot=path.join(evidence,skin+'-reactions-'+width+'.png');await page.screenshot({path:shot});shots.push(shot);
   if(skin==='comic'){
-   await page.getByRole('button',{name:'More reactions',exact:true}).click();
+   await page.getByRole(wide?'menuitem':'button',{name:'More reactions',exact:true}).click();
    const frequent=page.locator('[role="row"] [data-recent]');await page.locator('[role="row"] [frimousse-emoji]:not([data-recent])').first().waitFor();await settle(page);
    assert.deepEqual(await page.locator('[role="row"] [frimousse-emoji]').evaluateAll(es=>es.slice(0,3).map(e=>e.textContent)),['👍','😂','😀'],'Full picker lists frequently used exact emoji first');
    assert(await page.locator('[frimousse-viewport]').evaluate(e=>e.scrollWidth<=e.clientWidth),'Frequent row fits phone');
@@ -1427,7 +1429,7 @@ if(process.env.AGENTNET_REACTION_REGRESSION==='1'){
    const full=async()=>{
     const quick=reaction.getByRole('button',{name:'React 👍',exact:true});
     await priorPicker.waitFor({state:'detached'});
-    await message().getByLabel('Add a reaction',{exact:true}).click();
+    if(wide){await openTools(message());await message().getByRole('button',{name:'React',exact:true}).click();}else await message().getByLabel('Add a reaction',{exact:true}).click();
     await quick.or(picker).filter({visible:true}).first().waitFor();
     if(await quick.isVisible())await reaction.getByRole('button',{name:'More reactions',exact:true}).click();
     await picker.waitFor({state:'visible'});await picker.locator('[role="row"] [frimousse-emoji]:not([data-recent])').first().waitFor();await settle(page);
@@ -2010,7 +2012,7 @@ if(process.env.AGENTNET_COMPOSER_FOLLOWUP_REGRESSION==='1'){
    assert.equal(await page.evaluate(()=>fixture.requests.filter(r=>['/api/request/followup','/api/dm/agent/ask'].includes(r.path)).length),0,'ambiguous work never guesses or starts another run');
    const request=page.locator('[data-mid="'+('1'.repeat(32))+'"]');await request.waitFor();
    if(width===390){const actions=request.getByRole('button',{name:'Message actions',exact:true});await actions.focus();await actions.press('Enter');await page.getByRole('dialog').getByRole('button',{name:'Reply',exact:true}).click();}
-   else{await openTools(request);await request.getByRole('button',{name:'Reply',exact:true}).click();}
+   else{await reply(request);}
    assert.match(await field.inputValue(),/@.*Analyst/,'exact reply keeps the existing agent tag');
    await form.locator('[data-part="send"]').click();await page.waitForFunction(()=>fixture.requests.filter(r=>r.path==='/api/request/followup').length===1);
    const call=await page.evaluate(()=>fixture.requests.find(r=>r.path==='/api/request/followup').body);assert.equal(call.ref.id,'1'.repeat(32));assert.equal(call.attempt,1);
@@ -2149,7 +2151,7 @@ if(process.env.AGENTNET_CONTINUATION_REGRESSION==='1'){
    const request=page.locator('[data-mid="needs-answer-exact"]');await request.waitFor();
    const continuationReply=request.getByRole('button',{name:'Reply',exact:true});
    const note=page.locator('[data-mid="ordinary-quote"]');await note.waitFor();
-   if(width===390){const actions=note.getByRole('button',{name:/^(Message actions|More actions)$/});await actions.focus();await actions.press('Enter');await page.getByRole('dialog').getByRole('button',{name:'Reply',exact:true}).click();}else{await openTools(note);await note.getByRole('button',{name:'Reply',exact:true}).click();}
+   if(width===390){const actions=note.getByRole('button',{name:/^(Message actions|More actions)$/});await actions.focus();await actions.press('Enter');await page.getByRole('dialog').getByRole('button',{name:'Reply',exact:true}).click();}else{await reply(note);}
    assert.equal(await page.getByRole('dialog',{name:'Answer your agent',exact:true}).count(),0,'Ordinary Reply only quotes a message');
    assert.equal(await page.evaluate(()=>fixture.requests.filter(r=>(r.path==='/api/operator/decide'||r.path==='/api/act'&&r.body?.do!=='read')).length),0,'Ordinary initial quote never submits a continuation');
    assert(!await page.evaluate(()=>fixture.requests.some(r=>['/api/dm/send','/api/dm/agent/ask','/api/send'].includes(r.path))),'Clarification and quote never create another request/manual answer');

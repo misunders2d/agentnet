@@ -217,6 +217,8 @@ async function visibleTarget(page,id){
   fixture.views[other].messages.push({id:missing,lid:missing,dir:'in',from:peer.address,kind:'message',body:'Arrived while Android was hidden',at,unread:true,actions:[],reactions:[]});
   fixture.holdOverview=true;
   push('restart');
+  // It reaches the hidden app before the app returns.
+  await page.getByText('AgentNet is restarting with its update…',{exact:true}).first().waitFor({state:'attached'});
   const foregroundStart=Date.now();
   await page.evaluate(()=>window.fixtureVisibility(true));
   await visibleTarget(page,missing);

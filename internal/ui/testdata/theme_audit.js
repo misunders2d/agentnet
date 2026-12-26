@@ -101,7 +101,9 @@ window.audit = ({ touch = false } = {}) => {
       const visible = run.filter(el => { const b = el.querySelector('[data-part=bubble]').getBoundingClientRect(); return Math.min(b.bottom, pane.bottom) - Math.max(b.top, pane.top) > Math.min(56, b.height - 2); });
       if (visible.length && !(touch && run[0].dataset.from === 'me')) {
         const from = visible[0].getBoundingClientRect().top, to = visible[visible.length - 1].querySelector('[data-part=bubble]').getBoundingClientRect().bottom;
-        const beside = [...log.querySelectorAll('[data-part=message-face]')].filter(el => { const r = el.getBoundingClientRect(); return r.bottom > from && r.top < to; }), faces = [...run.flatMap(el => [...el.querySelectorAll('[data-part=message-name]')]), ...beside];
+        // The run's face may stand beside the sliver of its next message.
+        const top = run[0].getBoundingClientRect().top, end = run[run.length - 1].getBoundingClientRect().bottom;
+        const beside = [...log.querySelectorAll('[data-part=message-face]')].filter(el => { const r = el.getBoundingClientRect(); return r.bottom > top && r.top < end; }), faces = [...run.flatMap(el => [...el.querySelectorAll('[data-part=message-name]')]), ...beside];
         // A run tall enough to hold a face has one in view; a name is enough only for a sliver at the edge.
         if (!(to - Math.max(from, pane.top) > 72 && Math.min(to, pane.bottom) - from > 72 ? beside : faces).some(seen)) add('message without its author', visible[0].querySelector('[data-part=bubble]'), 'not on screen', 'name or face');
       }

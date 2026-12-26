@@ -823,7 +823,7 @@ export const RunFace = memo(function RunFace({ m, lastID, rows, ctx, selecting }
   useLayoutEffect(() => {
     const el = layer.current, tail = el?.parentElement?.parentElement?.querySelector("[data-mid=\"" + CSS.escape(lastID) + "\"] [data-part=message-tail]");
     if (!el || !tail) return;
-    tailSizes ||= new ResizeObserver(all => { for (const { target, contentRect } of all) { const face = tails.get(target); if (face) face.style.bottom = contentRect.height + "px"; } });
+    tailSizes ||= new ResizeObserver(all => { for (const { target, contentRect } of all) { const face = tails.get(target), bottom = contentRect.height ? contentRect.height + "px" : ""; if (face && face.style.bottom !== bottom) face.style.bottom = bottom; } });
     tails.set(tail, el);
     tailSizes.observe(tail);
     return () => { tailSizes!.unobserve(tail); tails.delete(tail); };

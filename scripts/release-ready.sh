@@ -32,11 +32,9 @@ case ${1:-} in
 	;;
 esac
 
-# A Mac job on macos-26 stands for the same job on macos-latest, and native
-# there includes the two macos-client halves (go.yml, AGENTNET_CLIENT_SHARDED).
+# A Mac job on macos-26 stands for the same job on macos-latest.
 problems=$(jq -r '
-	def stands_for: if . == "native (macos-26)" then "native (macos-latest)", "macos-client (0)", "macos-client (1)"
-		else sub("macos-26"; "macos-latest") end;
+	def stands_for: sub("macos-26"; "macos-latest");
 	# The last word on each job. One still running comes last; what a run of
 	# chosen jobs leaves out, it skips, which says nothing.
 	def results(titles): [.[] | select(.title | IN(titles)) | .title as $t | .jobs[]

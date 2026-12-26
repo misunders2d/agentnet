@@ -479,7 +479,7 @@ try {
  // (Message.actions.tsx, Toolbar). A phone has one "Message actions" button instead.
  const rowControls=message=>message.querySelector('[data-part="message-tools"],button:is([aria-label="More actions"],[aria-label="Message actions"])');
  const point=message=>message.querySelector('[data-part="message-tools"]')?.dispatchEvent(new PointerEvent('pointerover',{bubbles:true,pointerType:'mouse'}));
- const reveal=async message=>{await until(()=>rowControls(message),'message controls');point(message);if(message.querySelector('[data-part="message-tools"]'))await until(()=>message.querySelector('button[aria-label="More actions"]'),'the open row of controls');};
+ const reveal=async message=>{message.querySelector('[data-message-bubble]')?.dispatchEvent(new PointerEvent('pointerover',{bubbles:true,pointerType:'mouse'}));await until(()=>rowControls(message),'message controls');point(message);if(message.querySelector('[data-part="message-tools"]'))await until(()=>message.querySelector('button[aria-label="More actions"]'),'the open row of controls');};
  const onScreen=el=>{if(!shown(el))return false;const r=el.getBoundingClientRect();return r.bottom>0&&r.top<innerHeight&&r.right>0&&r.left<innerWidth;};
  const label=el=>(el.getAttribute('aria-label')||el.textContent||'').replace(/\s+/g,' ').trim();
  const buttons=()=>[...scope().querySelectorAll('button,[role="button"]')].filter(shown);
@@ -1589,6 +1589,17 @@ try {
   const shownList=()=>[...root.querySelectorAll('section[aria-label="Chats"][data-part="list"]')].filter(shown);
   const deletedChatLeft=()=>{const lists=shownList();return lists.length===1&&![...lists[0].querySelectorAll('[data-part="chat-row"]')].some(b=>b.textContent.includes('Vitalii'))&&!chatRow()&&!anyShown('form[data-conv="'+CSS.escape(deletedConv)+'"]')&&(innerWidth>=1024||!anyShown('button[aria-label="Back to chats"]'));};
   await measure('chat.delete-refused',()=>[...confirmChat.querySelectorAll('button')].find(b=>label(b)==='Delete').click(),brief(deletedChatLeft),innerWidth<1024?'phone: chat leaves and closes before the refusal, then returns with why':'chat leaves the list before the refusal',()=>visibleText('Synthetic delete refusal')&&anyShown('form[data-conv="'+CSS.escape(deletedConv)+'"]')&&(innerWidth<1024?anyShown('button[aria-label="Back to chats"]'):!!chatRow()&&onScreen(row())));
+  // A quick return keeps its place, also further up. A slow frame can outlast
+  // the leaving side, which then opens anew: try until one really returned.
+  const quickReturn=async(what,find,leave,back)=>{for(let tries=0;tries<10;tries++){
+   await settled();await until(find,what+' to scroll');const box=find();box.scrollTop=Math.max(0,box.scrollHeight-box.clientHeight-600);await frame();await frame();const before=box.scrollTop;assert(before>0,what+' does not scroll');
+   leave();await until(()=>box.closest('[inert]')||!box.isConnected,what+' left');await frame();back();await until(()=>{const now=find();return now&&!now.closest('[inert]');},what+' returned');await pause(80);
+   if(find()!==box)continue;
+   assert(Math.abs(box.scrollTop-before)<2,what+' lost its place: '+before+' → '+box.scrollTop);box.scrollTop=box.scrollHeight;await frame();await frame();return;
+  }throw Error(what+' never returned before it was gone');};
+  await quickReturn('chat',()=>[...root.querySelectorAll('[data-part="timeline"]')].find(shown)?.parentElement,()=>openTarget('','channel'),()=>chatRow().click());
+  if(innerWidth>=1024){const side=()=>root.querySelector('[data-swap="list"] > [data-swap-side="current"]'),filler=document.createElement('div');filler.style.height='4000px';side().append(filler);
+   await quickReturn('chat list',()=>{if(!filler.isConnected&&chatRow())side().append(filler);return side().contains(filler)?side():null;},()=>button('Settings').click(),()=>button('Chats').click());filler.remove();}
   chatDeleteFailure=false;let releaseChatDelete;chatDeleteHold=new Promise(r=>releaseChatDelete=r);confirmChat=await askDeleteChat();
   await measure('chat.delete',()=>[...confirmChat.querySelectorAll('button')].find(b=>label(b)==='Delete').click(),()=>innerWidth<1024?!chatOpen()&&!chatRow():!chatRow()&&!onScreen(row()),'chat leaves the list and closes with the server answer held');
   // Any write still unanswered also says so, wherever the person has gone since.
@@ -2065,7 +2076,7 @@ try {
      // a refused move keeps it in its topic, the retry moves only it, and undo returns it.
      await contextMenu('topics.direct-move-one-actions',root.querySelector('[data-mid="'+original+'"] [data-message-bubble]'),()=>!!sheetAction('Move to topic…'),'direct original offers Move to topic…');
      assert(!control('Make a topic'),'Make a topic replaced by Move to topic…');
-     assert(parseFloat(getComputedStyle(control('Move to topic…')).minHeight)===44,'message sheet uses 44 px rows');
+     {const rows=matchMedia('(pointer: fine) and (not (any-pointer: coarse))').matches?32:44;assert(parseFloat(getComputedStyle(control('Move to topic…')).minHeight)===rows,'message menu uses '+rows+' px rows');}
      await tap('topics.direct-move-one-open',sheetAction('Move to topic…'),()=>!!sheet('Move selected messages'),'single-message move sheet visible');await retire();
      assert(!control('Stop selecting')&&!control('Move to topic'),'single-message move leaves selection mode off');assert(d().textContent.includes('1 message selected'),'single move names exactly one message');
      select=d().querySelector('select');await fill('topics.direct-move-one-destination',select,'2'.repeat(32),()=>select.value==='2'.repeat(32),'same concrete agent destination selected');

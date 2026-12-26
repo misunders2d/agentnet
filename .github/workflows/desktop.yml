@@ -141,7 +141,9 @@ jobs:
             fi
           fi
           # Split added workloads rather than increasing any existing bound.
-          groups=(history,navigation,settings,unread,actions topics,groups,compose,media review,outbox,agents,teams profile,storage,workspaces,permissions chatmenu,messageactions,requestdetails scheduleedit,topicdetails,soundchoices requestcards,transferdetails invitechoices,workspacechoices messagechoices,linkchoices,deliverychoices,roomchoices,nativechoices contactchoices,teamchoices,profilechoices threadchoices,identitychoices,htmlchoices decisionchoices,inlinechoices,cardchoices soundchoices connectchoices,recoverychoices,reminderchoices formatchoices,picturechoices guestchoices,reportchoices,filechoices systemchoices,searchchoices,adminchoices agentpathchoices,sharechoices,transferchoices,headers gallerychoices,editchoices,notifychoices agentmore,settinglinks requestlinks,saverecovery topicmore,guestupdate)
+          # The longest one (history) is not first: a new machine's first start of
+          # the app took up to 20 s of that fixture's 30.
+          groups=(navigation,settings,unread,actions,history topics,groups,compose,media review,outbox,agents,teams profile,storage,workspaces,permissions chatmenu,messageactions,requestdetails scheduleedit,topicdetails,soundchoices requestcards,transferdetails invitechoices,workspacechoices messagechoices,linkchoices,deliverychoices,roomchoices,nativechoices contactchoices,teamchoices,profilechoices threadchoices,identitychoices,htmlchoices decisionchoices,inlinechoices,cardchoices soundchoices connectchoices,recoverychoices,reminderchoices formatchoices,picturechoices guestchoices,reportchoices,filechoices systemchoices,searchchoices,adminchoices agentpathchoices,sharechoices,transferchoices,headers gallerychoices,editchoices,notifychoices agentmore,settinglinks requestlinks,saverecovery topicmore,guestupdate)
           if [[ -n "$REQUESTED_INTERACTION_SUITES" ]]; then
             IFS=, read -r -a groups <<< "$REQUESTED_INTERACTION_SUITES"
             for suites in "${groups[@]}"; do

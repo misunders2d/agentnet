@@ -5,3 +5,11 @@ exports.openTools = async row => {
   await row.locator('[data-message-bubble]').first().hover();
   await row.locator('[data-part=message-tools]').first().hover();
 };
+// reply: presses Reply on a wide window. Where nobody may react, the corner
+// button is the menu, with Reply in it.
+exports.reply = async row => {
+  await exports.openTools(row);
+  if (await row.locator('[data-part=message-tools]').getByRole('button', { name: 'React', exact: true }).count()) return row.getByRole('button', { name: 'Reply', exact: true }).click();
+  await row.getByRole('button', { name: 'More actions', exact: true }).click();
+  await row.page().locator('[data-message-menu]').getByRole('menuitem', { name: 'Reply', exact: true }).click();
+};

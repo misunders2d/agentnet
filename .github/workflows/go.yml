@@ -169,7 +169,7 @@ jobs:
           AGENTNET_COMPAT_CACHE: ${{ runner.temp }}/agentnet-compat
           # windows-client and macos-client start only for these exact labels;
           # any other runner (a pinned macos-15, say) keeps internal/client here.
-          AGENTNET_CLIENT_SHARDED: ${{ matrix.os == 'windows-latest' || matrix.os == 'macos-latest' }}
+          AGENTNET_CLIENT_SHARDED: ${{ matrix.os == 'windows-latest' || matrix.os == 'macos-latest' || matrix.os == 'macos-26' }}
           # Full qualification on ubuntu-latest: the race-client shards run every
           # internal/client test on Linux, so this job runs only the client tests
           # that need a Linux build without race (scripts/native-linux-client-tests.txt),
@@ -424,12 +424,13 @@ jobs:
   # macOS internal/client in two disjoint partitions, each on its own runner
   # (the package alone took about 22 minutes of the macOS native job).
   macos-client:
-    if: ${{ (!inputs.desktop_os || inputs.native_os) && github.event_name != 'pull_request' && !inputs.windows_task_probe && !inputs.platform_only && !inputs.race_shards && !inputs.windows_client_partitions && !inputs.test_packages && !inputs.test_run && (!inputs.native_os || contains(fromJSON(inputs.native_os), 'macos-latest')) }}
+    if: ${{ (!inputs.desktop_os || inputs.native_os) && github.event_name != 'pull_request' && !inputs.windows_task_probe && !inputs.platform_only && !inputs.race_shards && !inputs.windows_client_partitions && !inputs.test_packages && !inputs.test_run && (!inputs.native_os || contains(fromJSON(inputs.native_os), 'macos-latest') || contains(fromJSON(inputs.native_os), 'macos-26')) }}
     strategy:
       fail-fast: false
       matrix:
         partition: [0, 1]
-    runs-on: macos-latest
+    # macos-26 when macos-latest gets no machine (docs/RELEASE.md).
+    runs-on: ${{ inputs.native_os && contains(fromJSON(inputs.native_os), 'macos-26') && 'macos-26' || 'macos-latest' }}
     steps:
       # The same setup as the macOS native job that ran this package.
       - uses: actions/checkout@v4
