@@ -4,6 +4,13 @@ const assert = require('node:assert/strict'), path = require('node:path');
 const { chromium } = require(process.env.AGENTNET_PLAYWRIGHT);
 const { start } = require('./theme_world.cjs');
 
+// A message asked of several agents got only as far as the copy that got least far.
+const source = require('node:fs').readFileSync(path.join(__dirname, '../web/src/features/Message.tsx'), 'utf8'), at = source.indexOf('function sentState');
+const sentState = require('node:vm').runInNewContext(require('node:module').stripTypeScriptTypes(source.slice(at, source.indexOf('/** metaMark', at))) + '\nsentState', { problem: s => ['waiting', 'expired', 'not_delivered'].includes(s) });
+for (const [states, want] of [[['delivered', 'delivered'], 'delivered'], [['delivered', 'custody'], 'custody'], [['delivered', 'queued'], 'queued'], [['queued', 'not_delivered'], 'not_delivered'], [['delivered', ''], '']])
+  assert.equal(sentState({}, states.map(state => ({ state }))).s, want, 'the mark of a message to several agents: ' + states);
+assert.equal(sentState({ state: 'custody', delivery: 'delivered' }).s, 'delivered', 'everyone counted wins over one copy');
+
 (async () => {
   const world = await start(), browser = await chromium.launch({ executablePath: process.env.AGENTNET_CHROMIUM });
   const run = async (skin, width, open) => {
@@ -76,6 +83,13 @@ const { start } = require('./theme_world.cjs');
         await page.mouse.move(2, 2);
         await bar.waitFor({ state: 'detached' });
       }
+      // No room above: the row opens in view all the same.
+      await bubble(mine).evaluate(el => el.scrollIntoView({ block: 'start' }));
+      await bubble(mine).hover(); await bubble(mine).locator('[data-part=message-tools]').hover();
+      await bubble(mine).getByRole('button', { name: 'More actions', exact: true }).waitFor();
+      const seen = await bubble(mine).evaluate(el => { const log = el.closest('[role=log]').getBoundingClientRect(); return [...el.querySelectorAll('[data-part=message-tools] button')].every(b => { const r = b.getBoundingClientRect(); return r.top >= log.top - 1 && r.bottom <= log.bottom + 1; }); });
+      assert(seen, name + ': the row stays in view at the top of the chat');
+      await clear(bubble(mine), name); await page.mouse.move(2, 2);
       // "…" and a right-click open the same small menu; no window over the chat.
       const menu = page.locator('[data-message-menu]'), items = async () => { await menu.waitFor(); const list = await menu.locator('[role^=menuitem]').evaluateAll(all => all.map(el => el.getAttribute('aria-label') || el.textContent.trim())); await page.keyboard.press('Escape'); await menu.waitFor({ state: 'detached' }); return list; };
       await bubble(mine).scrollIntoViewIfNeeded();

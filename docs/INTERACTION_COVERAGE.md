@@ -1,5 +1,27 @@
 # Next-release interaction coverage and responsiveness
 
+## Time, marks and controls of a message, December 26, 2026
+
+Owner: the marks were gone, the time showed only on hover, and the bar of
+actions looked like an afterthought; "telegram style (reveals on hover), but it
+reveals slack-style options? a few emojis and other options." Telegram Desktop
+(`ee5819b`: time and mark inside the bubble, the reaction button on its corner,
+the picture beside a run) is the model for the row; the row that opens carries
+Slack's choices. DECISIONS.md, December 26, says what each mark means.
+
+| Control or state | Immediate local feedback | Confirmed / failed | Check |
+| --- | --- | --- | --- |
+| Time and mark | Always visible; a clock from the moment of Send | One check: the server has it. Two: everyone counted has it. Not sent: "!" and Retry. Unknown: no mark, explained in Details | `message_layout_rendered.cjs`, `theme_audit.js` (exactly one visible time on every message) |
+| Mark of a message sent on another own device | As that device knew it | Follows by encrypted own-device sync, both ways between computer and browser | `deliverysync_test.go`, `TestBrowserOwnSyncReceipts`, `TestDeliveryVectorsMatch` |
+| Corner button | Shows on hover or keyboard focus; opens emoji, all emoji, Reply, "…" beside the message, below it when there is no room above | The reaction shows at once and reverts with a reason if refused | `interaction_rendered.cjs`, `message_layout_rendered.cjs` |
+| Corner button where reacting is not allowed | It is "…" itself | as the menu | `group_guest_controls_rendered.cjs` |
+| "…" Quote | The selected words, as right-click | Shown in the message box | `message_layout_rendered.cjs` |
+| "…" Save to Google Drive | Opens the dialog | as before | `review_unread_rendered.cjs`, `comic_setup_parity_check.cjs` |
+| Picture, album, video | Fills the bubble; without words, no bubble and the time on its corner | A picture that cannot be drawn returns to an ordinary file in a bubble | `message_images_rendered.cjs` |
+
+Touch keeps its press-and-hold sheet with the same actions. A physical phone
+was not checked.
+
 ## Who may use an agent, December 24, 2026
 
 A coworker could use the owner's agents without the owner's say (DECISIONS.md,
