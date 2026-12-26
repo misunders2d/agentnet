@@ -9,6 +9,9 @@ This record starts with v0.8.1; earlier releases remain on the
 - The background service does far less work while idle. Its regular check for
   waiting work reread much of a long message history each time; now it reads
   only what is waiting.
+- An open but idle Pi or OMP window no longer keeps AgentNet busy. Its check
+  for news counted as news itself, so it checked again about every second, and
+  the app reread its chats each time.
 - Opening the app and refreshing long chats read about half as much stored
   history as before.
 - Every message shows its time, and yours their checkmark, all the time. The
