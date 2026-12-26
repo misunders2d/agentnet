@@ -1,7 +1,8 @@
 name: release
-# A tag vX.Y.Z makes a DRAFT release with the agentnet program for every
+# A tag vX.Y.Z, on a commit whose every check passed (scripts/release-ready.sh;
+# anything missing, running, skipped or failed stops here), makes a DRAFT with the agentnet program for every
 # system (scripts/build.sh), desktop installers (desktop.yml), the Android APK
-# and one SHA256SUMS over all of them. The owner checks and publishes it;
+# and one SHA256SUMS over all of them. docs/RELEASE.md says how to publish it;
 # the relay's "Get AgentNet" links work once it is published.
 on:
   push:
@@ -15,12 +16,26 @@ on:
 permissions:
   contents: read
 jobs:
+  ready:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.release_tag || github.ref_name }}
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/release-ready.sh "$(git rev-parse HEAD)"
   app:
+    needs: ready
     uses: ./.github/workflows/desktop.yml
     with:
       version: ${{ inputs.release_tag || github.ref_name }}
       ref: refs/tags/${{ inputs.release_tag || github.ref_name }}
   program:
+    needs: ready
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -44,6 +59,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   android:
+    needs: ready
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

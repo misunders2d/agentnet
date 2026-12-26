@@ -1,7 +1,14 @@
 name: go
+# A pull request runs every Linux job. A release candidate runs everything,
+# once, on its commit on main: `gh workflow run go.yml --ref main` with no
+# other input. scripts/release-ready.sh reads that run by the name below, so
+# only a run of every job with every test may be called "full".
+run-name: >-
+  ${{ github.event_name != 'workflow_dispatch' && github.event.pull_request.title
+  || (inputs.test_packages || inputs.test_run || inputs.interaction_suites || inputs.android_suites || inputs.native_profile || inputs.paint_diagnostic || inputs.tenfold_history || inputs.windows_task_probe) && 'selected tests'
+  || (inputs.race_shards || inputs.native_os || inputs.windows_client_partitions || inputs.desktop_os || inputs.platform_only) && 'whole jobs'
+  || 'full' }}
 on:
-  push:
-    branches: [main, revival/mvp]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -81,9 +88,9 @@ on:
 permissions:
   contents: read
 # A newer push to a pull request cancels that PR's older run. Each run holds
-# about 55 jobs while the account's runner pool is 20, so stale runs only
-# delay the current one. Push and manual runs get a group per run and are
-# never cancelled: main keeps a result for every commit.
+# about 40 jobs while the account's runner pool is 20, so stale runs only
+# delay the current one. Manual runs get a group per run and are never
+# cancelled.
 concurrency:
   group: ${{ github.event_name == 'pull_request' && format('go-pr-{0}', github.event.pull_request.number) || format('go-run-{0}', github.run_id) }}
   cancel-in-progress: true
@@ -93,7 +100,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.native_os || '["ubuntu-latest","macos-latest","windows-latest"]') }}
+        os: ${{ fromJSON(inputs.native_os || (github.event_name == 'pull_request' && '["ubuntu-latest"]') || '["ubuntu-latest","macos-latest","windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       # Native checks use published source too: the Linux mixed-version
@@ -200,7 +207,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.native_os || '["ubuntu-latest","macos-latest","windows-latest"]') }}
+        os: ${{ fromJSON(inputs.native_os || (github.event_name == 'pull_request' && '["ubuntu-latest"]') || '["ubuntu-latest","macos-latest","windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     env:
       PLAYWRIGHT_VERSION: 1.63.0
@@ -388,7 +395,7 @@ jobs:
   # Each Windows client partition owns a runner: simultaneous test binaries on
   # one Windows disk exhausted 1800s even before the responsiveness changes.
   windows-client:
-    if: ${{ !inputs.windows_task_probe && !inputs.platform_only && !inputs.race_shards && !inputs.test_packages && !inputs.test_run && (!inputs.native_os || contains(fromJSON(inputs.native_os), 'windows-latest')) }}
+    if: ${{ github.event_name != 'pull_request' && !inputs.windows_task_probe && !inputs.platform_only && !inputs.race_shards && !inputs.test_packages && !inputs.test_run && (!inputs.native_os || contains(fromJSON(inputs.native_os), 'windows-latest')) }}
     strategy:
       fail-fast: false
       matrix:
@@ -416,7 +423,7 @@ jobs:
   # macOS internal/client in two disjoint partitions, each on its own runner
   # (the package alone took about 22 minutes of the macOS native job).
   macos-client:
-    if: ${{ !inputs.windows_task_probe && !inputs.platform_only && !inputs.race_shards && !inputs.windows_client_partitions && !inputs.test_packages && !inputs.test_run && (!inputs.native_os || contains(fromJSON(inputs.native_os), 'macos-latest')) }}
+    if: ${{ github.event_name != 'pull_request' && !inputs.windows_task_probe && !inputs.platform_only && !inputs.race_shards && !inputs.windows_client_partitions && !inputs.test_packages && !inputs.test_run && (!inputs.native_os || contains(fromJSON(inputs.native_os), 'macos-latest')) }}
     strategy:
       fail-fast: false
       matrix:
@@ -570,7 +577,7 @@ jobs:
     uses: ./.github/workflows/desktop.yml
     with:
       version: ${{ inputs.candidate_version || '' }}
-      os: ${{ inputs.desktop_os || '' }}
+      os: ${{ inputs.desktop_os || (github.event_name == 'pull_request' && '["ubuntu-22.04"]') || '' }}
       interaction_suites: ${{ inputs.interaction_suites || '' }}
       tenfold_history: ${{ inputs.tenfold_history || false }}
       native_profile: ${{ inputs.native_profile || false }}

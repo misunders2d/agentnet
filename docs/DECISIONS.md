@@ -1930,3 +1930,30 @@ slack-style options". Telegram Desktop (source ee5819b) is the model for the row
   they have no bubble and the time is on the picture. While a message waits with
   something to say, failed, or is being changed, it keeps its bubble.
 - Reactions are neutral; yours has an outline.
+
+## December 26, 2026 — how releases are made (owner)
+
+The owner: "this is the THIRD release today", "ONE release instead of" three,
+"do the tests better". He had also said "release when all
+green, of course", and v0.11.44 was published at 16:03 UTC while
+[its run](https://github.com/misunders2d/agentnet/actions/runs/51969309590)
+was unfinished; it ended failed at 16:26 (a data race in a test's own fault
+injection, and three Mac jobs that never got a machine). Its message row was
+not the one he had approved, and nobody told him. An idle Pi session kept both
+his laptops reading their whole database, which no check looked for.
+
+Decided with Codex (GPT-6.3 Astra) and Antigravity, who were asked separately:
+
+- [RELEASE.md](RELEASE.md) is the one procedure. It replaces the release rules
+  spread over AGENTS.md; the gates themselves are unchanged.
+- The release job refuses a commit unless one full run on it passed
+  (`scripts/release-ready.sh`). Until now nothing but the agent's care did that.
+- A pull request runs every Linux job, race suite included. Windows, macOS,
+  the three desktop builds and Android run once for the candidate, and on the
+  branch when the change is theirs. Each merge to main used to repeat all of
+  it: about 56 jobs, twice per change, with five Macs for the whole account.
+- Own laptops get the candidate before anyone else, and
+  `scripts/idle-check.sh` must find it quiet there. On v0.11.44 it fails on
+  both (146 and 51 MiB/s).
+- Not adopted: Antigravity's Linux checks of at most 15 jobs, which would have
+  dropped the race suite from pull requests, and its overnight wait.
