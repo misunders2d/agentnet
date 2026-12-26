@@ -53,7 +53,7 @@ export const CapReminderSyncV2 = "rem2", SubBlockSync = "block-sync";
 // reads as rem2 and rem1 too, and one listing only rem2 is treated as before.
 export const CapReminderSyncV3 = "rem3";
 export const CapTopicStateSync = "tss1", CapTopicStateSyncV2 = "tss2", SubTopicStateSync = "topic-state-sync"; // tss2 also reads tss1; neither is implied by rm1
-export const CapReadSync = "rd1", CapReadSyncV2 = "rd2", SubReadSync = "read-sync";
+export const CapReadSync = "rd1", CapReadSyncV2 = "rd2", CapReadSyncV3 = "rd3", SubReadSync = "read-sync";
 export const CapModelSync = "mdl1", CapModelSyncV2 = "mdl2", SubModelSync = "model-sync";
 export const CapRootSync = "crs1", SubRootSync = "root-sync"; // explicit quiet DM-root copies, current own-human devices; NOT implied by rm1
 export const MaxHumanAudience = 16, MaxHumanProof = 32;
@@ -1202,8 +1202,19 @@ export const validAttentionGeneration = g => !!g && Number.isSafeInteger(g.rev) 
 export function parseReadSync(json) {
  if(typeof json==="string"&&utf8.encode(json).length>32768)throw Error("read sync: record too large");
  const raw=typeof json==="string"?JSON.parse(json):json,hasMarks=Object.hasOwn(raw||{},"marks");
- const r=strict(raw,"read sync",{v:"number",person:"string",roster:"string",refs:"array",marks:"array"});
- if(![1,2].includes(r.v) || r.v===1&&hasMarks || !validID(r.person) || !validHash(r.roster) || !(r.refs?.length||r.marks?.length) || (r.refs?.length||0)+(r.marks?.length||0)>64)throw Error("read sync: invalid owner or references");
+ const r=strict(raw,"read sync",{v:"number",person:"string",roster:"string",refs:"array",marks:"array",deliveries:"array"});
+ if(r.v===3){
+  if(!validID(r.person)||!validHash(r.roster)||hasMarks||r.refs?.length!==0||!r.deliveries?.length||r.deliveries.length>64)throw Error("invalid delivery batch");
+  const seen=new Set();
+  for(const item of r.deliveries){
+   const d=strict(item,"delivery",{conv:"string",fingerprint:"string",lid:"string",hash:"string",state:"string"});
+   const key=d.conv+"/"+d.fingerprint+"/"+d.lid;
+   if(d.conv!==""&&!validHash(d.conv)||!validFingerprint(d.fingerprint)||!validID(d.lid)||!validHash(d.hash)||!["custody","delivered"].includes(d.state)||seen.has(key))throw Error("invalid delivery");
+   seen.add(key);
+  }
+  return r;
+ }
+ if(Object.hasOwn(raw,"deliveries") || ![1,2].includes(r.v) || r.v===1&&hasMarks || !validID(r.person) || !validHash(r.roster) || !(r.refs?.length||r.marks?.length) || (r.refs?.length||0)+(r.marks?.length||0)>64)throw Error("read sync: invalid owner or references");
  const seen=new Set(),ref=x=>{
   if(typeof x.conv!=="string" || x.conv&&!validHash(x.conv) || !validFingerprint(x.fingerprint) || !validID(x.lid))throw Error("read sync: invalid reference");
   const key=x.conv+"|"+x.fingerprint+"|"+x.lid;if(seen.has(key))throw Error("read sync: duplicate reference");seen.add(key);return x;
@@ -2154,32 +2165,11 @@ export function validateCaps(c) {
   });
 }
 
-// normalizeAdvertisedCaps ensures a producer advertising ctl4 also lists ctl3
-// so older (<= v0.11.30) senders still deliver ordinary reactions, edits and
-// retractions. When adding ctl3 would exceed MaxAdvertisedCaps, drop only a
-// capability already implied by rm1 in older readers (grp1, keeping agi1 and
-// typing1), or typing1 when advertising agent1.
-function normalizeAdvertisedCaps(caps) {
-  const list = [...caps];
-  if (list.includes(CapControlV2) && !list.includes(CapControl)) {
-    list.push(CapControl);
-    if (list.length > MaxAdvertisedCaps && list.includes(CapRoom)) {
-      const i = list.indexOf(CapGroup);
-      if (i >= 0) list.splice(i, 1);
-    }
-    if (list.length > MaxAdvertisedCaps && list.includes(CapAgent)) {
-      const i = list.indexOf(CapTyping);
-      if (i >= 0) list.splice(i, 1);
-    }
-  }
-  return list;
-}
-
 // newCaps is this device session's signed record (for PUT /v1/caps): at
 // most MaxAdvertisedCaps names. rem1 consumes the final slot; v0.9.1 readers
 // already parse 32 names.
 export async function newCaps(keys, address, session, caps = [CapEnv2, CapPerson]) {
-  const c = { address, session, caps: normalizeAdvertisedCaps(caps).sort(), ts: Math.floor(Date.now() / 1000) };
+  const c = { address, session, caps: [...caps].sort(), ts: Math.floor(Date.now() / 1000) };
   if (c.caps.length > MaxAdvertisedCaps) throw new Error("caps: a device advertises at most " + MaxAdvertisedCaps);
   validateCaps(c);
   c.sig = await signBytes(keys, capsCanonical(c));

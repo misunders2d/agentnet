@@ -8,6 +8,7 @@ import (
 // CapReadSync is explicit: rm1 alone never implies read-state sharing.
 const CapReadSync = "rd1"
 const CapReadSyncV2 = "rd2"
+const CapReadSyncV3 = "rd3"
 const MaxReadRefs = 64
 const MaxAttentionRevision int64 = 9007199254740991
 
@@ -31,12 +32,19 @@ type ReadRef struct {
 	Fingerprint string `json:"fingerprint"`
 	LID         string `json:"lid"`
 }
+type DeliveryMark struct {
+	ReadRef
+	Hash  string `json:"hash"`
+	State string `json:"state"`
+}
+
 type ReadSync struct {
 	V      int             `json:"v"`
 	Person string          `json:"person"`
 	Roster string          `json:"roster"`
 	Refs   []ReadRef       `json:"refs"`
 	Marks  []AttentionMark `json:"marks,omitempty"`
+	Deliveries []DeliveryMark `json:"deliveries,omitempty"`
 }
 
 func ParseReadSync(data []byte) (ReadSync, error) {
@@ -47,7 +55,21 @@ func ParseReadSync(data []byte) (ReadSync, error) {
 	var fields map[string]json.RawMessage
 	_ = json.Unmarshal(data, &fields)
 	_, hasMarks := fields["marks"]
-	if (r.V != 1 && r.V != 2) || r.V == 1 && hasMarks || !ValidID(r.Person) || !ValidHash(r.Roster) || len(r.Refs)+len(r.Marks) == 0 || len(r.Refs)+len(r.Marks) > MaxReadRefs {
+	_, hasDeliveries := fields["deliveries"]
+	if r.V == 3 {
+		if !ValidID(r.Person) || !ValidHash(r.Roster) || hasMarks || r.Refs == nil || len(r.Refs) != 0 || len(r.Deliveries) == 0 || len(r.Deliveries) > MaxReadRefs {
+			return r, errors.New("read sync: invalid delivery batch")
+		}
+		seen := map[ReadRef]bool{}
+		for _, d := range r.Deliveries {
+			if d.Conv != "" && !ValidHash(d.Conv) || !ValidFingerprint(d.Fingerprint) || !ValidID(d.LID) || !ValidHash(d.Hash) || d.State != "custody" && d.State != "delivered" || seen[d.ReadRef] {
+				return r, errors.New("read sync: invalid delivery")
+			}
+			seen[d.ReadRef] = true
+		}
+		return r, nil
+	}
+	if hasDeliveries || (r.V != 1 && r.V != 2) || r.V == 1 && hasMarks || !ValidID(r.Person) || !ValidHash(r.Roster) || len(r.Refs)+len(r.Marks) == 0 || len(r.Refs)+len(r.Marks) > MaxReadRefs {
 		return r, errors.New("read sync: invalid owner or references")
 	}
 	seen := map[ReadRef]bool{}

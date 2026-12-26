@@ -366,7 +366,9 @@ func (a *Agent) mayDeliverReadSync(env envelope.Envelope) (bool, bool, error) {
 		return true, false, a.store.setOutboxState(env.ID, stateNotDelivered, "read sync owner or device authority changed", "")
 	}
 	required := protocol.CapReadSync
-	if len(r.Marks) > 0 {
+	if r.V == 3 {
+		required = protocol.CapReadSyncV3
+	} else if len(r.Marks) > 0 {
 		required = protocol.CapReadSyncV2
 	}
 	if err = a.requireParticipationCaps(context.Background(), key, required); err != nil {
