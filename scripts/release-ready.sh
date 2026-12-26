@@ -48,10 +48,11 @@ problems=$(jq -r '
 	  elif $full.status != "completed" then "the full run has not ended: \($full.status)"
 	  else ([$full.jobs[].name | select(. != "windows-task-probe")]) as $names
 		| results("full", "whole jobs") as $now | results("10x history") as $ten
-		| ($names[] | select($now[.] != "success") | "\(.): \($now[.])"),
-		  ("desktop / ", "android-qualification" | . as $part | ($names | map(select(startswith($part)))) as $timed
-			| if $timed == [] then "\($part): not in the full run"
-			  else $timed[] | select($ten[.] != "success") | "\(.) with ten times the history: \($ten[.] // "not run")" end)
+		| ("native (", "native-rendered (", "windows-client (", "macos-client (", "race (", "container", "desktop / ", "android-qualification"
+			| . as $part | select($names | any(startswith($part)) | not) | "\($part): not in the full run"),
+		  ($names[] | select($now[.] != "success") | "\(.): \($now[.])"),
+		  ($names[] | select(startswith("desktop / ") or startswith("android-qualification")) | select($ten[.] != "success")
+			| "\(.) with ten times the history: \($ten[.] // "not run")")
 	  end' <<<"$all")
 if [ -n "$problems" ]; then
 	echo "not ready to release:" >&2

@@ -9,7 +9,7 @@ minutes=${1:-10}
 [[ $minutes =~ ^[1-9][0-9]{0,2}$ ]] || { echo 'usage: idle-check.sh [MINUTES]' >&2; exit 2; }
 moved() { awk '/^[rw]char:/ {n+=$2} END {printf "%.0f", n}' "/proc/$1/io" 2>/dev/null; }
 declare -A start
-for pid in $(pgrep -u "$(id -u)" -x agentnet || true); do
+for pid in $(pgrep -u "$(id -u)" -x 'agentnet|agentnet-app' || true); do
 	n=$(moved "$pid") && start[$pid]=$n
 done
 ((${#start[@]})) || { echo 'agentnet is not running' >&2; exit 1; }

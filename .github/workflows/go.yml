@@ -97,7 +97,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   native:
-    if: ${{ !inputs.windows_task_probe && !inputs.platform_only && !inputs.race_shards && !inputs.windows_client_partitions }}
+    if: ${{ (!inputs.desktop_os || inputs.native_os) && !inputs.windows_task_probe && !inputs.platform_only && !inputs.race_shards && !inputs.windows_client_partitions }}
     strategy:
       fail-fast: false
       matrix:
@@ -204,7 +204,7 @@ jobs:
   # Browser-rendered checks on each OS, in parallel with the native test step
   # (each half took about 15-20 minutes in one job).
   native-rendered:
-    if: ${{ !inputs.windows_task_probe && !inputs.platform_only && !inputs.race_shards && !inputs.windows_client_partitions && (!inputs.test_packages || contains(inputs.test_packages, './...') || contains(inputs.test_packages, 'internal/ui')) }}
+    if: ${{ (!inputs.desktop_os || inputs.native_os) && !inputs.windows_task_probe && !inputs.platform_only && !inputs.race_shards && !inputs.windows_client_partitions && (!inputs.test_packages || contains(inputs.test_packages, './...') || contains(inputs.test_packages, 'internal/ui')) }}
     strategy:
       fail-fast: false
       matrix:
@@ -396,7 +396,7 @@ jobs:
   # Each Windows client partition owns a runner: simultaneous test binaries on
   # one Windows disk exhausted 1800s even before the responsiveness changes.
   windows-client:
-    if: ${{ github.event_name != 'pull_request' && !inputs.windows_task_probe && !inputs.platform_only && !inputs.race_shards && !inputs.test_packages && !inputs.test_run && (!inputs.native_os || contains(fromJSON(inputs.native_os), 'windows-latest')) }}
+    if: ${{ (!inputs.desktop_os || inputs.native_os) && github.event_name != 'pull_request' && !inputs.windows_task_probe && !inputs.platform_only && !inputs.race_shards && !inputs.test_packages && !inputs.test_run && (!inputs.native_os || contains(fromJSON(inputs.native_os), 'windows-latest')) }}
     strategy:
       fail-fast: false
       matrix:
@@ -424,7 +424,7 @@ jobs:
   # macOS internal/client in two disjoint partitions, each on its own runner
   # (the package alone took about 22 minutes of the macOS native job).
   macos-client:
-    if: ${{ github.event_name != 'pull_request' && !inputs.windows_task_probe && !inputs.platform_only && !inputs.race_shards && !inputs.windows_client_partitions && !inputs.test_packages && !inputs.test_run && (!inputs.native_os || contains(fromJSON(inputs.native_os), 'macos-latest')) }}
+    if: ${{ (!inputs.desktop_os || inputs.native_os) && github.event_name != 'pull_request' && !inputs.windows_task_probe && !inputs.platform_only && !inputs.race_shards && !inputs.windows_client_partitions && !inputs.test_packages && !inputs.test_run && (!inputs.native_os || contains(fromJSON(inputs.native_os), 'macos-latest')) }}
     strategy:
       fail-fast: false
       matrix:

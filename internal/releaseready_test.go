@@ -39,7 +39,7 @@ func TestReleaseReady(t *testing.T) {
 	const android, mac, desktop = "android-qualification / android", "native (macos-latest)", "desktop / app (macos-latest)"
 	// A full run with the named jobs changed; the Windows probe never runs in it.
 	full := func(changed ...job) run {
-		r := run{"full", "completed", "2026-12-26T09:00:00Z", []job{done(android, "success"), done(mac, "success"), done("macos-client (0)", "success"), done("macos-client (1)", "success"), done("race (client-3)", "success"), done(desktop, "success"), done("windows-task-probe", "skipped")}}
+		r := run{"full", "completed", "2026-12-26T09:00:00Z", []job{done(android, "success"), done(mac, "success"), done("macos-client (0)", "success"), done("macos-client (1)", "success"), done("race (client-3)", "success"), done(desktop, "success"), done("native-rendered (ubuntu-latest)", "success"), done("windows-client (0)", "success"), done("container", "success"), done("windows-task-probe", "skipped")}}
 		for _, c := range changed {
 			for i := range r.Jobs {
 				if r.Jobs[i].Name == c.Name {
