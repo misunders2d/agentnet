@@ -1911,3 +1911,22 @@ and it is corrected after the release.
 
 Use `macos-26`, not `macos-15`, as the replacement: WebKit on `macos-15` hangs
 in `TestVideoPosterRendered`, on v0.11.39 too (run 51660765277).
+
+## December 26, 2026 — the message row (owner, after a debate of three agents)
+
+The owner's words: "telegram style (reveals on hover), but it reveals
+slack-style options". Telegram Desktop (source ee5819b) is the model for the row.
+
+- The time, and the mark on your own messages, sit inside every message and
+  always show (`BottomInfo`). Two checks mean every counted person has it. An
+  unknown state shows no mark and is explained in Details. There is no read mark.
+- One face per run of messages, kept in view while the run scrolls.
+- One corner button per message under the mouse
+  (`history_view_reactions_button.cpp`) opens Slack's row: three emoji, all
+  emoji, Reply, "…". The row may never cover the message's time or leave the
+  chat; where the side has no room it opens above the button. "…" leaves out what
+  the row already shows; a right-click has everything.
+- Pictures fill the bubble, at most 430 px wide (`msgMaxWidth`). Without words
+  they have no bubble and the time is on the picture. While a message waits with
+  something to say, failed, or is being changed, it keeps its bubble.
+- Reactions are neutral; yours has an outline.

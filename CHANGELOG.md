@@ -6,6 +6,13 @@ This record starts with v0.8.1; earlier releases remain on the
 
 ## Unreleased
 
+- Every message shows its time, and yours their checkmark, all the time. The
+  sender's picture stays in view while you read through their messages.
+- Point at a message and one small button shows on its corner. It opens a few
+  emoji, all emoji, Reply and More, beside the message and never over its time.
+- Pictures fill their message edge to edge. A picture without words has no
+  bubble, only its time on the corner.
+- "…" offers Quote for the words you selected, as right-click did.
 - Messages that tag an agent or open a new topic can be scheduled too, in
   every chat. The agent gets the message at its time and answers even when all
   your devices are off. A message to several agents is scheduled for each of
