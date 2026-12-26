@@ -35,7 +35,7 @@ import { dismissMessageKey } from "../dismiss-projection";
 import { Markdown, MessageLinks, type RenderMention } from "./Markdown";
 import { AssignMessage } from "./Message.assign";
 import { ReportSheet } from "./Report";
-import { MessageFiles, hasFiles } from "./Message.files";
+import { MessageFiles, hasFiles, picturesOnly } from "./Message.files";
 import { EmojiDialog, Reactions, ReactionTargets } from "./Message.reactions";
 import { ActionSheet, DeleteMessage, DetailsSheet, EditBox, MessageMenu, Toolbar, inside, toolRoom, toolsHeld, useTouchGestures, discardEditDraft, type Acts, type Can } from "./Message.actions";
 import {
@@ -111,6 +111,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
   const [assign, setAssign] = useState<boolean | null>(null);
   const [report, setReport] = useState<boolean | null>(null);
   const [outcomesOpen, setOutcomesOpen] = useState(false);
+  const [plainFiles, setPlainFiles] = useState(false); // an attached "picture" that is not one, or did not load
 
   const live = !m._local && !readOnly && !m.deleted && !excerpt(m);
   // An ordinary outgoing chat message still sending here offers Edit, Delete
@@ -187,9 +188,12 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
     : (who.mine ? "rounded-[20px] bg-mine text-mine-ink" : "rounded-[20px] bg-theirs text-ink")
       + (roomy ? first ? " rounded-tl-md" : "" : !last ? "" : who.mine ? " rounded-br-md" : " rounded-bl-md");
   // Words keep a comfortable line; a table or code takes the chat's whole width.
-  const measure = !roomy ? "max-w-full " : "max-w-[min(100%-var(--tools),var(--an-bubble-max,40rem))] has-[table,pre]:max-w-[calc(100%-var(--tools))] has-[table,pre]:[&_:is(p,ul,ol,blockquote)]:max-w-[var(--an-bubble-max,40rem)] " +
+  const wideWords = !roomy ? "" : "has-[table,pre]:max-w-[calc(100%-var(--tools))] has-[table,pre]:[&_:is(p,ul,ol,blockquote)]:max-w-[var(--an-bubble-max,40rem)] " +
     // There its time still ends the bubble, not that shorter line.
     "has-[table,pre]:[&_p:has([data-part=message-time])]:pb-4 has-[table,pre]:[&_p_[data-part=message-time]]:absolute has-[table,pre]:[&_p_[data-part=message-time]]:right-3.5 has-[table,pre]:[&_p_[data-part=message-time]]:bottom-2 ";
+  const measure = (roomy ? "max-w-[min(100%-var(--tools),var(--an-bubble-max,40rem))] " : "max-w-full ") + wideWords;
+  // A picture's bubble is as wide as the picture or its words, at most 430px (chat.style msgMaxWidth).
+  const pictureMeasure = (roomy ? "max-w-[min(100%-var(--tools),430px)] " : "max-w-[min(100%,430px)] ") + wideWords;
 
   // An agent's needs_human result, from its host's record here or its signed
   // owner report: shown as that agent's own chat message, never a card.
@@ -207,13 +211,22 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
   // and the time on the picture. What it answers, or where it was forwarded
   // from, is a small card of its own above it.
   const shared = forward?.length === 1 && !forward[0].notes.length ? forward[0].body : "";
-  const bare = !compact && !grouped && !editing && !m.deleted && !m._change && !m._failed && !approved && !hasFiles(m) && (!marked || verified) &&
-    (isThreadMsg(m) || !(isRequest(m) && m.pid)) && mediaFromText(shared || text)?.kind === "gif";
+  const toAgent = !isThreadMsg(m) && isRequest(m) && !!m.pid;
+  const alone = !compact && !grouped && !editing && !m.deleted && !m._change && !m._failed && !approved && !toAgent;
+  const bareGif = alone && !hasFiles(m) && (!marked || verified) && mediaFromText(shared || text)?.kind === "gif";
+  // Pictures fill the bubble edge to edge, and without words they are the
+  // message, like that GIF (Telegram's history_view_photo.cpp; a reply keeps its line above).
+  const localWords = !!m._local && !!(m.state_text || m._discard || m._diagnostic);
+  const pictures = filesFirst && !compact && !plainFiles && picturesOnly(m);
+  const barePictures = pictures && alone && !text && !marked && !localWords;
+  const bare = bareGif || barePictures;
+  const headed = !!link || !!quote || !grouped && localWords || !grouped && toAgent; // a line of its own stands above the pictures
+  const onPicture = bare ? <span className="pointer-events-none absolute right-1.5 bottom-1.5 flex h-6 items-center rounded-full bg-black/65 px-2 [&_*]:!m-0 [&_*]:!text-white">{time}</span> : null;
   const face = <Face who={who} ctx={ctx} />;
   const body = (
     <div ref={bubbleRef} data-bare-gif={bare ? "" : undefined} data-message-bubble data-part="bubble" tabIndex={(wide || tabStop !== undefined) && (menu || attention) && !selecting ? tabStop === false ? -1 : 0 : undefined} role={(wide || tabStop !== undefined) && (menu || attention) ? "group" : undefined} aria-label={(wide || tabStop !== undefined) && (menu || attention) ? who.name + ", " + formatTime(m.at) : undefined}
       style={editing && editWidth ? { width: Math.max(editWidth, 260) } : undefined}
-      className={"relative min-w-0 " + measure + "focus-visible:outline-offset-2 " + (bare ? "rounded-[18px]" : "stroke px-3.5 py-2 " + shape) + editClass + (selected ? " ring-[3px] ring-agent-ink ring-offset-2 ring-offset-canvas" : "")}>
+      className={"relative min-w-0 " + (pictures ? pictureMeasure + (bare ? "" : "min-w-[min(100%,200px)] ") : measure) + "focus-visible:outline-offset-2 " + (bare ? "rounded-[18px]" : "stroke px-3.5 py-2 " + shape) + editClass + (selected ? " ring-[3px] ring-agent-ink ring-offset-2 ring-offset-canvas" : "")}>
       {tools && (hot || menuOpen) && (menu || attention) && !selecting && !editing && <Toolbar m={m} ctx={ctx} can={can} acts={acts} left={who.mine && !roomy} menuOpen={menuOpen} onMenuOpen={setMenuOpen} onMoreEmoji={() => setEmoji(true)} quoteOf={() => selectedQuote(bubbleRef.current, m, text)} title={outcomeOnly ? exactRequestLabel(m, ctx) : undefined} />}
       {!roomy && last && !who.mine && !inRun && <span className="absolute -left-10 bottom-0">{face}</span>}
       {link && <button type="button" className={"mb-1 block truncate text-left text-[14px] text-muted " + (bare ? "rounded-lg px-2 py-1 " + overBare : "max-w-full")} onClick={()=>onJump?.(request!.id)}>↳ {m.kind==="message"?"update on":"answer to"} {plain(maskSpoilers(mediaWords(replyText(shownText(request!))))).split("\n")[0]}</button>}
@@ -221,7 +234,8 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
       {!grouped && !m.deleted && !isThreadMsg(m) && isRequest(m) && m.pid && <p className="mb-1 text-[14px]" data-agent-recipient title={m.pid}>To {mention("agent", m.pid, agentOf(ctx, m.pid) ? agentLabel(agentOf(ctx, m.pid)!, ctx) : "agent")}</p>}
       {!m.deleted && approved && <p className="mb-1 text-[14px] text-muted" data-proposal-provenance>{m.proposal?.edited ? (who.mine ? "You edited and sent this task" : "Edited and sent this task") : (who.mine ? "You approved this task" : "Approved this task")} · suggested by {!isThreadMsg(m) && agentOf(ctx, m.pid) ? agentLabel(agentOf(ctx, m.pid)!, ctx) : "the agent"}</p>}
       {!compact && quote && <ReplyQuote parent={parent} fragment={verified ? marked!.text : undefined} ctx={ctx} onJump={onJump} bare={bare} />}
-      {filesFirst && <MessageFiles m={m} who={who} className="" />}
+      {filesFirst && <MessageFiles m={m} who={who} hold={barePictures ? "bare" : pictures ? "flush" : "card"} time={barePictures ? onPicture : undefined} onPlain={() => setPlainFiles(true)}
+        className={pictures && !bare ? "-mx-3.5 overflow-hidden " + (headed ? "mt-1" : "-mt-2 rounded-t-[inherit]") : ""} />}
       {editing ? <EditBox m={m} ctx={ctx} wide={wide} onDone={() => setEditing(false)} />
         : m.deleted ? <p className="flow-root italic text-muted">{m._change?.status === "pending" ? "Deleting message…" : "Message deleted"}{time}</p>
           : approved ? <>
@@ -247,8 +261,8 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
           : m._change.status === "saved" ? "Saved here · updating view…" : m._change.action === "edit" ? "Saving edit…" : "Deletion pending…"}
       </p>}
 	  {!readOnly&&!isThreadMsg(m)&&m.verified_agent&&m.topic_event?.request&&m.origin==="agent:organization"&&ctx.dm&&(ctx.dm.role||"member")==="member"&&ctx.canReply&&<UndoTopicMove m={m} conv={ctx.dm.id} />}
-      {bare && <span className="pointer-events-none absolute right-1.5 bottom-1.5 flex h-6 items-center rounded-full bg-black/65 px-2 [&_*]:!m-0 [&_*]:!text-white">{time}</span>}
-      {(!text || compact) && !m.deleted && !editing && <div className="flow-root">{time}</div>}
+      {bareGif && onPicture}
+      {(!text || compact) && !bare && !m.deleted && !editing && <div className="flow-root">{time}</div>}
     </div>
   );
 

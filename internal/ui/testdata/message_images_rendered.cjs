@@ -34,6 +34,7 @@ const cases={
  over10:Array.from({length:12},(_,i)=>['many-'+(i+1)+'.png',i%2?'landscape':'portrait']),
  mixed:[['first.png','portrait'],['second.png','landscape'],['plan.pdf','pdf'],['notes.txt','text'],['song.mp3','mp3'],['third.png','portrait'],['fourth.png','landscape']],
  failed:[['first.png','portrait'],['failed.png','invalid'],['last.png','landscape']],
+ bare:[['alone.png','portrait']],
  pending:[],
 };
 // Expected shape of each case: groups in order as [kind, names].
@@ -45,7 +46,7 @@ const sizeOf=kind=>kind==='large-video'?16*1024*1024+1:images.get(kind).length;
 function reset(mode, history){
  const files=cases[mode].map(([name,kind],i)=>({index:2+i*3,name,size:sizeOf(kind),openable:true}));
  const dir=mode==='docs'||mode==='album4'?'out':'in';
- const caption=mode==='pending'?'':'Caption · '+mode;
+ const caption=mode==='pending'||mode==='bare'?'':'Caption · '+mode;
  const row={id:message,lid:message,dir,from:dir==='out'?me.address:peer.address,kind:'message',body:caption,at,attachments:files,actions:[],reactions:[]};
  const dm=(id,messages)=>({id,created:at,kind:'dm',peer,mine:true,role:'member',members:[me,peer],agents:[],guests:[],frozen:'',messages,topics:[],can_send:true});
  const earlier=Array.from({length:Math.max(0,history-1)},(_,i)=>{
@@ -149,7 +150,7 @@ async function checkAlbum(page, block, g, width) {
  assert(Math.abs(box.width-Math.min(groups.ALBUM_WIDTH,box.width))<1&&box.width<=groups.ALBUM_WIDTH+.5,'album is at most 430 px wide');
  assert(Math.abs(box.height-height*factor)<1.5,'album height follows Telegram: '+box.height+' vs '+height*factor);
  for(const [i,t] of tiles.entries()){const r=rects[i];for(const [got,want] of [[r.x-box.x,t.x],[r.y-box.y,t.y],[r.w,t.width],[r.h,t.height]])assert(Math.abs(got-want*factor)<1.5,'tile '+i+' geometry '+JSON.stringify({r,t,factor}));assert.equal(r.radius,'0px','inner tile corners stay square');assert(r.h>=Math.min(44,t.height*factor)-1);}
- assert.notEqual(await block.evaluate(n=>getComputedStyle(n).borderTopLeftRadius),'0px','outer corners are rounded');
+ assert(await block.evaluate(n=>{const own=e=>getComputedStyle(e).borderTopLeftRadius!=='0px'&&getComputedStyle(e).overflow!=='visible';const top=n.getBoundingClientRect();if(own(n))return true;for(let e=n.parentElement;e&&!e.matches('[data-part=bubble]');e=e.parentElement)if(own(e)&&Math.abs(e.getBoundingClientRect().top-top.top)<1)return true;return false;}),'outer corners are rounded');
  assert(box.x>=0&&box.x+box.width<=width+1,'album fits the screen');
  return {box,tiles:rects.length};
 }
@@ -299,6 +300,15 @@ async function checkPending(page, phone) {
     for(const s of fixture.sends)s.release();
     assert.deepEqual(errors,[]);console.log(JSON.stringify({...row,result:'PASS'}));continue;
    }
+   if(mode==='bare'){
+    stage='a picture without words';
+    const bubble=page.locator('[data-mid="'+message+'"] [data-part="bubble"]'),image=bubble.getByRole('button',{name:'Open picture alone.png',exact:true}).locator('img');
+    await image.waitFor();await image.evaluate(im=>im.decode());await page.waitForTimeout(300);
+    const seen=await bubble.evaluate(b=>{const r=e=>e.getBoundingClientRect(),art=r(b.querySelector('button[aria-label^="Open picture "]')),box=r(b),time=r(b.querySelector('[data-part=message-time]')),shown=r(b.querySelector('img'));return{gap:Math.max(...['left','top','right','bottom'].map(k=>Math.abs(art[k]-box[k]))),whole:Math.abs(shown.width-art.width),width:box.width,ground:getComputedStyle(b).backgroundColor,time:time.top>art.top&&time.bottom<=art.bottom&&time.right<=art.right,times:b.querySelectorAll('time').length};});
+    assert(seen.gap<=1&&seen.whole<=2&&seen.width<=430.5&&/, 0\)$/.test(seen.ground)&&seen.time&&seen.times===1,'the picture is the message, with its time on it: '+JSON.stringify(seen));
+    if(evidence)await page.screenshot({path:path.join(evidence,'media-'+selected.id+'-'+width+'-'+mode+'.png')});
+    assert.deepEqual(errors,[]);console.log(JSON.stringify({...row,result:'PASS'}));continue;
+   }
    const caption=page.locator('p').filter({hasText:'Caption · '+mode});
    await caption.waitFor();
    const expected=expectedGroups(mode);
@@ -336,6 +346,11 @@ async function checkPending(page, phone) {
    for(const k of Object.keys(blocks))assert.equal(await blocks[k].count(),seen[k],'exactly the expected '+k+' groups');
    for(let i=1;i<order.length;i++)assert(order[i]>order[i-1],'groups keep attachment order');
    const last=await page.locator('[data-mid="'+message+'"] [data-part="bubble"]').evaluate(b=>{const c=[...b.querySelectorAll('[data-album],[data-image-group],button[aria-label^="Download "],button[aria-label^="Open picture "]')].map(n=>n.getBoundingClientRect().bottom);return Math.max(...c);});
+   if(expected.every(g=>g.kind==='media')&&!expected.some(g=>!g.album&&g.kinds.some(isVideo))){
+    stage='edge to edge';
+    const gaps=await page.locator('[data-mid="'+message+'"] [data-part="bubble"]').evaluate(b=>{const line=parseFloat(getComputedStyle(b).borderTopWidth),r=b.getBoundingClientRect(),all=[...b.querySelectorAll('[data-album="media"],button[aria-label^="Open picture "]:not([data-tile] *)')].map(n=>n.getBoundingClientRect());return all.length?{left:all.map(a=>a.left-r.left-line),right:all.map(a=>r.right-a.right-line),top:all[0].top-r.top-line,width:r.width}:null;});
+    assert(gaps&&[...gaps.left,...gaps.right,gaps.top].every(n=>Math.abs(n)<=1.5)&&gaps.width<=430.5,'pictures fill the bubble edge to edge: '+JSON.stringify(gaps));
+   }
    assert((await caption.boundingBox()).y>=last-1,'the caption sits under the last group (Telegram send_files_box.cpp)');
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false,'no horizontal scroll');
    if(evidence){await page.locator('[data-mid="'+message+'"]').scrollIntoViewIfNeeded();await page.screenshot({path:path.join(evidence,'media-'+selected.id+'-'+width+'-'+mode+'.png')});}

@@ -6,7 +6,7 @@
 // (a PNG drawn from it, never the SVG itself: Message.files.svg.ts); CSV and PDF open
 // in a viewer from Preview (Message.files.preview.tsx); HTML opens only in the
 // sandboxed viewer (Message.files.html.tsx), never in this page.
-import { createContext, Fragment, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createContext, Fragment, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { IconDownload, IconFile, IconFileText, IconFileZip, IconFileTypePdf, IconFileTypeCsv, IconFileTypeSvg, IconPhoto, IconCloudDownload, IconMovie, IconPlayerPlayFilled, IconLoader2, IconMusic } from "@tabler/icons-react";
 import { errorText, type Api, type FileProgress } from "../api";
 import { useStore } from "../store";
@@ -121,9 +121,35 @@ function kindOf(m: AnyMsg, f: FileItem, broken: Set<string>): GroupKind {
   return "file";
 }
 
+// drawsPicture: this attachment is drawn as its picture. One still sending, or
+// projecting an attachment edit (pending or saved awaiting view reconciliation),
+// is drawn from its own bytes at once.
+function drawsPicture(m: AnyMsg, f: FileItem): boolean {
+  if (!isPicture(f) || notPictures.has(pictureKey(m, f))) return false;
+  const st = standing(m, f);
+  return st === "open" || ((!!m._local && st === "sent") || isOptimisticEditFile(m, f.index)) && (canPreview(m._files?.[f.index]) || !!peekLocalPreview(previewLid(m), f.index));
+}
+
+/** picturesOnly: everything attached is drawn as pictures or an album of them,
+ *  so the message may give them its whole bubble, or go without one. */
+export function picturesOnly(m: AnyMsg): boolean {
+  const files = filesOf(m), none = new Set<string>();
+  if (!files.length || files.some(f => youtubePreviewID(f.name))) return false;
+  return groupRanges(files.map(f => kindOf(m, f, none))).every(g => g.album ? g.kind === "media" : files.slice(g.from, g.till).every(f => drawsPicture(m, f)));
+}
+
+/** How a message holds its pictures: "card", each a framed block among other
+ *  things; "flush", edge to edge in the bubble, which clips them; "bare", no
+ *  bubble at all (a hairline keeps a white picture's edge on a white chat). */
+export type PictureHold = "card" | "flush" | "bare";
+const Hold = createContext<PictureHold>("card");
+const bareLook = "rounded-[18px] ring-1 ring-ink/10";
+
 type Viewer = { index: number; opener: HTMLButtonElement };
 
-export function MessageFiles({ m, className = "mt-1.5", who = null }: { m: AnyMsg; className?: string; who?: Who | null }) {
+/** time: put on the last picture's corner, for a message without a bubble.
+ *  onPlain: one of them turned out not to be a picture, or could not be loaded. */
+export function MessageFiles({ m, className = "mt-1.5", who = null, hold = "card", time, onPlain }: { m: AnyMsg; className?: string; who?: Who | null; hold?: PictureHold; time?: ReactNode; onPlain?: () => void }) {
   const [viewer, setViewer] = useState<Viewer | null>(null);
   const [, rerender] = useState(0);
   // Each tile's width:height once known (a picture's decoded size, a
@@ -154,26 +180,25 @@ export function MessageFiles({ m, className = "mt-1.5", who = null }: { m: AnyMs
   const known = (key: string, ratio: number) => setRatios(current => current.get(key) === ratio ? current : new Map(current).set(key, ratio));
   // notPicture: the bytes were sniffed and are not a picture; otherwise the
   // fetch or decode failed, which is tried again on the next open.
-  const failed = (key: string, notPicture: boolean) => { (notPicture ? notPictures : broken).add(key); rerender(n => n + 1); };
+  const failed = (key: string, notPicture: boolean) => { (notPicture ? notPictures : broken).add(key); onPlain?.(); rerender(n => n + 1); };
+  const lastFile = files[files.length - 1];
   return (
     <HtmlSender.Provider value={who}>
-    <div className={"flex min-w-0 flex-col gap-1.5 " + className}>
+    <Hold.Provider value={hold}>
+    <div className={"flex min-w-0 flex-col " + (hold === "card" ? "gap-1.5 " : "gap-1 ") + className}>
       {preview && standing(m, preview) === "open" && <YouTubeAttachment key={pictureKey(m, preview)} m={m} f={preview} id={youtubePreviewID(preview.name)!} />}
       {groups.map(g => {
         const key = pictureKey(m, g.files[0]);
-        if (g.album && g.kind === "media") return <MediaAlbum key={"album\n" + key} m={m} files={g.files} ratios={ratios} onKnown={known} onFailed={failed}
+        if (g.album && g.kind === "media") return <MediaAlbum key={"album\n" + key} m={m} files={g.files} ratios={ratios} onKnown={known} onFailed={failed} time={g.files.includes(lastFile) ? time : undefined}
           onOpen={(f, opener) => setViewer({ index: f.index, opener })} />;
         if (g.album) return <FileColumn key={"column\n" + key} m={m} files={g.files} music={g.kind === "music"} />;
         // Not an album: each file on its own (one, or a run of GIFs).
         return g.files.map(f => {
           const fileKey = pictureKey(m, f);
           const open = standing(m, f) === "open";
-          // A picture still sending or projecting an attachment edit (pending or saved
-          // awaiting view reconciliation) shows from its own bytes at once.
-          const sending = !open && ((!!m._local && standing(m, f) === "sent") || isOptimisticEditFile(m, f.index)) && (canPreview(m._files?.[f.index]) || !!peekLocalPreview(previewLid(m), f.index));
-          const picture = (open || sending) && isPicture(f) && !notPictures.has(fileKey) && !broken.has(fileKey);
+          const picture = drawsPicture(m, f) && !broken.has(fileKey);
           return <Fragment key={fileKey}>
-            {picture ? <Picture m={m} f={f} onFailed={notPicture => failed(fileKey, notPicture)} onOpen={opener => setViewer({ index: f.index, opener })} /> :
+            {picture ? <Picture m={m} f={f} time={f === lastFile ? time : undefined} onFailed={notPicture => failed(fileKey, notPicture)} onOpen={opener => setViewer({ index: f.index, opener })} /> :
               <div className="min-w-0 space-y-1">
                 {open && (g.kind === "media" && videoName.test(f.name) || playableAudio.test(f.name)) ? <VideoFile m={m} f={f} /> : <FileChip m={m} f={f} music={g.kind === "music"} />}
                 {open && !isThreadMsg(m) && <SaveToDrive m={m} index={f.index} />}
@@ -193,6 +218,7 @@ export function MessageFiles({ m, className = "mt-1.5", who = null }: { m: AnyMs
           }),
         } : undefined} />}
     </div>
+    </Hold.Provider>
     </HtmlSender.Provider>
   );
 }
@@ -200,14 +226,15 @@ export function MessageFiles({ m, className = "mt-1.5", who = null }: { m: AnyMs
 // MediaAlbum is Telegram's Mode::Grid: LayoutMediaGroup at 430 px, scaled
 // with its spacing to the bubble (history_view_media_grouped.cpp
 // countCurrentSize), so positions are percentages of the block. Only the
-// block's outer corners are rounded. Until every picture's size is known the
+// block's outer corners are rounded, by itself or by the bubble it fills. Until every picture's size is known the
 // tiles are squares (Telegram Android's default ratio); the album then lays
 // out once.
-function MediaAlbum({ m, files, ratios, onKnown, onFailed, onOpen }: {
-  m: AnyMsg; files: FileItem[]; ratios: Map<string, number>;
+function MediaAlbum({ m, files, ratios, onKnown, onFailed, onOpen, time }: {
+  m: AnyMsg; files: FileItem[]; ratios: Map<string, number>; time?: ReactNode;
   onKnown: (key: string, ratio: number) => void; onFailed: (key: string, notPicture: boolean) => void;
   onOpen: (f: FileItem, opener: HTMLButtonElement) => void;
 }) {
+  const hold = useContext(Hold);
   const keys = files.map(f => pictureKey(m, f));
   const ratioOf = (f: FileItem, key: string) => ratios.get(key) ?? (videoName.test(f.name) ? undefined : pictures.get(key)?.ratio);
   const ready = files.every((f, i) => videoName.test(f.name) || ratioOf(f, keys[i]) !== undefined);
@@ -220,7 +247,7 @@ function MediaAlbum({ m, files, ratios, onKnown, onFailed, onOpen }: {
   const pct = (v: number, of: number) => (v / of * 100).toFixed(4) + "%";
   return (
     <div data-image-group="" data-album="media" data-album-ready={ready ? "" : undefined} role="group" aria-label={"Album, " + files.length + " items"}
-      className="relative w-[430px] max-w-full overflow-hidden rounded-xl bg-sunken" style={{ aspectRatio: ALBUM_WIDTH + " / " + height }}>
+      className={"relative w-[430px] max-w-full overflow-hidden bg-sunken " + (hold === "flush" ? "mx-auto" : hold === "bare" ? bareLook : "rounded-xl")} style={{ aspectRatio: ALBUM_WIDTH + " / " + height }}>
       {files.map((f, i) => {
         const t = tiles[i];
         return <div key={keys[i]} data-tile={i} className="absolute overflow-hidden"
@@ -230,6 +257,7 @@ function MediaAlbum({ m, files, ratios, onKnown, onFailed, onOpen }: {
             : <PictureTile m={m} f={f} onKnown={ratio => onKnown(keys[i], ratio)} onFailed={notPicture => onFailed(keys[i], notPicture)} onOpen={opener => onOpen(f, opener)} />}
         </div>;
       })}
+      {time}
     </div>
   );
 }
@@ -622,9 +650,10 @@ function MediaGallery({ m, f, inAlbum, opener, onClose, navigation }: {
 // A timeline may defer the resize until a pressed control receives its click.
 export const PictureLayout = createContext<(apply: () => void) => void>(apply => apply());
 
-function Picture({ m, f, onFailed, onOpen }: { m: AnyMsg; f: FileItem; onFailed: (notPicture: boolean) => void; onOpen: (opener: HTMLButtonElement) => void }) {
+function Picture({ m, f, time, onFailed, onOpen }: { m: AnyMsg; f: FileItem; time?: ReactNode; onFailed: (notPicture: boolean) => void; onOpen: (opener: HTMLButtonElement) => void }) {
   const store = useApp();
   const layout = useContext(PictureLayout);
+  const hold = useContext(Hold);
   const box = useRef<HTMLButtonElement>(null);
   const key = pictureKey(m, f);
   const known = pictures.get(key);
@@ -653,7 +682,10 @@ function Picture({ m, f, onFailed, onOpen }: { m: AnyMsg; f: FileItem; onFailed:
   if (url && animated) {
     return (
       <div className="min-w-0 space-y-1">
+        <div className={"relative max-w-full " + (hold === "flush" ? "" : "w-fit")}>
         <AnimatedImage
+          className={hold === "flush" ? "!flex min-w-full !rounded-none !border-0" : hold === "bare" ? "!flex !rounded-[18px] !border-0 ring-1 ring-ink/10" : ""}
+          controlClassName={hold === "bare" ? "left-1.5 bottom-1.5" : undefined} // the time has the other corner
           src={url}
           alt={f.name}
           animated
@@ -670,6 +702,8 @@ function Picture({ m, f, onFailed, onOpen }: { m: AnyMsg; f: FileItem; onFailed:
           }}
           onError={() => onFailed(false)}
         />
+        {time}
+        </div>
         {!isThreadMsg(m) && <SaveToDrive m={m} index={f.index} />}
       </div>
     );
@@ -684,10 +718,11 @@ function Picture({ m, f, onFailed, onOpen }: { m: AnyMsg; f: FileItem; onFailed:
   const sized = shown || !!preview;
   return (
     <div className="min-w-0 space-y-1">
+      <div className={"relative max-w-full " + (hold === "flush" ? "" : "w-fit")}>
       <button ref={box} type="button" onClick={e => { if (url) onOpen(e.currentTarget); }} aria-label={"Open picture " + f.name} title={"Open full image: " + f.name}
-        className="relative flex max-w-full items-center justify-center overflow-hidden rounded-xl border border-outline/30 bg-sunken"
+        className={"relative flex max-w-full items-center justify-center overflow-hidden bg-sunken " + (hold === "flush" ? "min-h-11 min-w-full " + tileFocus : hold === "bare" ? "min-h-11 min-w-20 " + bareLook : "rounded-xl border border-outline/30")}
         aria-busy={local || undefined}
-        style={sized ? { width: "fit-content" } : { width: "min(360px, 100%)", aspectRatio: "4 / 3" }}>
+        style={sized ? { width: "fit-content" } : { width: 360, aspectRatio: "4 / 3" }}>
         {preview && <LocalPicture src={preview} alt={url ? "" : f.name} local
           className="block h-auto max-h-[min(60dvh,480px)] w-auto max-w-full object-contain" />}
         {url && <img src={url} alt={f.name} onLoad={({ currentTarget: image }) => {
@@ -698,6 +733,8 @@ function Picture({ m, f, onFailed, onOpen }: { m: AnyMsg; f: FileItem; onFailed:
           className={(preview || !shown ? "absolute inset-0 size-full object-contain " : "block h-auto max-h-[min(60dvh,480px)] w-auto max-w-full object-contain ") + (preview ? "" : "transition-opacity duration-200 motion-reduce:transition-none ") + (shown ? "opacity-100" : "opacity-0")} />}
         {!shown && !preview && <span className="absolute inset-0 grid place-items-center text-muted"><IconPhoto size={28} stroke={1.6} className="animate-pulse motion-reduce:animate-none" /></span>}
       </button>
+      {time}
+      </div>
       {!isThreadMsg(m) && <SaveToDrive m={m} index={f.index} />}
     </div>
   );
