@@ -139,6 +139,17 @@ for(const v of JSON.parse(await readFile(new URL("delivery_sync_vectors.json",im
  check(await shown(copy)==="delivered","late duplicate does not downgrade");
  await a.syncDeliveries();
  check((await carriers()).length===2,"no per-copy flood or repeat sweep");
+ // One reader has it, the other's device waits. Once that one is suspended
+ // nobody waits for it, here or on the phone.
+ const pair={...original,id:wire.newID(),lid:wire.newID(),body:"two readers",state:"delivered"};
+ await a.store.write([pair,{...pair,id:wire.newID(),to:"cara/desk",person:"d".repeat(32),state:"custody"}].map(v=>({s:"outbox",k:v.id,v})));
+ await a.store.write([{s:"kv",k:"delivery-dirty/"+p.fp+"/"+conv+"/"+pair.lid,v:{conv,lid:pair.lid,id:pair.id}}]);
+ await a.syncDeliveries();await receive(wire.SubReadSync);
+ const pairCopy={...copy,id:wire.newID(),lid:pair.lid,topic:pair.topic,body:pair.body};
+ check(await shown(pairCopy)==="custody","one check while a reader's device waits");
+ a.members={list:[{address:"cara/desk",suspended:true}]};
+ await a.keepMemberFacts({});await a.syncDeliveries();await receive(wire.SubReadSync);
+ check(await shown(pairCopy)==="delivered","two checks once that device is suspended");
  const pin=await p.store.get("pins",a.address),fake=structuredClone(batch);
  fake.deliveries[0].fingerprint=b.fp;
  await assert.rejects(p.admitReadSync({body:JSON.stringify(fake)},{from:a.address},pin));

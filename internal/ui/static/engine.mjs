@@ -2638,6 +2638,24 @@ export class Engine {
     return true;
   }
 
+  // Nobody waits for a suspended device (deliveryFor): when the list of them
+  // changes, every unfinished mark is worked out again.
+  async requeueDeliveries() {
+    const prefix="delivery-copy/";
+    for(let after=prefix;;){
+      const keys=(await this.store.keysAfter("kv",after,256)).filter(k=>k.startsWith(prefix)),ops=[];
+      for(const k of keys){
+        if((await this.store.get("kv",k))?.state==="delivered")continue;
+        const [fp,conv,lid]=k.slice(prefix.length).split("/");
+        ops.push({s:"kv",k:"delivery-dirty/"+fp+"/"+conv+"/"+lid,v:{conv,lid,id:lid}});
+      }
+      if(ops.length)await this.store.write(ops);
+      if(keys.length<256)break;
+      after=keys[keys.length-1];
+    }
+    this.wakeDeliveries();
+  }
+
   // One-shot coalescing only. A full window resumes on a carrier receipt.
   wakeDeliveries() {
     if(this.closing||this.deliveryWake)return;
@@ -10687,6 +10705,7 @@ export class Engine {
     const suspended = this.members.list.filter((x) => x && x.suspended === true && x.address !== this.address && wire.validAddress(x.address)).map((x) => x.address).sort();
     if (suspended.join(" ") !== this.suspendedDevices.join(" ")) {
       this.suspendedDevices = suspended;
+      await this.requeueDeliveries(); // first: a page closed in between notices the change again
       await put(this.store, "kv", "suspended_devices", suspended);
     }
   }

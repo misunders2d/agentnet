@@ -17,7 +17,8 @@ import (
 // message absorbs all of its copies' transitions, including a receipt page.
 // The cursor and its first batch commit together, so no tail can fall between.
 const deliverySource = `coalesce(sub,'')='' AND ref_id IS NULL`
-const deliveryQueueSchema = `
+
+var deliveryQueueSchema = `
 CREATE INDEX delivery_recent ON outbox(created_at,id,conv,lid) WHERE ` + deliverySource + `;
 CREATE TABLE delivery_out(
  reader TEXT NOT NULL, conv TEXT NOT NULL, lid TEXT NOT NULL,
@@ -29,7 +30,17 @@ CREATE TRIGGER delivery_expired AFTER UPDATE OF state ON outbox
  WHEN NEW.required_cap='rd3' AND NEW.state='expired' AND OLD.state!='expired' BEGIN
  UPDATE delivery_out SET dirty=1,state='',carrier='' WHERE carrier=NEW.id;
 END;
+` + deliverySuspended("INSERT", "in", "") + deliverySuspended("UPDATE", "set", " AND OLD.v IS NOT NEW.v")
+
+// Nobody waits for a suspended device (deliveryFor): when the list of them
+// changes, every unfinished mark is worked out again.
+func deliverySuspended(event, name, changed string) string {
+	return "CREATE TRIGGER delivery_suspended_" + name + " AFTER " + event + ` ON config
+ WHEN NEW.k='suspended_devices'` + changed + ` BEGIN
+ UPDATE delivery_out SET dirty=1 WHERE dirty=0 AND state!='delivered';
+END;
 `
+}
 
 func deliveryTrigger(event, name string) string {
 	return "CREATE TRIGGER delivery_" + name + " AFTER " + event + ` ON outbox

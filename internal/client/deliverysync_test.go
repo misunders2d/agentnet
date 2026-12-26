@@ -189,3 +189,46 @@ func TestDeliverySyncWaitsForReaderUpgrade(t *testing.T) {
 		t.Fatal("missing upgrade backfill")
 	}
 }
+
+// One reader has the message, the other's device waits. Once the relay
+// suspends that device nobody waits for it, here or on the linked phone.
+func TestDeliverySyncSuspendedReader(t *testing.T) {
+	w, carol, g, _ := groupTurnsFixture(t)
+	phone := linked(t, w.alice)
+	sent, err := w.alice.SendConv(tctx(t), g.State.Conv, ConvOutgoing{Body: "one of you is away", Topic: "new"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	awaitSiblingChecks(t, phone, g.State.Conv, "one of you is away")
+	db, fp := w.alice.store.db, phone.Self().Fingerprint()
+	state := func() (s string, dirty int) {
+		t.Helper()
+		if err := db.QueryRow("SELECT state,dirty FROM delivery_out WHERE reader=? AND lid=?", fp, sent.LID).Scan(&s, &dirty); err != nil {
+			t.Fatal(err)
+		}
+		return s, dirty
+	}
+	suspend := func(addresses ...string) {
+		t.Helper()
+		raw, _ := json.Marshal(addresses)
+		if err := w.alice.store.setConfig(map[string]string{"suspended_devices": string(raw)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	suspend("someone/else")
+	if s, dirty := state(); s != "delivered" || dirty != 0 {
+		t.Fatalf("a finished mark was worked out again: %s %d", s, dirty)
+	}
+	if _, err := db.Exec("UPDATE outbox SET state='custody' WHERE lid=? AND recipient=?", sent.LID, carol.Address); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE delivery_out SET state='custody',dirty=0 WHERE reader=? AND lid=?", fp, sent.LID); err != nil {
+		t.Fatal(err)
+	}
+	suspend(carol.Address)
+	w.alice.wakeDeliveryMarks()
+	eventually(t, "the mark follows the suspension", func() bool {
+		s, dirty := state()
+		return s == "delivered" && dirty == 0
+	})
+}
