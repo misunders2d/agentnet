@@ -168,7 +168,7 @@ const server=http.createServer((req,res)=>{
  const url=new URL(req.url,'http://127.0.0.1');
  if(url.pathname==='/'){res.setHeader('Content-Type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}#skin{height:100dvh}</style><div id="skin"></div><script type="module" src="/boot.mjs"></script>');return;}
  if(url.pathname==='/boot.mjs'){res.setHeader('Content-Type','text/javascript');res.end(boot);return;}
- if(url.pathname.startsWith('/assets/')){const file=path.resolve(assets,'.'+url.pathname.slice(7));if(file.startsWith(assets+path.sep)&&fs.existsSync(file)&&fs.statSync(file).isFile()){res.setHeader('Content-Type',file.endsWith('.mjs')?'text/javascript':file.endsWith('.css')?'text/css':file.endsWith('.json')?'application/json':'application/octet-stream');res.end(fs.readFileSync(file));return;}}
+ if(url.pathname.startsWith('/assets/')){let file=path.resolve(assets,'.'+url.pathname.slice(7));if(url.pathname.startsWith('/assets/skins/office/m/')&&!fs.existsSync(file))file=path.resolve(assets,'skins/comic',url.pathname.slice('/assets/skins/office/'.length));if(file.startsWith(assets+path.sep)&&fs.existsSync(file)&&fs.statSync(file).isFile()){res.setHeader('Content-Type',file.endsWith('.mjs')?'text/javascript':file.endsWith('.css')?'text/css':file.endsWith('.json')?'application/json':'application/octet-stream');res.end(fs.readFileSync(file));return;}}
  res.statusCode=404;res.end('No fictional route');
 });
 (async()=>{
@@ -320,7 +320,19 @@ const server=http.createServer((req,res)=>{
     assert.equal(await draftValue(),'','confirmed unchanged snapshot clears only captured text');assert.equal(await composer.locator('[aria-label="Files to send"]').count(),0,'confirmed captured file cleared');assert.equal(await schedules().isVisible(),false);await shot('schedule-stays-in-chat');
     await menu('Schedule…');await schedules().getByText('Confirmed save stays in this chat',{exact:true}).waitFor();
     assert.equal(await page.evaluate(()=>fixture.requests.some(r=>['/api/dm/send','/api/send','/api/request/followup','/api/dm/agent/ask'].includes(r.path))),false,'scheduling never calls normal send');assert.equal(await page.evaluate(()=>fixture.scheduleStages.size),0,'all staging handles consumed');assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);assert.deepEqual(errors,[]);assert.deepEqual(consoleIssues,[]);
-    fs.writeFileSync(path.join(evidence,'schedule-'+width+'.json'),JSON.stringify(await page.evaluate(()=>({requests:fixture.requests,rows:fixture.scheduleRows,stages:fixture.scheduleStageCount})),null,2));await shot('schedule-existing-topic');console.log('schedule comic '+width+' PASS: exact audience/time/file; response-loss same-ID; lookup keeps draft; changed draft/files; revision edit/cancel/send-now; explicit audience; five states; closed push fence; existing topic; no normal send');await context.close();continue;
+    fs.writeFileSync(path.join(evidence,'schedule-'+width+'.json'),JSON.stringify(await page.evaluate(()=>({requests:fixture.requests,rows:fixture.scheduleRows,stages:fixture.scheduleStageCount})),null,2));await shot('schedule-existing-topic');
+    { // Two tagged agents in a new topic: the form says so, and the list names the agent of each copy.
+     const asks=['5'.repeat(32),'6'.repeat(32)],rows=await page.evaluate(()=>fixture.scheduleRows.length);await chats();
+     await page.evaluate(asks=>{const v=fixture.views[fixture.ids.main],host=v.members.find(m=>m.address!==fixture.overview.me.address)||fixture.overview.people[0];v.agents=asks.map((pid,i)=>({pid,agent_id:String(7+i).repeat(32),state:'active',host,inviter:host,shared:[],member:true,can_ask:true}));fixture.tick();},asks);
+     await page.getByRole('button',{name:'New topic',exact:true}).first().click();
+     for(const n of [0,1]){await composer.locator("textarea").press('End');await composer.locator("textarea").pressSequentially((n?' ':'')+'@');const options=page.getByRole('listbox').getByRole('option');await options.first().waitFor();if(!n)await shot('schedule-agent-picker');await options.nth(n).click();}
+     await composer.locator("textarea").press('End');await composer.locator("textarea").pressSequentially(' how many boxes are left?');await menu('Schedule…');await create().getByText(/^Opens a new topic\. Asks /).waitFor();await shot('schedule-agent-form');
+     await create().getByRole('button',{name:'Save schedule',exact:true}).click();await create().waitFor({state:'hidden'});await composer.waitFor({state:'visible'});assert.equal(await draftValue(),'');
+     const made=await page.evaluate(n=>fixture.scheduleRows.slice(n),rows);assert.deepEqual(made.map(r=>r.ask_pid),asks);assert(made[0].topic&&made[0].topic===made[1].topic&&made[0].send_group===made[1].send_group&&made.every(r=>r.kind==='question'));
+     await menu('Schedule…');await schedules().getByText(/^Asks /).first().waitFor();assert.equal(await schedules().getByText(/^Asks Casey/).count(),2,'each row names its agent');assert(!(await schedules().innerText()).includes('agentnet:'),'tags read as names');await shot('schedule-agent-list');
+     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);assert.deepEqual(errors,[]);
+    }
+    console.log('schedule '+skin+' '+width+' PASS: exact audience/time/file; response-loss same-ID; lookup keeps draft; changed draft/files; revision edit/cancel/send-now; explicit audience; five states; closed push fence; existing topic; no normal send');await context.close();continue;
    }
    if(process.env.AGENTNET_UNREAD_REVIEW==='1'){
     const mid=i=>(1000+i).toString(16).padStart(32,'0');

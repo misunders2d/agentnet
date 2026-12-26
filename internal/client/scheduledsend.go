@@ -53,11 +53,12 @@ type ScheduledAudience struct {
 	AuthorPID string   `json:"author_pid,omitempty"`
 }
 
-// ScheduledAsk is a queued question or task for one exact participation's
-// agent (AskAgentInTopicQueued). PID is the asked participation, never AuthorPID; its
+// ScheduledAsk is a queued or scheduled question or task for one exact
+// participation's agent (AskAgentInTopicQueued, ScheduleAsk). PID is the asked participation, never AuthorPID; its
 // host and agent never change, and every attempt checks them again. It is
 // stored only with this device's audience column, never shown in the audience
-// JSON: the reply receiver may hold a local session and instructions.
+// JSON: a queued ask's reply receiver may hold a local session and
+// instructions. A scheduled ask has none.
 type ScheduledAsk struct {
 	PID             string         `json:"pid"`
 	Kind            string         `json:"kind"`
@@ -117,7 +118,9 @@ type ScheduledSend struct {
 	Detail   string            `json:"detail,omitempty"`
 	// Sync says where a waiting schedule is (ScheduleOnRelay and the others).
 	Sync string        `json:"sync,omitempty"`
-	Ask  *ScheduledAsk `json:"-"` // a queued ask's exact intent (queuedsend.go)
+	Ask  *ScheduledAsk `json:"-"` // a queued or scheduled ask's exact intent
+	// AskPID is the agent a scheduled ask is for, as its chat knows it.
+	AskPID string `json:"ask_pid,omitempty"`
 	// An immediate row is one accepted ordinary send on its way (queuedsend.go):
 	// never listed as a schedule. Diagnostic is the technical cause behind Detail.
 	Immediate   bool      `json:"-"`
@@ -145,11 +148,12 @@ type ScheduledSendInput struct {
 	Audience *ScheduledAudience
 	// ReceiveAsMe is the explicit local human receiver on an immediate message.
 	ReceiveAsMe bool
-	// QueueSend only: the author participation the caller named, and a queued
-	// ask's exact intent (AskAgentInTopicQueued).
+	// QueueSend only: the author participation the caller named.
 	immediate bool
 	pid       string
-	ask       *ScheduledAsk
+	// An ask's exact intent (AskAgentInTopicQueued, ScheduleAsk). Editing a
+	// scheduled ask keeps it.
+	ask *ScheduledAsk
 }
 
 const scheduledCols = `id,conv,topic,body,reply_to,quote,due_at,timezone,rev,state,audience,files,detail,immediate,diagnostic,created_at,held_rev,held_state,held_author,tried,unsynced`
@@ -169,6 +173,9 @@ func scanScheduled(row interface{ Scan(...any) error }) (ScheduledSend, error) {
 		s.Audience, s.Ask, s.rebuilt = stored.ScheduledAudience, stored.Ask, stored.Rebuilt
 		s.receiveAsMe, s.newTopic = stored.ReceiveAsMe, stored.NewTopic
 		err = json.Unmarshal([]byte(files), &s.Files)
+	}
+	if s.Ask != nil && !s.Immediate {
+		s.AskPID = s.Ask.PID
 	}
 	s.Sync = s.where()
 	return s, err
@@ -393,7 +400,7 @@ func (a *Agent) prepareScheduled(in ScheduledSendInput, old ScheduledSend) (Sche
 	if in.immediate && in.ask == nil && in.pid != audience.AuthorPID {
 		return ScheduledSend{}, errors.New("this send names a different author than this topic allows")
 	}
-	if in.ask != nil && (!in.immediate || in.ReplyTo != in.Quote || in.ask.PID == "" || in.ask.PID == audience.AuthorPID) {
+	if in.ask != nil && (in.ReplyTo != in.Quote || in.ask.PID == "" || in.ask.PID == audience.AuthorPID || !in.immediate && in.ask.Receiver != nil) {
 		return ScheduledSend{}, errors.New("an agent request is queued only as itself")
 	}
 	if in.ReceiveAsMe && (!in.immediate || in.ask != nil) {
@@ -411,6 +418,18 @@ func (a *Agent) prepareScheduled(in ScheduledSendInput, old ScheduledSend) (Sche
 			if !known {
 				return ScheduledSend{}, errors.New("reply and quote stay within the conversation")
 			}
+		}
+	}
+	if in.ask != nil && !in.immediate { // what is already wrong with it is said now, not at its time
+		info, err := a.askable(in.ask.PID, in.ask.Kind)
+		if err != nil {
+			return ScheduledSend{}, err
+		}
+		if info.Conv != in.Conv || info.Host.Address != in.ask.HostAddress || info.Host.Fingerprint != in.ask.HostFingerprint || info.AgentID != in.ask.AgentID {
+			return ScheduledSend{}, errors.New("this agent changed since the message was scheduled")
+		}
+		if err = a.askFits(info, in.ask.Kind, in.Body, in.Topic, in.ReplyTo, nil); err != nil {
+			return ScheduledSend{}, err
 		}
 	}
 	s := ScheduledSend{ID: protocol.NewID(), Conv: in.Conv, Topic: topic, Body: in.Body, ReplyTo: reply, Quote: quote, Due: in.Due.UTC(), Timezone: in.Timezone, Rev: 1, State: ScheduledPending, Audience: audience, Files: files, Immediate: in.immediate, Ask: in.ask, Created: now.UTC(), receiveAsMe: in.ReceiveAsMe}
@@ -448,6 +467,33 @@ func (a *Agent) acceptedParent(in ScheduledSendInput, ref string) (string, bool,
 }
 
 func (a *Agent) ScheduleSend(in ScheduledSendInput) (ScheduledSend, error) {
+	return a.saveScheduled("", 0, in)
+}
+
+// ScheduleAsk schedules a question or task for a participation's agent. It
+// goes out as one asked at that time would, with the same checks: the agent's
+// own side still decides whether it runs. Its answer comes to the chat, and to
+// no session here.
+func (a *Agent) ScheduleAsk(in ScheduledSendInput, pid, kind, sendGroup string) (ScheduledSend, error) {
+	if sendGroup != "" && !protocol.ValidID(sendGroup) {
+		return ScheduledSend{}, errors.New("invalid human send group")
+	}
+	in.Quote = in.ReplyTo
+	if in.ID != "" { // the same save again is the one kept here, whatever became of the agent
+		old, found, err := a.ScheduledSend(in.ID)
+		if err != nil {
+			return old, err
+		}
+		if found && !old.Immediate && old.Ask != nil && old.Ask.PID == pid && old.Ask.Kind == kind && old.Ask.SendGroup == sendGroup {
+			in.ask = old.Ask
+			return a.saveScheduled("", 0, in)
+		}
+	}
+	info, err := a.askable(pid, kind)
+	if err != nil {
+		return ScheduledSend{}, err
+	}
+	in.ask = &ScheduledAsk{PID: info.PID, Kind: kind, HostAddress: info.Host.Address, HostFingerprint: info.Host.Fingerprint, AgentID: info.AgentID, SendGroup: sendGroup}
 	return a.saveScheduled("", 0, in)
 }
 func (a *Agent) EditScheduledSend(id string, rev int64, in ScheduledSendInput) (ScheduledSend, error) {
@@ -607,6 +653,9 @@ func (a *Agent) saveScheduled(id string, rev int64, in ScheduledSendInput) (Sche
 		}
 		if !found || old.Immediate || old.Rev != rev || old.State != ScheduledPending && old.State != ScheduledNeedsReview {
 			return old, ErrScheduledStale
+		}
+		if in.ask = old.Ask; in.ask != nil {
+			in.Quote = in.ReplyTo
 		}
 	}
 	s, err := a.prepareScheduled(in, old)
@@ -944,30 +993,12 @@ func (a *Agent) dispatchScheduledLocked(ctx context.Context, id string, stored *
 		}
 	}
 	dispatchCtx := context.WithValue(WithQueuedSend(ctx, s.ID), scheduledDispatchKey{}, s.ID)
-	msg := a.scheduledOutgoing(s, files)
-	if ask := s.Ask; ask != nil {
-		// Current authority decides each attempt; a changed host or agent is the
-		// person's to review, never a silent retarget.
-		info, e := a.Participation(ask.PID)
-		if e != nil || info.Conv != s.Conv {
-			return fail(ScheduledNeedsReview, "This agent is no longer in this chat here.", e)
+	dispatchCtx, msg, err := a.scheduledMessage(dispatchCtx, s, files)
+	if refused := (*askRefused)(nil); errors.As(err, &refused) {
+		if refused.wait {
+			return fail(ScheduledPending, "Waiting for current chat information or connectivity.", refused.cause)
 		}
-		if info.Host.Address != ask.HostAddress || info.Host.Fingerprint != ask.HostFingerprint || info.AgentID != ask.AgentID {
-			return fail(ScheduledNeedsReview, "This agent changed since you asked it.", ErrScheduledAudience)
-		}
-		if !info.Claimable() {
-			if info.State == PartActive && info.Held > 0 {
-				return fail(ScheduledPending, "Waiting for current chat information or connectivity.", errors.New("participation records are still arriving here"))
-			}
-			return fail(ScheduledNeedsReview, "This agent is no longer active in this chat.", errors.New("the participation is "+info.State))
-		}
-		if msg, e = a.askOutgoing(info, ask.Kind, s.Body, s.Topic, s.ReplyTo, ask.Receiver, files); e != nil {
-			if scheduledWait(e) {
-				return fail(ScheduledPending, "Waiting for current chat information or connectivity.", e)
-			}
-			return fail(ScheduledNeedsReview, s.refusal("The request could not be queued safely.", e), e)
-		}
-		dispatchCtx = WithHumanSendGroup(dispatchCtx, ask.SendGroup)
+		return fail(ScheduledNeedsReview, refused.words, refused.cause)
 	}
 	msg.beforeStore = a.scheduledCommit(s)
 	batch := stagingBatch(dispatchCtx)
@@ -1006,6 +1037,52 @@ func (a *Agent) openScheduledFiles(s ScheduledSend) (files []OutgoingFile, clean
 	}
 	return files, cleanup, nil
 }
+
+// askRefused: s's agent cannot be asked now. It waits, or stops with words.
+type askRefused struct {
+	words string
+	wait  bool
+	cause error
+}
+
+func (e *askRefused) Error() string {
+	if e.cause == nil {
+		return e.words
+	}
+	return e.cause.Error()
+}
+func (e *askRefused) Unwrap() error { return e.cause }
+
+// scheduledMessage is what the ordinary sender sends for s: its message, or
+// its request to the agent it names. The only error is an *askRefused.
+func (a *Agent) scheduledMessage(ctx context.Context, s ScheduledSend, files []OutgoingFile) (context.Context, ConvOutgoing, error) {
+	ask := s.Ask
+	if ask == nil {
+		return ctx, a.scheduledOutgoing(s, files), nil
+	}
+	// Current authority decides each attempt; a changed host or agent is the
+	// person's to review, never a silent retarget.
+	info, err := a.Participation(ask.PID)
+	if err != nil || info.Conv != s.Conv {
+		return ctx, ConvOutgoing{}, &askRefused{words: "This agent is no longer in this chat here.", cause: err}
+	}
+	if info.Host.Address != ask.HostAddress || info.Host.Fingerprint != ask.HostFingerprint || info.AgentID != ask.AgentID {
+		return ctx, ConvOutgoing{}, &askRefused{words: "This agent changed since you asked it.", cause: ErrScheduledAudience}
+	}
+	if !info.Claimable() {
+		if info.State == PartActive && info.Held > 0 {
+			return ctx, ConvOutgoing{}, &askRefused{wait: true, cause: errAskRecords}
+		}
+		return ctx, ConvOutgoing{}, &askRefused{words: "This agent is no longer active in this chat.", cause: errors.New("the participation is " + info.State)}
+	}
+	msg, err := a.askOutgoing(info, ask.Kind, s.Body, s.Topic, s.ReplyTo, ask.Receiver, files)
+	if err != nil {
+		return ctx, msg, &askRefused{words: s.refusal("The request could not be queued safely.", err), wait: scheduledWait(err), cause: err}
+	}
+	return WithHumanSendGroup(ctx, ask.SendGroup), msg, nil
+}
+
+var errAskRecords = errors.New("participation records are still arriving here")
 
 func (a *Agent) scheduledOutgoing(s ScheduledSend, files []OutgoingFile) ConvOutgoing {
 	msg := ConvOutgoing{Kind: envelope.KindMessage, Origin: envelope.OriginUI, Body: s.Body, Topic: s.Topic, ReplyTo: s.ReplyTo, Quote: s.Quote, PID: s.Audience.AuthorPID, Files: files}
@@ -1110,7 +1187,7 @@ func (s ScheduledSend) refusal(generic string, cause error) string {
 }
 
 func scheduledWait(err error) bool {
-	return hubUnreachable(err) || transient(err) || errors.Is(err, errSendKeyMoved) || errors.Is(err, ErrGroupContextPending) || errors.Is(err, errParticipationTopicPending) || errors.Is(err, ErrParticipationScopePending) || errors.Is(err, errScheduledEarly)
+	return hubUnreachable(err) || transient(err) || errors.Is(err, errSendKeyMoved) || errors.Is(err, ErrGroupContextPending) || errors.Is(err, errParticipationTopicPending) || errors.Is(err, ErrParticipationScopePending) || errors.Is(err, errScheduledEarly) || errors.Is(err, errAskRecords) || errors.Is(err, errHeldChecks)
 }
 
 // scheduledDue is called by the existing reminder loop. Overdue schedules that

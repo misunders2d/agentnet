@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,14 +16,18 @@ import (
 	"github.com/misunders2d/agentnet/internal/testhub"
 )
 
-// Scheduled messages across one person's laptop (this program) and phone (the
-// engine the browser and the Android app run), over a real relay: each reads
-// what the other scheduled, changes it, cancels it, and the relay sends it at
-// its time with both of them off.
-func TestBrowserHeldScheduleLive(t *testing.T) {
+// schedulingPair is Alice's laptop (this program) and phone (the engine the
+// browser and the Android app run) over a real relay, with a DM with Bob.
+type schedulingPair struct {
+	laptop, bob *client.Agent
+	laptopOff   func()
+	phone       *engineNode
+	base, conv  string
+}
+
+func newSchedulingPair(t *testing.T, ctx context.Context) schedulingPair {
+	t.Helper()
 	t.Setenv("AGENTNET_NOTIFY", "off")
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-	defer cancel()
 	dir := filepath.Join(t.TempDir(), "hub")
 	relay := testhub.Start(t, dir, "127.0.0.1:0", "")
 	base := "https://" + relay.Addr
@@ -66,6 +73,17 @@ func TestBrowserHeldScheduleLive(t *testing.T) {
 		return false
 	})
 	w.until("the phone has the chat", func() bool { return dmMessage(w, conv, "hello") != nil })
+	return schedulingPair{laptop, bob, laptopOff, w, base, conv}
+}
+
+// Scheduled messages across one person's laptop and phone: each reads what the
+// other scheduled, changes it, cancels it, and the relay sends it at its time
+// with both of them off.
+func TestBrowserHeldScheduleLive(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	pair := newSchedulingPair(t, ctx)
+	laptop, bob, laptopOff, w, base, conv := pair.laptop, pair.bob, pair.laptopOff, pair.phone, pair.base, pair.conv
 
 	onPhone := func(id string) map[string]any {
 		v := w.call(map[string]any{"op": "api", "path": "/api/schedules?id=" + id})
@@ -186,5 +204,174 @@ func TestBrowserHeldScheduleLive(t *testing.T) {
 	}
 	if count("changed on the laptop") != 1 || count("changed on the phone") != 1 {
 		t.Fatal("a message was sent twice")
+	}
+}
+
+// A question or task for Bob's agent, opening a topic, scheduled on Alice's
+// phone (and one on her laptop), in their DM and in a group: the agent gets it
+// at its time with both of her devices off, runs once, and its answer is on
+// both when they are back.
+func TestBrowserHeldAskLive(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell stand-in")
+	}
+	t.Setenv("HOME", t.TempDir()) // nothing of the real harness's sessions is read
+	bin := t.TempDir()
+	log := filepath.Join(bin, "runs")
+	testhub.WriteNativeScript(filepath.Join(bin, "claude"), "#!/bin/sh\ncat > /dev/null\necho run >> '"+log+"'\nprintf 'four o clock\\n\\nemotion: calm\\n'\n", "claude")
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	runs := func() int { b, _ := os.ReadFile(log); return strings.Count(string(b), "run") }
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	pair := newSchedulingPair(t, ctx)
+	laptop, bob, w := pair.laptop, pair.bob, pair.phone
+	if err := bob.SetResponder(&client.Responder{Harness: "claude", Dir: t.TempDir(), Timeout: time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+	me, _, err := laptop.Person()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, grant := range []func() error{func() error { return bob.Approve(me.Person) }, func() error { _, err := bob.GrantTasks(me.Person); return err }} {
+		waitFor(t, "Bob's permission for Alice", func() bool { err = grant(); return err == nil })
+	}
+
+	packet, err := laptop.CreateGroup(ctx, "Harbor crew")
+	if err != nil {
+		t.Fatal(err)
+	}
+	group := packet.State.Conv
+	them, _, err := bob.Person()
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked, err := laptop.InviteGroup(ctx, group, them.Person, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "Bob accepts the group", func() bool { return bob.DecideGroupInvitation(ctx, asked.ID, true) == nil })
+	waitFor(t, "Bob in the group", func() bool { return laptop.PublishGroupInvitation(ctx, asked.ID) == nil })
+	if _, err := laptop.SendConv(ctx, group, client.ConvOutgoing{Body: "welcome"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "Bob has the group", goHas(bob, group, "welcome", nil))
+	w.until("the phone has the group", func() bool { return dmMessage(w, group, "welcome") != nil })
+
+	type ask struct{ conv, id, body, topic, answer string }
+	var asks []ask
+	now := ask{conv: group, id: protocol.NewID(), body: "asked at once", answer: "answer"} // the ordinary way, as the page sends it
+	// once is that a has the request in its topic once, and one answer to it.
+	once := func(ms []client.ConvMessage, a ask) bool {
+		requests, answers := 0, 0
+		for _, m := range ms {
+			if m.LID == a.id && m.Body == a.body && m.Topic == a.topic {
+				requests++
+			}
+			if m.Kind == a.answer && m.ReplyTo == a.id && strings.Contains(m.Body, "four o clock") && m.Topic == a.topic {
+				answers++
+			}
+		}
+		return requests == 1 && answers == 1
+	}
+	due := time.Now().Add(25 * time.Second)
+	for _, conv := range []string{pair.conv, group} {
+		p, err := laptop.InviteAgent(ctx, conv, bob.Address, nil, nil, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "Bob accepts the invitation", func() bool {
+			info, err := bob.Participation(p.PID)
+			if err == nil && info.State == client.PartInvited {
+				bob.AcceptParticipation(ctx, p.PID)
+			}
+			return err == nil && info.Claimable()
+		})
+		waitFor(t, "the agent on the laptop", func() bool { info, err := laptop.Participation(p.PID); return err == nil && info.Claimable() })
+		w.until("the agent on the phone", func() bool {
+			v := w.call(map[string]any{"op": "api", "path": "/api/dm?id=" + conv})
+			d, _ := v["v"].(map[string]any)
+			agents, _ := d["agents"].([]any)
+			for _, a := range agents {
+				if a := a.(map[string]any); a["pid"] == p.PID && a["can_ask"] == true {
+					return true
+				}
+			}
+			return false
+		})
+		if conv == group {
+			w.api("/api/dm/agent/ask", map[string]any{"id": now.id, "pid": p.PID, "body": now.body})
+			waitFor(t, "the answer at once", func() bool { ms, _ := laptop.ConversationMessages(group); return once(ms, now) })
+		}
+		for _, kind := range []string{"question", "task"} {
+			a := ask{conv: conv, body: "phone " + kind, topic: protocol.NewID(), answer: "answer"}
+			a.id = w.ok(map[string]any{"op": "schedule", "do": "create", "body": map[string]any{"conv": conv, "body": a.body, "ask_pid": p.PID, "kind": kind,
+				"topic": a.topic, "due": due.UTC().Format("2006-01-02T15:04:05.000Z"), "timezone": "Asia/Tokyo"}})["v"].(map[string]any)["id"].(string)
+			if kind == "task" {
+				a.answer = "result"
+			}
+			asks = append(asks, a)
+		}
+		in := client.ScheduledSendInput{Conv: conv, Body: "laptop question", Due: due, Timezone: "Europe/Kyiv"}
+		s, err := laptop.ScheduleAsk(in, p.PID, "question", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		asks = append(asks, ask{conv: conv, id: s.ID, body: in.Body, answer: "answer"})
+	}
+	schedule := func(id string) map[string]any {
+		v, _ := w.call(map[string]any{"op": "api", "path": "/api/schedules?id=" + id})["v"].(map[string]any)
+		return v
+	}
+	for _, a := range asks {
+		waitFor(t, "the laptop lists "+a.body, func() bool {
+			s, ok, _ := laptop.ScheduledSend(a.id)
+			return ok && s.Body == a.body && s.AskPID != "" && s.Topic == a.topic && s.Sync == client.ScheduleOnRelay
+		})
+		w.until("the phone lists "+a.body, func() bool {
+			s := schedule(a.id)
+			return s != nil && s["body"] == a.body && s["ask_pid"] != nil && s["sync"] == "server"
+		})
+	}
+	pair.laptopOff()
+	w.ok(map[string]any{"op": "stopStream"})
+	if time.Now().After(due) || runs() != 1 {
+		t.Fatalf("not both off before the time; the agent ran %d times", runs())
+	}
+
+	has := func(agent *client.Agent, a ask) func() bool {
+		return func() bool { ms, _ := agent.ConversationMessages(a.conv); return once(ms, a) }
+	}
+	for _, a := range asks {
+		waitFor(t, "Bob's agent answers "+a.body, has(bob, a))
+	}
+	runDaemon(t, laptop)
+	w.ok(map[string]any{"op": "reload", "base": pair.base})
+	for _, a := range asks {
+		waitFor(t, "the laptop has the answer to "+a.body, has(laptop, a))
+		waitFor(t, "the laptop shows it sent", func() bool { s, ok, _ := laptop.ScheduledSend(a.id); return ok && s.State == client.ScheduledSent })
+		w.until("the phone has the answer to "+a.body, func() bool {
+			v := w.call(map[string]any{"op": "api", "path": "/api/dm?id=" + a.conv})
+			d, _ := v["v"].(map[string]any)
+			ms, _ := d["messages"].([]any)
+			requests, answers := 0, 0
+			var shown any // the page links an answer to the row it shows
+			for _, m := range ms {
+				if m := m.(map[string]any); m["lid"] == a.id && m["body"] == a.body {
+					shown = m["id"]
+					requests++
+				}
+			}
+			for _, m := range ms {
+				m := m.(map[string]any)
+				if body, _ := m["body"].(string); shown != nil && m["reply_to"] == shown && strings.Contains(body, "four o clock") {
+					answers++
+				}
+			}
+			return requests == 1 && answers == 1
+		})
+		w.until("the phone shows it sent", func() bool { s := schedule(a.id); return s != nil && s["state"] == "sent" })
+	}
+	if runs() != len(asks)+1 {
+		t.Fatalf("the agent ran %d times for %d requests", runs(), len(asks)+1)
 	}
 }

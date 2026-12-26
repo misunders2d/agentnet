@@ -284,18 +284,55 @@ func TestScheduleRefusals(t *testing.T) {
 	if c, _ := w.stage(t, w.phone, protocol.NewID(), 1, held(sealFor(t, w.phone, w.bob, due, "x"), true)); c != http.StatusNotFound {
 		t.Fatalf("a private description for another person: %d", c)
 	}
-	r, _ := w.bob.id.Public(w.bob.addr).Recipient()
-	task, err := envelope.Seal(envelope.Inner{V: envelope.Version, ID: protocol.NewID(), From: w.phone.addr, To: w.bob.addr, TS: due, Kind: envelope.KindTask, Body: "run"}, w.phone.id.Sign, r)
-	if err != nil {
-		t.Fatal(err)
+	answer := sealTimed(t, w.phone, w.bob, envelope.KindAnswer, protocol.NewID(), due, "done")
+	if c, _ := w.stage(t, w.phone, protocol.NewID(), 1, held(answer, false)); c != http.StatusBadRequest {
+		t.Fatalf("a timed answer: %d", c)
 	}
-	if c, _ := w.stage(t, w.phone, protocol.NewID(), 1, held(task, false)); c != http.StatusBadRequest {
-		t.Fatalf("a timed task: %d", c)
+	own := sealTimed(t, w.phone, w.laptop, envelope.KindTask, protocol.NewID(), due, "x")
+	if c, _ := w.stage(t, w.phone, protocol.NewID(), 1, held(own, true)); c != http.StatusBadRequest {
+		t.Fatalf("a task as a private description: %d", c)
 	}
 	agent := joinMember(t, w.h, "loner") // on no person's roster
 	if c, _ := w.stage(t, agent, protocol.NewID(), 1, held(sealFor(t, agent, w.bob, due, "x"), false)); c != http.StatusForbidden {
 		t.Fatalf("a device without a person: %d", c)
 	}
+}
+
+func sealTimed(t *testing.T, from, to member, kind, id string, ts int64, body string) envelope.Envelope {
+	t.Helper()
+	r, _ := to.id.Public(to.addr).Recipient()
+	env, err := envelope.Seal(envelope.Inner{V: envelope.Version, ID: id, From: from.addr, To: to.addr, TS: ts, Kind: kind, Body: body}, from.id.Sign, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return env
+}
+
+// A task for an agent waits like a message. The copy its device runs keeps the
+// request's id in every revision, of either own device; no other message takes it.
+func TestScheduleTaskChanged(t *testing.T) {
+	w := newScheduleWorld(t)
+	id, due := protocol.NewID(), w.now.Add(time.Hour).Unix()
+	for i, by := range []member{w.phone, w.phone, w.laptop} {
+		task := sealTimed(t, by, w.bob, envelope.KindTask, id, due, []string{"first", "second", "third"}[i])
+		if i == 1 { // staged by the other device too, which loses
+			if c, b := w.stage(t, w.laptop, id, 2, held(sealTimed(t, w.laptop, w.bob, envelope.KindTask, id, due, "late"), false)); c != http.StatusNoContent {
+				t.Fatalf("staged by both: %d %s", c, b)
+			}
+		}
+		if c, b := w.stage(t, by, id, int64(i+1), held(task, false)); c != http.StatusNoContent {
+			t.Fatalf("revision %d: %d %s", i+1, c, b)
+		}
+		if c, b := w.commit(t, by, id, protocol.ScheduleCommit{Base: int64(i), Due: due, Copies: 1}); c != http.StatusOK {
+			t.Fatalf("revision %d: %d %+v", i+1, c, b)
+		}
+	}
+	if c, _ := w.stage(t, w.phone, protocol.NewID(), 1, held(sealTimed(t, w.phone, w.bob, envelope.KindTask, id, due, "x"), false)); c != http.StatusConflict {
+		t.Fatalf("another message took its id: %d", c)
+	}
+	w.now = w.now.Add(time.Hour)
+	w.round(t)
+	want(t, "bob", w.delivered(t, w.bob), []string{"third"})
 }
 
 // A device removed after the message was sealed gets no copy and delays

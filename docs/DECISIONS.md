@@ -48,6 +48,18 @@ another device, was not found.
   said, not shown as done.
 - **What the relay learns:** the due time, which held copies belong together, and
   for a group its id and the record they were sealed for. Never the text.
+- **Questions and tasks for agents, and new topics** (built 2026-12-26). The relay
+  holds a request like a message; it learns nothing new. A request names one exact
+  agent. When that agent has left the chat or changed, a device that is on takes
+  the request back from the relay and says so; it is never sent to another agent.
+  Who may use an agent is decided on its owner's computer when the request
+  arrives, as for one sent at once. The private description of a request is
+  version 2: a device on v0.11.42 does not show it, and cannot seal it again as a
+  plain message. A message that opens a topic has the topic's id from the moment
+  its form opens. Answers to a request, and additions to work an
+  agent is doing now, are not scheduled: they belong to what is waiting now. A
+  scheduled reply to an agent's message asks that agent a new question at its
+  time, with the reply attached.
 - **Limits:** 200 waiting messages for one person and 2,000 device copies for one
   message. Its files wait on the relay with it.
 - **Older schedules** saved on one device are given to the relay when that device

@@ -567,7 +567,12 @@ types are the Go structs in `internal/ui/*.go`, generated into
   browser push, which stays generic. The existing macOS banner mechanism
   cannot navigate a click to the exact message; state that limit honestly.
 - Scheduled messages: offer the optional routes only with `overview.schedules`.
-  Use a separate durable Save for ordinary human DM/group/existing-topic drafts;
+  Use a separate durable Save for a draft in any chat or topic, one that opens a
+  topic or tags agents included (one schedule for each agent, `ask_pid`, with a
+  shared `send_group`; if one is refused, cancel those already saved). Answers
+  cannot be scheduled; a reply to an agent's message is scheduled as a new
+  question with `reply_to`, never as a follow-up to its work. Say in the form that it opens a topic and which
+  agents it asks, and name the agent in the list;
   do not call normal send, clear a draft early or show an optimistic sent bubble.
   Show the chosen timezone, a future instant, approved audience and, for a
   waiting row, where it is (`sync`): only a row on the server goes out with this

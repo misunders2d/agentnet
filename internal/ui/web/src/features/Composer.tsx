@@ -1182,12 +1182,12 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
   const sendLabel = target.kind === "conversation" || target.kind === "none" || target.kind === "readonly" || (target.kind === "device" && !target.ask) ? "Send"
     : target.kind === "answer" ? (target.task ? "Send your reply" : "Send your answer")
     : "Ask " + target.name;
-  const scheduleWhy = scheduleReason({supported:overview?.schedules,conv,ordinary:!!dm && target.kind === "conversation",
-    frozen:!!closed,visitor,newTopic:!!draft.newTopic,missing:missingReply || missingTopic,
+  const scheduleWhy = scheduleReason({supported:overview?.schedules,conv,ordinary:!!dm && (target.kind === "conversation" || target.kind === "agent"),
+    frozen:!!closed,visitor,gone:gone && target.kind === "agent" ? target.name + " can’t be asked here now." + (target.why ? " " + target.why : "") : "",missing:missingReply || missingTopic,
     fileReason:limit});
   const showSchedule = (pane: SchedulePane) => { if (pane === "list") { setSchedulePane(null); store.showTab("outbox", "scheduled"); } else setSchedulePane(pane); };
   const scheduleDialogs = <ScheduleDialogs key={conv} pane={schedulePane} onPane={showSchedule} conv={conv} dm={dm} reason={scheduleWhy}
-    capture={() => {const current=latest();return {draft:{...current,files:[...(current.files || [])]},body:withQuote(current,sentText(readDraft(current.text)),dm)};}} />;
+    capture={() => {const current=latest();return {draft:{...current,files:[...(current.files || [])]},asks:target.kind === "agent" ? selectedPIDs : [],body:withQuote(current,sentText(readDraft(current.text)),dm)};}} />;
   // Bring in lives in the conversation header; the paperclip attaches files
   // directly; Schedule is the phone's clock and the desktop Send menu.
   const fileWhy = filesAllowed ? "" : target.kind === "answer" ? "Files can’t go with an answer" : "Files can’t be sent here";

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -77,6 +78,7 @@ var (
 	errHeldLater  = errors.New("another device of this person seals this message first")
 	errHeldUnread = errors.New("what this scheduled message says is not readable on this device")
 	errHeldAuthor = errors.New("its author is not a current device of this person")
+	errHeldChecks = errors.New("the server could not say what a recipient can read")
 )
 
 type heldWork struct {
@@ -274,7 +276,8 @@ func (a *Agent) syncSchedules(ctx context.Context) (next time.Time, failed error
 		case held == 0 && tried == 0 && !open:
 			// Not on the relay: given to it, unless its time is here already,
 			// when this device sends it itself (scheduledDue).
-			if state != ScheduledPending || !unsynced || due <= time.Now().UnixNano() {
+			// One withdrawn there stays with this device (withdrawAsk).
+			if state != ScheduledPending || !unsynced || due <= time.Now().UnixNano() || heldState == protocol.ScheduleCancelled {
 				continue
 			}
 		case state == ScheduledNeedsReview && open && remote.Rev == held && remote.State == heldState && tried == 0:
@@ -449,7 +452,7 @@ func (a *Agent) giveSchedule(ctx context.Context, row ScheduledSend, base int64)
 	}
 	if !ok {
 		if err = a.sealSchedule(ctx, row, base+1); err != nil {
-			return a.sealFailed(row, err)
+			return a.sealFailed(ctx, row, err)
 		}
 		if seal, ok, err = a.keptSeal(row, base+1); err != nil || !ok {
 			return true, err // it changed meanwhile
@@ -498,7 +501,7 @@ func (a *Agent) giveSchedule(ctx context.Context, row ScheduledSend, base int64)
 		return true, nil
 	}
 	if hubCode(err, http.StatusRequestEntityTooLarge, "") {
-		return a.sealFailed(row, err) // the relay's limits: the person decides
+		return a.sealFailed(ctx, row, err) // the relay's limits: the person decides
 	}
 	a.kickNow() // a newer group record or roster is fetched by the ordinary sync
 	return false, err
@@ -521,7 +524,7 @@ func (a *Agent) uploadSeal(ctx context.Context, seal heldSeal) error {
 // sealFailed keeps the ordinary sender's words for a schedule that cannot be
 // sealed: waiting for the network or chat records changes nothing the person
 // sees; anything else is theirs to review.
-func (a *Agent) sealFailed(row ScheduledSend, cause error) (bool, error) {
+func (a *Agent) sealFailed(ctx context.Context, row ScheduledSend, cause error) (bool, error) {
 	if errors.Is(cause, errHeldAlone) && row.heldRev == 0 {
 		_, err := a.store.db.Exec(`UPDATE scheduled_sends SET unsynced=0 WHERE id=? AND rev=? AND `+heldLocal, row.ID, row.Rev)
 		return false, err
@@ -536,8 +539,15 @@ func (a *Agent) sealFailed(row ScheduledSend, cause error) (bool, error) {
 	}
 	latest, _, err := a.scheduledAudience(a.store.db, row.Conv, row.Topic)
 	grown := errors.Is(cause, ErrScheduledAudience) || err == nil && !scheduledWithin(latest, row.Audience)
-	if !grown && scheduledWait(cause) {
+	var refused *askRefused
+	asked := !grown && errors.As(cause, &refused)
+	if !grown && (scheduledWait(cause) || asked && refused.wait) {
 		return false, cause
+	}
+	if asked && row.heldRev > 0 {
+		if again, err := a.withdrawAsk(ctx, &row); again || err != nil {
+			return again, err
+		}
 	}
 	detail := row.refusal("The message could not be prepared safely. Review the schedule.", cause)
 	if errors.Is(cause, errHeldAlone) {
@@ -546,12 +556,36 @@ func (a *Agent) sealFailed(row ScheduledSend, cause error) (bool, error) {
 	if grown {
 		detail = "The chat audience changed. Review the schedule."
 	}
+	if asked {
+		detail = refused.words + " This message was not sent."
+	}
 	if row.heldRev > 0 && row.heldState == protocol.ScheduleHeld {
 		detail += " The version saved earlier still goes out at its time."
 	}
 	_, diagnostic := queuedSendWords(ScheduledNeedsReview, detail, cause)
 	_, err = a.store.db.Exec(`UPDATE scheduled_sends SET state='needs_review',detail=?,diagnostic=?,updated_at=? WHERE id=? AND rev=? AND state='pending'`, detail, diagnostic, time.Now().UnixNano(), row.ID, row.Rev)
 	a.store.changed()
+	return false, err
+}
+
+// withdrawAsk takes a message for an agent that left the chat, or changed, off
+// the relay: the version there would still go to that agent's device. From
+// then on only this device could send it.
+func (a *Agent) withdrawAsk(ctx context.Context, row *ScheduledSend) (again bool, err error) {
+	var done protocol.Schedule
+	err = a.hub.do(ctx, "DELETE", schedulePath(row.ID)+"?rev="+strconv.FormatInt(row.heldRev, 10), nil, &done)
+	if hubCode(err, http.StatusConflict, protocol.CodeScheduleChanged) {
+		return true, nil // sent, or changed elsewhere: that decides
+	}
+	if err != nil {
+		return false, err
+	}
+	a.held.note(done)
+	if _, err = a.store.db.Exec(`UPDATE scheduled_sends SET held_rev=0,held_state=?,held_author='',tried=0 WHERE id=? AND held_rev=?`, done.State, row.ID, row.heldRev); err != nil {
+		return false, err
+	}
+	err = a.dropSeals(row.ID, 0, row.heldRev)
+	row.heldRev, row.heldState, row.heldAuthor = 0, done.State, ""
 	return false, err
 }
 
@@ -599,9 +633,9 @@ func (a *Agent) confirmSchedule(row ScheduledSend, remote protocol.Schedule) err
 }
 
 // heldBasis is what a sealed message was sealed against: its audience, every
-// person's current devices and the group's record. When it moves, the message
-// is sealed again.
-func (a *Agent) heldBasis(q dbq, conv, topic string) (string, error) {
+// person's current devices and the group's record, and the agent it asks. When
+// it moves, the message is sealed again.
+func (a *Agent) heldBasis(q dbq, conv, topic string, ask *ScheduledAsk) (string, error) {
 	audience, m, err := a.scheduledAudience(q, conv, topic)
 	if err != nil {
 		return "", err
@@ -610,6 +644,7 @@ func (a *Agent) heldBasis(q dbq, conv, topic string) (string, error) {
 		Audience ScheduledAudience `json:"audience"`
 		Rosters  []string          `json:"rosters"`
 		Group    string            `json:"group,omitempty"`
+		Asked    string            `json:"asked,omitempty"`
 	}{Audience: audience, Rosters: []string{}}
 	for _, p := range m.persons {
 		parts.Rosters = append(parts.Rosters, p.info.Person+" "+p.info.Roster)
@@ -617,6 +652,13 @@ func (a *Agent) heldBasis(q dbq, conv, topic string) (string, error) {
 	slices.Sort(parts.Rosters)
 	if m.group != nil {
 		parts.Group = m.group.State.Hash()
+	}
+	if ask != nil {
+		p, err := participationIn(q, conv, ask.PID, m, a.Address)
+		if err != nil {
+			return "", err
+		}
+		parts.Asked = fmt.Sprintf("%s %d %s %s %s", p.State, p.Held, p.Host.Address, p.Host.Fingerprint, p.AgentID)
 	}
 	if me, ok, err := selfPersonIn(q, a.Address); err != nil {
 		return "", err
@@ -630,7 +672,7 @@ func (a *Agent) heldBasis(q dbq, conv, topic string) (string, error) {
 // resealMoved marks what this device sealed for an audience or devices that
 // changed since, and what only it could send but another own device can see now.
 func (a *Agent) resealMoved() error {
-	rows, err := a.store.db.Query(`SELECT s.id,s.conv,s.topic,s.held_rev,coalesce(h.basis,'') FROM scheduled_sends s LEFT JOIN held_seals h ON h.schedule=s.id AND h.rev=s.held_rev
+	rows, err := a.store.db.Query(`SELECT s.id,s.conv,s.topic,s.held_rev,coalesce(h.basis,''),s.audience FROM scheduled_sends s LEFT JOIN held_seals h ON h.schedule=s.id AND h.rev=s.held_rev
 		WHERE s.immediate=0 AND s.state='pending' AND s.unsynced=0 AND s.tried=0 AND (s.held_rev=0 OR s.held_author=?)`, a.Address)
 	if err != nil {
 		return err
@@ -638,13 +680,20 @@ func (a *Agent) resealMoved() error {
 	type sealed struct {
 		id, conv, topic, basis string
 		rev                    int64
+		ask                    *ScheduledAsk
 	}
 	var all []sealed
 	for rows.Next() {
 		var s sealed
-		if err = rows.Scan(&s.id, &s.conv, &s.topic, &s.rev, &s.basis); err != nil {
+		var audience string
+		var stored scheduledAudienceRecord
+		if err = rows.Scan(&s.id, &s.conv, &s.topic, &s.rev, &s.basis, &audience); err == nil {
+			err = json.Unmarshal([]byte(audience), &stored)
+		}
+		if err != nil {
 			break
 		}
+		s.ask = stored.Ask
 		all = append(all, s)
 	}
 	if err == nil {
@@ -658,12 +707,15 @@ func (a *Agent) resealMoved() error {
 	if err != nil {
 		return err
 	}
-	bases := map[[2]string]string{}
+	bases := map[[3]string]string{}
 	for _, s := range all {
-		scope := [2]string{s.conv, s.topic}
+		scope := [3]string{s.conv, s.topic}
+		if s.ask != nil {
+			scope[2] = s.ask.PID
+		}
 		now, seen := bases[scope]
 		if s.rev > 0 && !seen {
-			if now, err = a.heldBasis(a.store.db, s.conv, s.topic); err != nil {
+			if now, err = a.heldBasis(a.store.db, s.conv, s.topic, s.ask); err != nil {
 				now, err = "", nil // an unreadable chat is met when the relay or the person asks
 			}
 			bases[scope] = now
@@ -781,7 +833,10 @@ func (a *Agent) sealSchedule(ctx context.Context, row ScheduledSend, rev int64) 
 		return false, "", err
 	}
 	ctx = context.WithValue(context.WithValue(WithQueuedSend(ctx, row.ID), scheduledDispatchKey{}, row.ID), heldHoldKey{}, hold)
-	msg := a.scheduledOutgoing(row, files)
+	ctx, msg, err := a.scheduledMessage(ctx, row, files)
+	if err != nil {
+		return err
+	}
 	msg.beforeStore = a.scheduledGuard(row)
 	_, err = a.SendConv(ctx, row.Conv, msg)
 	return err
@@ -847,6 +902,11 @@ func (a *Agent) storeHeld(h *heldHold, copies []outCopy, local envelope.Inner, c
 			if k.relay = ok; !ok {
 				k.state, k.why = stateConvWaiting, why
 			}
+		} else if c.state == stateConvWaiting && strings.HasPrefix(c.why, WaitServerUnavailable) {
+			return fmt.Errorf("%w: %s", errHeldChecks, c.why)
+		}
+		if ask := h.row.Ask; ask != nil && !k.relay && c.env.To == ask.HostAddress && ask.HostAddress != a.Address {
+			return errHeldAlone // everyone would see the request but the agent it is for
 		}
 		kept = append(kept, k)
 	}
@@ -885,7 +945,7 @@ func (a *Agent) storeHeld(h *heldHold, copies []outCopy, local envelope.Inner, c
 	} else if m.group != nil {
 		request.Group = &protocol.ScheduleGroup{Conv: h.row.Conv, Bootstrap: m.group.Root.Creator.Fingerprint, Hash: m.group.State.Hash()}
 	}
-	basis, err := a.heldBasis(tx, h.row.Conv, h.row.Topic)
+	basis, err := a.heldBasis(tx, h.row.Conv, h.row.Topic, h.row.Ask)
 	if err != nil {
 		return err
 	}
@@ -984,6 +1044,9 @@ func (a *Agent) scheduleViews(h *heldHold, copies []heldCopy) ([]heldCopy, error
 	for _, f := range s.Files {
 		v.Files = append(v.Files, protocol.ScheduleFile(f))
 	}
+	if ask := s.Ask; ask != nil {
+		v.V, v.Ask = 2, &protocol.ScheduleAsk{PID: ask.PID, Kind: ask.Kind, Host: ask.HostAddress, HostKey: ask.HostFingerprint, AgentID: ask.AgentID, SendGroup: ask.SendGroup}
+	}
 	var out []heldCopy
 	for _, dev := range me.roster.Devices {
 		if dev.Address == a.Address || !me.roster.Human(dev.Fingerprint()) {
@@ -1030,7 +1093,7 @@ func (a *Agent) keptSeal(row ScheduledSend, rev int64) (heldSeal, bool, error) {
 	if err != nil || !ok || rowRev != row.Rev {
 		return seal, false, err
 	}
-	now, err := a.heldBasis(a.store.db, row.Conv, row.Topic)
+	now, err := a.heldBasis(a.store.db, row.Conv, row.Topic, row.Ask)
 	if err != nil || now != basis {
 		return seal, false, nil // sealing again says what changed
 	}
@@ -1198,7 +1261,7 @@ func (a *Agent) closeSchedule(ctx context.Context, row ScheduledSend, remote pro
 	}
 	var seal heldSeal
 	var sealedRow int64
-	ok := false
+	ok, jobKey := false, ""
 	if state == ScheduledSent && remote.Author == a.Address && !kept {
 		if seal, sealedRow, _, ok, err = loadSeal(tx, row.ID, remote.Rev-1); err != nil { // the relay's last step was sending it
 			return err
@@ -1217,8 +1280,11 @@ func (a *Agent) closeSchedule(ctx context.Context, row ScheduledSend, remote pro
 			}
 			copies = append(copies, c.outCopy)
 		}
+		if t := seal.local.Target; t != nil && t.Address == a.Address && t.Fingerprint == a.Self().Fingerprint() {
+			jobKey = t.Fingerprint // this device's own agent was asked
+		}
 		if len(copies) > 0 {
-			if err = addConvOutboxTx(tx, copies, seal.local, nil, "", nil, nil); err != nil {
+			if err = addConvOutboxTx(tx, copies, seal.local, nil, jobKey, nil, nil); err != nil {
 				return err
 			}
 			if err = addSkippedCopies(tx, row.Conv, row.ID, seal.skipped); err != nil {
@@ -1264,8 +1330,14 @@ func (a *Agent) closeSchedule(ctx context.Context, row ScheduledSend, remote pro
 	}
 	a.held.settled(row.ID)
 	a.noteStoredChange()
+	if jobKey != "" && a.store.onJobReady != nil {
+		a.store.onJobReady()
+	}
 	err = a.dropSeals(row.ID, 0, remote.Rev)
 	if ok {
+		// Its agent may have answered before this device knew it was sent.
+		a.convWork.due(convRetry)
+		a.kickNow()
 		a.postOutboxBackground() // a copy that waited for its reader
 		err = errors.Join(err, a.heldReceipts(ctx))
 	}
@@ -1323,7 +1395,11 @@ func (a *Agent) adoptSchedule(row ScheduledSend, found bool, remote protocol.Sch
 	audience := ScheduledAudience{Persons: append([]string{}, v.Persons...), PIDs: append([]string{}, v.PIDs...), AuthorPID: v.AuthorPID}
 	rawFiles, _ := json.Marshal(files)
 	now, due := time.Now().UnixNano(), time.Unix(v.Due, 0).UnixNano()
-	column := scheduledAudienceColumn(audience, ScheduledSend{})
+	var ask *ScheduledAsk
+	if x := v.Ask; x != nil {
+		ask = &ScheduledAsk{PID: x.PID, Kind: x.Kind, HostAddress: x.Host, HostFingerprint: x.HostKey, AgentID: x.AgentID, SendGroup: x.SendGroup}
+	}
+	column := scheduledAudienceColumn(audience, ScheduledSend{Ask: ask})
 	if !found {
 		_, err = a.store.db.Exec(`INSERT INTO scheduled_sends(id,conv,topic,body,reply_to,quote,due_at,timezone,rev,state,audience,files,created_at,updated_at,immediate,held_rev,held_state,held_author,tried,unsynced)
 			VALUES(?,?,?,?,?,?,?,?,1,'pending',?,?,?,?,0,?,?,?,0,0) ON CONFLICT(id) DO NOTHING`,

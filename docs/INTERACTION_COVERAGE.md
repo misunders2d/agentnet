@@ -9161,7 +9161,12 @@ change still shows at once; the server's answer decides.
 | Change | The new text shows at once with "Not saved to the server yet" until it is |
 | Cancel | "Cancelling…" and still listed until the server confirms; if it was already sent, the list says so |
 | Send now | "Preparing to send", then "Sending…" until the server sent it |
+| Schedule a message that tags agents or opens a topic (December 26) | The form says "Opens a new topic. Asks X, Y."; the list has one row for each agent, with its name. If one copy is refused, those already saved are cancelled and the draft stays |
 
+`TestBrowserHeldAskLive` schedules questions and tasks for another person's agent
+on a phone and a laptop, in a DM and a group, new topics included; with both off
+the agent runs once for each, and its answers are on both afterwards. The rendered
+composer check (`TestComposerScheduleRendered`) tags two agents in a new topic.
 `TestBrowserHeldScheduleLive` runs a laptop and a phone of one person over a real
 relay with both off at the due time. `TestBrowserHeldSchedule` (also on real
 IndexedDB) covers lost answers, races and devices off; the dialog checks and

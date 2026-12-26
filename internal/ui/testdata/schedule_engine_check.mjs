@@ -45,6 +45,17 @@ await test('ordinary checked write refuses a schedule reserved after its absence
  };
  await assert.rejects(()=>a.sendDM({id:lid,conv:w.conv,body:'Planned before reservation'}));assert.ok(reserved);assert.equal((await a.scheduledSend(lid)).state,'pending');assert.equal((await copies(a,schedule)).length,0);assert.equal((await a.store.byConv('inbox',w.conv)).filter(r=>r.lid===lid).length,0);
 });
+await test('a save rides out what arrives while it is checked, and gives up only when that never stops',async()=>{
+ const w=await setup(),a=w.alice,write=a.store.write.bind(a.store);let left=0,met=0;
+ a.store.write=async(ops,checks)=>{
+  const read=left&&checks&&ops.some(o=>o.k?.startsWith?.('schedule/'))&&checks.find(c=>c.s==='persons'&&c.v&&c.k===w.bob.me.person);
+  if(read){left--;met++;const now=await a.store.get('persons',read.k);await write([{s:'persons',k:read.k,v:{...now,seen:met}}]);}
+  return write(ops,checks);
+ };
+ for(const extra of [{},{id:id()}]){left=3;met=0;const s=await a.scheduleSend(input(w,w.conv,extra));assert.equal(met,3);assert.equal((await a.scheduledSend(s.id)).rev,1);}
+ const s=await a.scheduleSend(input(w));left=3;assert.equal((await a.editScheduledSend(s.id,1,input(w,w.conv,{body:'changed once'}))).rev,2);
+ const n=(await a.scheduledSends(true)).length;left=99;await assert.rejects(()=>a.scheduleSend(input(w)),e=>e.code==='scheduled_stale');left=0;assert.equal((await a.scheduledSends(true)).length,n);
+});
 await test('stable create ID, identical retry and conflict before new audience capture',async()=>{
  const w=await setup(),a=w.alice,request=input(w,w.conv,{id:id()}),s=await a.scheduleSend(request);assert.equal(s.id,request.id);
  const capture=a.scheduledAudience;a.scheduledAudience=()=>{throw Error('retry must not capture current audience');};
