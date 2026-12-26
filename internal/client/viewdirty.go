@@ -177,7 +177,7 @@ func (a *Agent) SetViewCachesOff(off bool) { a.topicCache.off.Store(off) }
 // "h" through outbox), the Hub's routes, sent reports, the dirty tables, and
 // the Claude and Codex chat delivery ledgers (a request's own row shows its state).
 var viewCoverSkip = []string{"sqlite_sequence", "unread_dirty", "view_dirty", "routes", "reported", "claude_chat_deliveries", "codex_chat_deliveries",
-	"agent_model_copies", "attention_mark_copies", "direct_topic_copies", "group_invitation_copies", "own_invitation_copies",
+	"agent_model_copies", "attention_mark_copies", "delivery_out", "direct_topic_copies", "group_invitation_copies", "own_invitation_copies",
 	"person_block_copies", "read_mark_copies", "reminder_mark_copies", "topic_location_copies", "topic_mark_copies", "topic_title_copies",
 	"conv_deleted_at",     // a deleted chat's cutoff: read only when admitting a late turn
 	"followup_admissions", // what a page submitted for a follow-up: read only by its retry
