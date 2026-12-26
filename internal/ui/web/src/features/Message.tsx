@@ -27,6 +27,7 @@ import { agentName, deliveryWord, deviceName, firstLine, fullStamp, owner, perso
 import { AgentAvatar, PersonAvatar } from "../ui/Avatar";
 import { Tag } from "../ui/Tag";
 import { ApprovalCard } from "./Approvals";
+import { SaveToDriveDialog, useDriveReady } from "./Drive";
 import { deviceWords, phaseOf, remoteNeedsHumanDetail } from "./Approvals.words";
 import { focusComposer } from "./Composer.focus";
 import { AnswerSheet, AttentionReplyStatus, ConfirmSheet } from "./Approvals.sheets";
@@ -35,7 +36,7 @@ import { dismissMessageKey } from "../dismiss-projection";
 import { Markdown, MessageLinks, type RenderMention } from "./Markdown";
 import { AssignMessage } from "./Message.assign";
 import { ReportSheet } from "./Report";
-import { MessageFiles, hasFiles, picturesOnly } from "./Message.files";
+import { MessageFiles, fileIndexes, hasFiles, picturesOnly } from "./Message.files";
 import { EmojiDialog, Reactions, ReactionTargets } from "./Message.reactions";
 import { ActionSheet, DeleteMessage, DetailsSheet, EditBox, MessageMenu, Toolbar, inside, toolRoom, toolsHeld, useTouchGestures, discardEditDraft, type Acts, type Can } from "./Message.actions";
 import {
@@ -111,7 +112,9 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
   const [assign, setAssign] = useState<boolean | null>(null);
   const [report, setReport] = useState<boolean | null>(null);
   const [outcomesOpen, setOutcomesOpen] = useState(false);
-  const [plainFiles, setPlainFiles] = useState(false); // an attached "picture" that is not one, or did not load
+  const [broken] = useState(() => new Set<string>()); // pictures that did not load: file rows until the next open
+  const [, redraw] = useState(0);
+  const [drive, setDrive] = useState<boolean | null>(null);
 
   const live = !m._local && !readOnly && !m.deleted && !excerpt(m);
   // An ordinary outgoing chat message still sending here offers Edit, Delete
@@ -123,6 +126,8 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
   // window (useWide), so opening a side panel never moves a message.
   const roomy = wide && !readOnly;
   const attention = !targets && !readOnly && store.canMarkUnread(m);
+  const pictures = !m.deleted && !editing && !compact && !(m.kind === "task" && m.proposal?.proposal_id) && picturesOnly(m, broken);
+  const driveReady = useDriveReady(pictures && live && !isThreadMsg(m));
   // A reminder on a stored message, where this device keeps reminders (a computer).
   const reminder = live ? reminderOf(ctx.overview, m.id) : undefined;
   const remindable = { id: m.id, text: reminder || remind !== null ? firstLine(replyText(shownText(m)), 90) : "" };
@@ -139,6 +144,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
     unread: attention ? () => { void store.markUnread(m.id); } : undefined,
     unreadFrom: attention ? () => { void store.markUnread(m.id, true); } : undefined,
     assign: !targets && live && ctx.overview?.person?.state === "self" ? () => setAssign(true) : undefined,
+    drive: driveReady ? () => setDrive(true) : undefined,
     report: !targets && live && !who.mine && m.dir !== "out" ? () => setReport(true) : undefined,
     move: onMove && (() => onMove(m.id)),
     reply: () => store.setDraft(ctx.conv, { ...store.draft(ctx.conv), replyTo: m.id, quote: undefined }),
@@ -168,7 +174,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
   const forward = useMemo(() => parseForward(text), [text]);
   const answer = answerTo(m, all, ctx);
   const terminal = !selecting && !readOnly && !grouped && phaseOf(m) === "stopped";
-  const time = useMemo(() => <Meta m={m} who={who} shared={grouped} answered={!!answer} formatTime={formatTime} />, [m, who.mine, who.agent, grouped, !!answer, formatTime]);
+  const time = useMemo(() => <Meta m={m} who={who} shared={grouped} targets={targets} answered={!!answer} formatTime={formatTime} />, [m, who.mine, who.agent, grouped, targets, !!answer, formatTime]);
   // The header's parent is only the signed, persisted display parent
   // (m.quote; ReplyTo/Followup stay the execution binding). A body quote
   // (MEL-905) never picks a parent: its fragment shows in that header only when
@@ -216,11 +222,11 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
   const bareGif = alone && !hasFiles(m) && (!marked || verified) && mediaFromText(shared || text)?.kind === "gif";
   // Pictures fill the bubble edge to edge, and without words they are the
   // message, like that GIF (Telegram's history_view_photo.cpp; a reply keeps its line above).
-  const localWords = !!m._local && !!(m.state_text || m._discard || m._diagnostic);
-  const pictures = filesFirst && !compact && !plainFiles && picturesOnly(m);
-  const barePictures = pictures && alone && !text && !marked && !localWords;
+  // Sending says so on the picture, so nothing moves when it is done.
+  const sendingOver = pictures && !grouped && !!m._local && !m._failed && !!(m.state_text || m._discard);
+  const barePictures = pictures && alone && !text && !marked;
   const bare = bareGif || barePictures;
-  const headed = !!link || !!quote || !grouped && localWords || !grouped && toAgent; // a line of its own stands above the pictures
+  const headed = !!link || !!quote || !grouped && !!m._local && !sendingOver || !grouped && toAgent; // a line of its own stands above the pictures
   const onPicture = bare ? <span className="pointer-events-none absolute right-1.5 bottom-1.5 flex h-6 items-center rounded-full bg-black/65 px-2 [&_*]:!m-0 [&_*]:!text-white">{time}</span> : null;
   const face = <Face who={who} ctx={ctx} />;
   const body = (
@@ -230,12 +236,14 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
       {tools && (hot || menuOpen) && (menu || attention) && !selecting && !editing && <Toolbar m={m} ctx={ctx} can={can} acts={acts} left={who.mine && !roomy} menuOpen={menuOpen} onMenuOpen={setMenuOpen} onMoreEmoji={() => setEmoji(true)} quoteOf={() => selectedQuote(bubbleRef.current, m, text)} title={outcomeOnly ? exactRequestLabel(m, ctx) : undefined} />}
       {!roomy && last && !who.mine && !inRun && <span className="absolute -left-10 bottom-0">{face}</span>}
       {link && <button type="button" className={"mb-1 block truncate text-left text-[14px] text-muted " + (bare ? "rounded-lg px-2 py-1 " + overBare : "max-w-full")} onClick={()=>onJump?.(request!.id)}>↳ {m.kind==="message"?"update on":"answer to"} {plain(maskSpoilers(mediaWords(replyText(shownText(request!))))).split("\n")[0]}</button>}
-      {!grouped && m._local && <div className="text-[14px] text-muted" role="status" data-local-send={m._failed ? "stopped" : "waiting"}>{sendFailure(m.state_text, ctx.overview?.role === "admin")?.reason || m.state_text}<LocalSendActions m={m} /></div>}
+      {!grouped && m._local && !sendingOver && <div className="text-[14px] text-muted" role="status" data-local-send={m._failed ? "stopped" : "waiting"}>{sendFailure(m.state_text, ctx.overview?.role === "admin")?.reason || m.state_text}<LocalSendActions m={m} /></div>}
       {!grouped && !m.deleted && !isThreadMsg(m) && isRequest(m) && m.pid && <p className="mb-1 text-[14px]" data-agent-recipient title={m.pid}>To {mention("agent", m.pid, agentOf(ctx, m.pid) ? agentLabel(agentOf(ctx, m.pid)!, ctx) : "agent")}</p>}
       {!m.deleted && approved && <p className="mb-1 text-[14px] text-muted" data-proposal-provenance>{m.proposal?.edited ? (who.mine ? "You edited and sent this task" : "Edited and sent this task") : (who.mine ? "You approved this task" : "Approved this task")} · suggested by {!isThreadMsg(m) && agentOf(ctx, m.pid) ? agentLabel(agentOf(ctx, m.pid)!, ctx) : "the agent"}</p>}
       {!compact && quote && <ReplyQuote parent={parent} fragment={verified ? marked!.text : undefined} ctx={ctx} onJump={onJump} bare={bare} />}
-      {filesFirst && <MessageFiles m={m} who={who} hold={barePictures ? "bare" : pictures ? "flush" : "card"} time={barePictures ? onPicture : undefined} onPlain={() => setPlainFiles(true)}
-        className={pictures && !bare ? "-mx-3.5 overflow-hidden " + (headed ? "mt-1" : "-mt-2 rounded-t-[inherit]") : ""} />}
+      {filesFirst && <div className={pictures && !bare ? "relative -mx-3.5 overflow-hidden " + (headed ? "mt-1" : "-mt-2 rounded-t-[inherit]") : "relative"}>
+        <MessageFiles m={m} who={who} className="" hold={barePictures ? "bare" : pictures ? "flush" : "card"} time={barePictures ? onPicture : undefined} broken={broken} onBroken={() => redraw(n => n + 1)} />
+        {sendingOver && <div role="status" data-local-send="waiting" className="absolute left-1.5 top-1.5 flex min-h-8 items-center rounded-full bg-black/65 px-3 text-[14px] text-white">{m.state_text}<LocalSendActions m={m} /></div>}
+      </div>}
       {editing ? <EditBox m={m} ctx={ctx} wide={wide} onDone={() => setEditing(false)} />
         : m.deleted ? <p className="flow-root italic text-muted">{m._change?.status === "pending" ? "Deleting message…" : "Message deleted"}{time}</p>
           : approved ? <>
@@ -249,11 +257,11 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
           </> : !compact && forward ? <Forwarded items={forward} ctx={ctx} mention={mention} tail={bare ? undefined : time} formatTime={formatTime} />
           : !compact && marked && !forward ? <>
             {!verified && <Markdown text={marked.quoted} mention={mention} spoilers="reveal" className={filesFirst ? "mt-1.5" : undefined} />}
-            <Markdown text={text} mention={mention} tail={bare ? undefined : time} spoilers="reveal" media={m._local ? "sending" : "show"} quoteRoot className={filesFirst || !verified ? "mt-1.5" : undefined} />
+            {text && <Markdown text={text} mention={mention} tail={bare ? undefined : time} spoilers="reveal" media={m._local ? "sending" : "show"} quoteRoot className={filesFirst || !verified ? "mt-1.5" : undefined} />}
           </>
           : !compact && text ? <Markdown text={text} mention={mention} tail={bare ? undefined : time} spoilers="reveal" media={m._local ? "sending" : "show"} quoteRoot className={filesFirst ? "mt-1.5" : undefined} />
             : null}
-      {!filesFirst && !m.deleted && !editing && <MessageFiles m={m} who={who} />}
+      {!filesFirst && !m.deleted && !editing && <MessageFiles m={m} who={who} broken={broken} onBroken={() => redraw(n => n + 1)} />}
       {m._change && <p role="status" className="mt-1 text-[14px] text-muted" data-message-change={m._change.status}>
         {m._change.status === "failed" ? <>{m._change.action === "edit" ? "Edit" : "Deletion"} couldn’t be confirmed. {m._change.error}
           {m._change.action === "edit" && can.edit && <button type="button" className="ml-2 min-h-11 underline" onClick={startEditing}>Edit again</button>}
@@ -326,6 +334,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
         {details !== null && <DetailsSheet open={details} onOpenChange={setDetails} m={m} ctx={ctx} who={who.name} />}
         {confirm !== null && <DeleteMessage open={confirm} onOpenChange={setConfirm} m={m} ctx={ctx} />}
         {remind !== null && <RemindSheet open={remind} onOpenChange={setRemind} m={remindable} r={reminder} />}
+        {drive !== null && <SaveToDriveDialog open={drive} onOpenChange={setDrive} m={m} files={fileIndexes(m)} />}
         {assign !== null && <AssignMessage open={assign} onOpenChange={setAssign} m={m} ctx={ctx} />}
         {report !== null && <ReportSheet open={report} onOpenChange={setReport} subject={{
           name: who.name, address: m.from, where: ctx.dm?.title || ctx.dm?.peer?.label,
@@ -422,11 +431,18 @@ function NameLine({ m, who }: { m: AnyMsg; who: Who }) {
   );
 }
 
+// sentState: how far your message got. One asked of several agents got only as
+// far as the copy that got least far, and says nothing it does not know.
+function sentState(m: AnyMsg, targets?: AnyMsg[]): { s: string; uncertain: boolean } {
+  const state = (x: AnyMsg) => ("delivery" in x ? x.delivery : undefined) ?? x.state ?? "", all = targets?.length ? targets : [m], states = all.map(state);
+  const s = states.find(x => problem(x) && x !== "waiting") ?? ["waiting", "queued"].find(x => states.includes(x)) ?? (states.every(x => x === "delivered" || x === "custody") && states.includes("custody") ? "custody" : states.every(x => x === states[0]) ? states[0] : "");
+  return { s, uncertain: all.some(x => x.delivery_uncertain) };
+}
+
 /** metaMark: your message's delivery tick, or null when there is nothing to say. */
-function metaMark(m: AnyMsg, who: Who, shared?: boolean, answered?: boolean): ReactNode {
-  const s = ("delivery" in m ? m.delivery : undefined) ?? m.state ?? "";
-  if (shared || !who.mine || who.agent || excerpt(m)) return null;
-  if (m.delivery_uncertain) return <IconAlertTriangle size={15} className="text-approval-ink" />;
+function metaMark(m: AnyMsg, who: Who, { s, uncertain }: { s: string; uncertain: boolean }, answered?: boolean): ReactNode {
+  if (!who.mine || who.agent || excerpt(m)) return null;
+  if (uncertain) return <IconAlertTriangle size={15} className="text-approval-ink" />;
   if (s === "delivered") return <IconChecks size={15} className="text-ok-ink" />;
   if (s === "custody") return <IconCheck size={15} />;
   if (problem(s) && s !== "waiting") return <IconAlertTriangle size={15} className="text-danger" />;
@@ -435,9 +451,9 @@ function metaMark(m: AnyMsg, who: Who, shared?: boolean, answered?: boolean): Re
 
 /** Meta: the time and, for your messages, how far it got, at the end of every
  *  message and always visible, as in every Telegram bubble (BottomInfo). */
-function Meta({ m, who, shared, answered, formatTime }: { m: AnyMsg; who: Who; shared?: boolean; answered?: boolean; formatTime: (at: string) => string }) {
-  const s = ("delivery" in m ? m.delivery : undefined) ?? m.state ?? "";
-  const tick = metaMark(m, who, shared, answered);
+function Meta({ m, who, shared, targets, answered, formatTime }: { m: AnyMsg; who: Who; shared?: boolean; targets?: AnyMsg[]; answered?: boolean; formatTime: (at: string) => string }) {
+  const sent = sentState(m, targets), s = sent.s;
+  const tick = shared && !targets ? null : metaMark(m, who, sent, answered);
   const at = m.sent_at || m.at;
   const time = <time className="text-[13px] tnum" dateTime={at} title={fullStamp(at)}>{formatTime(at)}</time>;
   return (
@@ -445,7 +461,7 @@ function Meta({ m, who, shared, answered, formatTime }: { m: AnyMsg; who: Who; s
       {m.edited && !m.deleted && <span>edited</span>}
       {time}
       {tick && <span aria-hidden="true" data-delivery={s} className="-mr-0.5">{tick}</span>}
-      {tick && <span className="sr-only">{m.delivery_uncertain ? "Delivery unconfirmed" : deliveryWord(s)}</span>}
+      {tick && <span className="sr-only">{sent.uncertain ? "Delivery unconfirmed" : deliveryWord(s)}</span>}
     </span>
   );
 }

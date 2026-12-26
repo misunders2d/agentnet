@@ -146,8 +146,8 @@ async function checkAlbum(page, block, g, width) {
  assert.deepEqual(rects.map(r=>r.label.replace(/^Open (picture|video) /,'')),g.names,'tiles keep attachment order');
  const ratios=g.kinds.map(k=>isPicture(k)?shapes[k][0]/shapes[k][1]:16/9);
  const tiles=groups.layoutMediaGroup(ratios.map(r=>({width:Math.round(r*1000),height:1000})));
- const height=Math.max(...tiles.map(t=>t.y+t.height)),factor=box.width/groups.ALBUM_WIDTH;
- assert(Math.abs(box.width-Math.min(groups.ALBUM_WIDTH,box.width))<1&&box.width<=groups.ALBUM_WIDTH+.5,'album is at most 430 px wide');
+ const height=Math.max(...tiles.map(t=>t.y+t.height)),factor=box.width/Math.max(...tiles.map(t=>t.x+t.width));
+ assert(box.width<=groups.ALBUM_WIDTH+.5,'album is at most 430 px wide');
  assert(Math.abs(box.height-height*factor)<1.5,'album height follows Telegram: '+box.height+' vs '+height*factor);
  for(const [i,t] of tiles.entries()){const r=rects[i];for(const [got,want] of [[r.x-box.x,t.x],[r.y-box.y,t.y],[r.w,t.width],[r.h,t.height]])assert(Math.abs(got-want*factor)<1.5,'tile '+i+' geometry '+JSON.stringify({r,t,factor}));assert.equal(r.radius,'0px','inner tile corners stay square');assert(r.h>=Math.min(44,t.height*factor)-1);}
  assert(await block.evaluate(n=>{if(n.previousElementSibling&&!n.classList.contains('rounded-xl'))return true;/* a later block of a bubble's pictures sits between others */const own=e=>getComputedStyle(e).borderTopLeftRadius!=='0px'&&getComputedStyle(e).overflow!=='visible';const top=n.getBoundingClientRect();if(own(n))return true;for(let e=n.parentElement;e&&!e.matches('[data-part=bubble]');e=e.parentElement)if(own(e)&&Math.abs(e.getBoundingClientRect().top-top.top)<1)return true;return false;}),'outer corners are rounded');
@@ -317,8 +317,8 @@ async function checkPending(page, phone) {
     const block=page.locator('[data-album="media"]');await block.waitFor();
     const tile=tileButtons(page,block).nth(1);await tile.waitFor();
     assert.equal(await block.getAttribute('data-album-ready'),null,'album waits for every picture size');
-    const box=await block.boundingBox(),factor=box.width/groups.ALBUM_WIDTH;
     const placeholder=groups.layoutMediaGroup(fixture.files.map(()=>({width:1000,height:1000})));
+    const box=await block.boundingBox(),factor=box.width/Math.max(...placeholder.map(t=>t.x+t.width));
     const now=await block.locator('[data-tile]').evaluateAll(n=>n.map(t=>{const r=t.getBoundingClientRect();return [r.width,r.height];}));
     assert(placeholder.every((t,i)=>Math.abs(now[i][0]-t.width*factor)<1.5&&Math.abs(now[i][1]-t.height*factor)<1.5),'unit-ratio layout until every size is known: '+JSON.stringify(now));
     if(phone)await tile.tap();else await tile.press('Enter');

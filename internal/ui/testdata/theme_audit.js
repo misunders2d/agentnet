@@ -102,11 +102,17 @@ window.audit = ({ touch = false } = {}) => {
       if (visible.length && !(touch && run[0].dataset.from === 'me')) {
         const from = visible[0].getBoundingClientRect().top, to = visible[visible.length - 1].querySelector('[data-part=bubble]').getBoundingClientRect().bottom;
         const beside = [...log.querySelectorAll('[data-part=message-face]')].filter(el => { const r = el.getBoundingClientRect(); return r.bottom > from && r.top < to; }), faces = [...run.flatMap(el => [...el.querySelectorAll('[data-part=message-name]')]), ...beside];
-        if (!faces.some(seen)) add('message without its author', visible[0].querySelector('[data-part=bubble]'), 'not on screen', 'name or face');
+        // A run tall enough to hold a face has one in view; a name is enough only for a sliver at the edge.
+        if (!(to - Math.max(from, pane.top) > 72 && Math.min(to, pane.bottom) - from > 72 ? beside : faces).some(seen)) add('message without its author', visible[0].querySelector('[data-part=bubble]'), 'not on screen', 'name or face');
       }
       for (const el of visible) {
         const bubble = el.querySelector('[data-part=bubble]'), b = bubble.getBoundingClientRect(); if (b.bottom > pane.bottom - 2) continue; // its end is further down
-        if (![...bubble.querySelectorAll('time')].some(seen)) add('message without its time', bubble, 'not shown', 'time');
+        const times = [...bubble.querySelectorAll('[data-part=message-time] time')].filter(seen);
+        if (times.length !== 1) add(times.length ? 'message with two times' : 'message without its time', bubble, times.length || 'not shown', 'one time');
+        for (const t of times) {
+          const r = t.getBoundingClientRect(), under = [...bubble.querySelectorAll('[data-animated-control]')].some(c => { const o = c.getBoundingClientRect(); return o.left < r.right && o.right > r.left && o.top < r.bottom && o.bottom > r.top; });
+          if (under || r.left < b.left || r.right > b.right) add('message time covered or outside', bubble, Math.round(r.right - b.right), 'inside, clear of playback');
+        }
         if (el.dataset.from === 'me' && !el.querySelector('[data-message-deleted]') && !seen(bubble.querySelector('[data-delivery] svg'))) add('own message without its mark', bubble, 'not shown', 'clock, check, checks or warning');
       }
       run = [];

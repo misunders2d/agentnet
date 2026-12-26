@@ -131,31 +131,33 @@ function drawsPicture(m: AnyMsg, f: FileItem): boolean {
 }
 
 /** picturesOnly: everything attached is drawn as pictures or an album of them,
- *  so the message may give them its whole bubble, or go without one. */
-export function picturesOnly(m: AnyMsg): boolean {
-  const files = filesOf(m), none = new Set<string>();
+ *  so the message may give them its whole bubble, or go without one. broken:
+ *  what could not be loaded (MessageFiles). */
+export function picturesOnly(m: AnyMsg, broken: Set<string>): boolean {
+  const files = filesOf(m);
   if (!files.length || files.some(f => youtubePreviewID(f.name))) return false;
-  return groupRanges(files.map(f => kindOf(m, f, none))).every(g => g.album ? g.kind === "media" : files.slice(g.from, g.till).every(f => drawsPicture(m, f)));
+  return groupRanges(files.map(f => kindOf(m, f, broken))).every(g => g.album ? g.kind === "media" : files.slice(g.from, g.till).every(f => drawsPicture(m, f) && !broken.has(pictureKey(m, f))));
 }
+export const fileIndexes = (m: AnyMsg) => filesOf(m).map(f => f.index);
 
 /** How a message holds its pictures: "card", each a framed block among other
  *  things; "flush", edge to edge in the bubble, which clips them; "bare", no
  *  bubble at all (a hairline keeps a white picture's edge on a white chat). */
 export type PictureHold = "card" | "flush" | "bare";
-const Hold = createContext<PictureHold>("card");
 const bareLook = "rounded-[18px] ring-1 ring-ink/10";
+// Playback sits on the left: the other corner may have the message's time.
+const playCorner = "left-1.5 bottom-1.5";
 
 type Viewer = { index: number; opener: HTMLButtonElement };
 
 /** time: put on the last picture's corner, for a message without a bubble.
- *  onPlain: one of them turned out not to be a picture, or could not be loaded. */
-export function MessageFiles({ m, className = "mt-1.5", who = null, hold = "card", time, onPlain }: { m: AnyMsg; className?: string; who?: Who | null; hold?: PictureHold; time?: ReactNode; onPlain?: () => void }) {
+ *  broken: files that could not be loaded as pictures, kept by the message
+ *  until it is opened again; onBroken: one more, so it is drawn again. */
+export function MessageFiles({ m, className = "mt-1.5", who = null, hold = "card", time, broken, onBroken }: { m: AnyMsg; className?: string; who?: Who | null; hold?: PictureHold; time?: ReactNode; broken: Set<string>; onBroken: () => void }) {
   const [viewer, setViewer] = useState<Viewer | null>(null);
-  const [, rerender] = useState(0);
   // Each tile's width:height once known (a picture's decoded size, a
   // video's poster or 16:9). The album lays out once all its pictures are known.
   const [ratios, setRatios] = useState(() => new Map<string, number>());
-  const [broken] = useState(() => new Set<string>()); // failed here: file rows until the next open
   const attached = filesOf(m);
   const hasPreview = attached.some(f => youtubePreviewID(f.name));
   const originalLinks = hasPreview ? youtubeLinks(m.body) : undefined;
@@ -180,16 +182,15 @@ export function MessageFiles({ m, className = "mt-1.5", who = null, hold = "card
   const known = (key: string, ratio: number) => setRatios(current => current.get(key) === ratio ? current : new Map(current).set(key, ratio));
   // notPicture: the bytes were sniffed and are not a picture; otherwise the
   // fetch or decode failed, which is tried again on the next open.
-  const failed = (key: string, notPicture: boolean) => { (notPicture ? notPictures : broken).add(key); onPlain?.(); rerender(n => n + 1); };
+  const failed = (key: string, notPicture: boolean) => { (notPicture ? notPictures : broken).add(key); onBroken(); };
   const lastFile = files[files.length - 1];
   return (
     <HtmlSender.Provider value={who}>
-    <Hold.Provider value={hold}>
     <div className={"flex min-w-0 flex-col " + (hold === "card" ? "gap-1.5 " : "gap-1 ") + className}>
       {preview && standing(m, preview) === "open" && <YouTubeAttachment key={pictureKey(m, preview)} m={m} f={preview} id={youtubePreviewID(preview.name)!} />}
       {groups.map(g => {
         const key = pictureKey(m, g.files[0]);
-        if (g.album && g.kind === "media") return <MediaAlbum key={"album\n" + key} m={m} files={g.files} ratios={ratios} onKnown={known} onFailed={failed} time={g.files.includes(lastFile) ? time : undefined}
+        if (g.album && g.kind === "media") return <MediaAlbum key={"album\n" + key} m={m} hold={hold} files={g.files} ratios={ratios} onKnown={known} onFailed={failed} time={g.files.includes(lastFile) ? time : undefined}
           onOpen={(f, opener) => setViewer({ index: f.index, opener })} />;
         if (g.album) return <FileColumn key={"column\n" + key} m={m} files={g.files} music={g.kind === "music"} />;
         // Not an album: each file on its own (one, or a run of GIFs).
@@ -198,7 +199,7 @@ export function MessageFiles({ m, className = "mt-1.5", who = null, hold = "card
           const open = standing(m, f) === "open";
           const picture = drawsPicture(m, f) && !broken.has(fileKey);
           return <Fragment key={fileKey}>
-            {picture ? <Picture m={m} f={f} time={f === lastFile ? time : undefined} onFailed={notPicture => failed(fileKey, notPicture)} onOpen={opener => setViewer({ index: f.index, opener })} /> :
+            {picture ? <Picture m={m} f={f} hold={hold} time={f === lastFile ? time : undefined} onFailed={notPicture => failed(fileKey, notPicture)} onOpen={opener => setViewer({ index: f.index, opener })} /> :
               <div className="min-w-0 space-y-1">
                 {open && (g.kind === "media" && videoName.test(f.name) || playableAudio.test(f.name)) ? <VideoFile m={m} f={f} /> : <FileChip m={m} f={f} music={g.kind === "music"} />}
                 {open && !isThreadMsg(m) && <SaveToDrive m={m} index={f.index} />}
@@ -218,7 +219,6 @@ export function MessageFiles({ m, className = "mt-1.5", who = null, hold = "card
           }),
         } : undefined} />}
     </div>
-    </Hold.Provider>
     </HtmlSender.Provider>
   );
 }
@@ -229,12 +229,11 @@ export function MessageFiles({ m, className = "mt-1.5", who = null, hold = "card
 // block's outer corners are rounded, by itself or by the bubble it fills. Until every picture's size is known the
 // tiles are squares (Telegram Android's default ratio); the album then lays
 // out once.
-function MediaAlbum({ m, files, ratios, onKnown, onFailed, onOpen, time }: {
-  m: AnyMsg; files: FileItem[]; ratios: Map<string, number>; time?: ReactNode;
+function MediaAlbum({ m, hold, files, ratios, onKnown, onFailed, onOpen, time }: {
+  m: AnyMsg; hold: PictureHold; files: FileItem[]; ratios: Map<string, number>; time?: ReactNode;
   onKnown: (key: string, ratio: number) => void; onFailed: (key: string, notPicture: boolean) => void;
   onOpen: (f: FileItem, opener: HTMLButtonElement) => void;
 }) {
-  const hold = useContext(Hold);
   const keys = files.map(f => pictureKey(m, f));
   const ratioOf = (f: FileItem, key: string) => ratios.get(key) ?? (videoName.test(f.name) ? undefined : pictures.get(key)?.ratio);
   const ready = files.every((f, i) => videoName.test(f.name) || ratioOf(f, keys[i]) !== undefined);
@@ -243,15 +242,15 @@ function MediaAlbum({ m, files, ratios, onKnown, onFailed, onOpen, time }: {
     return { width: Math.round(ratio * 1000), height: 1000 };
   });
   const tiles = layoutMediaGroup(sizes);
-  const height = Math.max(...tiles.map(t => t.y + t.height));
+  const width = Math.max(...tiles.map(t => t.x + t.width)), height = Math.max(...tiles.map(t => t.y + t.height)); // as wide as its tiles, like Telegram's
   const pct = (v: number, of: number) => (v / of * 100).toFixed(4) + "%";
   return (
     <div data-image-group="" data-album="media" data-album-ready={ready ? "" : undefined} role="group" aria-label={"Album, " + files.length + " items"}
-      className={"relative w-[430px] max-w-full overflow-hidden bg-sunken " + (hold === "flush" ? "mx-auto" : hold === "bare" ? bareLook : "rounded-xl")} style={{ aspectRatio: ALBUM_WIDTH + " / " + height }}>
+      className={"relative max-w-full overflow-hidden bg-sunken " + (hold === "flush" ? "mx-auto" : hold === "bare" ? bareLook : "rounded-xl")} style={{ width, aspectRatio: width + " / " + height }}>
       {files.map((f, i) => {
         const t = tiles[i];
         return <div key={keys[i]} data-tile={i} className="absolute overflow-hidden"
-          style={{ left: pct(t.x, ALBUM_WIDTH), top: pct(t.y, height), width: pct(t.width, ALBUM_WIDTH), height: pct(t.height, height) }}>
+          style={{ left: pct(t.x, width), top: pct(t.y, height), width: pct(t.width, width), height: pct(t.height, height) }}>
           {videoName.test(f.name)
             ? <VideoTile m={m} f={f} onKnown={ratio => onKnown(keys[i], ratio)} onOpen={opener => onOpen(f, opener)} />
             : <PictureTile m={m} f={f} onKnown={ratio => onKnown(keys[i], ratio)} onFailed={notPicture => onFailed(keys[i], notPicture)} onOpen={opener => onOpen(f, opener)} />}
@@ -317,7 +316,7 @@ function PictureTile({ m, f, onKnown, onFailed, onOpen }: {
         animated
         previewSrc={preview}
         busy={local}
-        tile className="size-full rounded-none border-0"
+        tile className="size-full rounded-none border-0" controlClassName={playCorner}
         mediaClassName="block size-full object-cover"
         onOpen={onOpen}
         openLabel={"Open picture " + f.name}
@@ -650,13 +649,10 @@ function MediaGallery({ m, f, inAlbum, opener, onClose, navigation }: {
 // A timeline may defer the resize until a pressed control receives its click.
 export const PictureLayout = createContext<(apply: () => void) => void>(apply => apply());
 
-function Picture({ m, f, time, onFailed, onOpen }: { m: AnyMsg; f: FileItem; time?: ReactNode; onFailed: (notPicture: boolean) => void; onOpen: (opener: HTMLButtonElement) => void }) {
+function Picture({ m, f, hold, time, onFailed, onOpen }: { m: AnyMsg; f: FileItem; hold: PictureHold; time?: ReactNode; onFailed: (notPicture: boolean) => void; onOpen: (opener: HTMLButtonElement) => void }) {
   const store = useApp();
   const layout = useContext(PictureLayout);
-  const hold = useContext(Hold);
   const box = useRef<HTMLButtonElement>(null);
-  // The picture alone sets the width here; the link under it wraps.
-  const drive = !isThreadMsg(m) && <div className={hold === "card" ? "" : "w-0 min-w-full"}><SaveToDrive m={m} index={f.index} /></div>;
   const key = pictureKey(m, f);
   const known = pictures.get(key);
   const [url, setUrl] = useState(known?.picture ? known.url : "");
@@ -681,13 +677,22 @@ function Picture({ m, f, time, onFailed, onOpen }: { m: AnyMsg; f: FileItem; tim
     io.observe(el);
     return () => { alive = false; io.disconnect(); };
   }, [key, local]);
+  // Beside other files each has its own link; a message of pictures offers it in its menu.
+  const drive = hold === "card" && !isThreadMsg(m) && <SaveToDrive m={m} index={f.index} />;
+  // Narrower than its bubble's words: the rest is the picture itself, out of
+  // focus, as in Telegram (history_view_photo.cpp, blurred background).
+  const [narrow, setNarrow] = useState(false);
+  useLayoutEffect(() => {
+    const picture = hold === "flush" && shown ? box.current?.querySelector("img,canvas") : null;
+    setNarrow(!!picture && picture.clientWidth < box.current!.clientWidth - 1);
+  }, [hold, shown, url]);
   if (url && animated) {
     return (
       <div className="min-w-0 space-y-1">
         <div className={"relative max-w-full " + (hold === "flush" ? "" : "w-fit")}>
         <AnimatedImage
-          className={hold === "flush" ? "!flex min-w-full !rounded-none !border-0" : hold === "bare" ? "!flex !rounded-[18px] !border-0 ring-1 ring-ink/10" : ""}
-          controlClassName={hold === "bare" ? "left-1.5 bottom-1.5" : undefined} // the time has the other corner
+          className={hold === "flush" ? "!flex min-w-full !rounded-none !border-0" : hold === "bare" ? "!flex min-w-48 !rounded-[18px] !border-0 ring-1 ring-ink/10" : ""}
+          controlClassName={playCorner}
           src={url}
           alt={f.name}
           animated
@@ -722,17 +727,18 @@ function Picture({ m, f, time, onFailed, onOpen }: { m: AnyMsg; f: FileItem; tim
     <div className="min-w-0 space-y-1">
       <div className={"relative max-w-full " + (hold === "flush" ? "" : "w-fit")}>
       <button ref={box} type="button" onClick={e => { if (url) onOpen(e.currentTarget); }} aria-label={"Open picture " + f.name} title={"Open full image: " + f.name}
-        className={"relative flex max-w-full items-center justify-center overflow-hidden bg-sunken " + (hold === "flush" ? "min-h-11 min-w-full " + tileFocus : hold === "bare" ? "min-h-11 min-w-20 " + bareLook : "rounded-xl border border-outline/30")}
+        className={"relative flex max-w-full items-center justify-center overflow-hidden bg-sunken " + (hold === "flush" ? "min-h-11 min-w-full " + tileFocus : hold === "bare" ? "min-h-11 min-w-36 " + bareLook : "rounded-xl border border-outline/30")}
         aria-busy={local || undefined}
         style={sized ? { width: "fit-content" } : { width: 360, aspectRatio: "4 / 3" }}>
+        {narrow && url && <span aria-hidden="true" className="absolute inset-0 scale-110 bg-cover bg-center blur-xl" style={{ backgroundImage: "url(" + url + ")" }} />}
         {preview && <LocalPicture src={preview} alt={url ? "" : f.name} local
-          className="block h-auto max-h-[min(60dvh,480px)] w-auto max-w-full object-contain" />}
+          className="relative block h-auto max-h-[min(60dvh,480px)] w-auto max-w-full object-contain" />}
         {url && <img src={url} alt={f.name} onLoad={({ currentTarget: image }) => {
           const cached = pictures.get(key);
           if (cached?.url === url) cached.ratio = image.naturalWidth / image.naturalHeight;
           if (!shown) layout(() => setShown(true));
         }} onError={() => onFailed(false)} decoding="async"
-          className={(preview || !shown ? "absolute inset-0 size-full object-contain " : "block h-auto max-h-[min(60dvh,480px)] w-auto max-w-full object-contain ") + (preview ? "" : "transition-opacity duration-200 motion-reduce:transition-none ") + (shown ? "opacity-100" : "opacity-0")} />}
+          className={(preview || !shown ? "absolute inset-0 size-full object-contain " : "relative block h-auto max-h-[min(60dvh,480px)] w-auto max-w-full object-contain ") + (preview ? "" : "transition-opacity duration-200 motion-reduce:transition-none ") + (shown ? "opacity-100" : "opacity-0")} />}
         {!shown && !preview && <span className="absolute inset-0 grid place-items-center text-muted"><IconPhoto size={28} stroke={1.6} className="animate-pulse motion-reduce:animate-none" /></span>}
       </button>
       {time}

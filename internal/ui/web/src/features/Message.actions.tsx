@@ -12,7 +12,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
 import {
   IconArrowBackUp, IconMoodPlus, IconCopy, IconQuote, IconDots, IconPencil, IconTrash, IconInfoCircle, IconMoodSmile, IconSquareCheck,
-  IconChecks, IconCheck, IconClock, IconAlertTriangle, IconChevronDown, IconAlarm, IconFlag, IconArrowsMove, IconLink, IconMail, IconMailDown, IconRobot,
+  IconChecks, IconCheck, IconClock, IconAlertTriangle, IconChevronDown, IconAlarm, IconFlag, IconArrowsMove, IconLink, IconMail, IconMailDown, IconRobot, IconBrandGoogleDrive,
 } from "@tabler/icons-react";
 import { useApp } from "../context";
 import { discardRetainedText, useRetainedText } from "../retained-text";
@@ -56,6 +56,7 @@ export interface Acts {
   reminded?: boolean;         // it has a pending reminder
   move?: () => void;          // "Move to topic…": the bulk move review with exactly this message (MEL-910)
   assign?: () => void;
+  drive?: () => void;         // "Save to Google Drive…": copies of its pictures
   report?: () => void;        // "Report…": someone else's message, to the workspace's admins
 }
 
@@ -71,7 +72,8 @@ if (typeof document !== "undefined") for (const type of ["keydown", "pointerdown
 // on the left for a message on the right; pointing at it opens Slack's row of a
 // few emoji, all emoji, Reply and "…" (owner, 2026-12-26). The button never
 // moves: the row opens beside it over the empty side of the chat, or above it
-// where there is none, so it never covers the message's time. In a message
+// (below at the top edge) where there is none, so it never covers the message's
+// time. A message that takes no reactions has "…" there instead. In a message
 // taller than the window it stays in view. toolRoom is its overhang.
 export const toolRoom = "[--tool:2.75rem] fine-only:[--tool:2rem] [--tools:var(--tool)]";
 export function Toolbar({ m, ctx, can, acts, left, menuOpen, onMenuOpen, title, onMoreEmoji, quoteOf }: { m: AnyMsg; ctx: Ctx; can: Can; acts: Acts; left?: boolean; menuOpen: boolean; onMenuOpen: (open: boolean) => void; title?: string; onMoreEmoji: () => void; quoteOf: () => ReplyQuote | null }) {
@@ -82,15 +84,16 @@ export function Toolbar({ m, ctx, can, acts, left, menuOpen, onMenuOpen, title, 
   const mine = useReactionView(m, ctx).list.filter((r) => r.mine).map((r) => r.emoji);
   const bar = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const [above, setAbove] = useState(false);
+  const [side, setSide] = useState<"" | "above" | "below">(""); // "": beside the button
   // The words selected as "…" was pressed (the press may clear them), or as a key opened it.
   const pressed = useRef<ReplyQuote | null>(null);
   const [quote, setQuote] = useState<ReplyQuote | null>(null);
   const show = () => {
     const el = bar.current, chat = el?.closest("[role=log]")?.parentElement;
-    if (!el || open) return;
+    if (!el || open || !can.react) return;
     const at = el.getBoundingClientRect(), pane = chat?.getBoundingClientRect(), row = at.height * 5.5 + 8;
-    setAbove(!!pane && (left ? at.left - row < pane.left : at.right + row > pane.right));
+    const fits = !pane || (left ? at.left - row >= pane.left : at.right + row <= pane.right);
+    setSide(fits ? "" : at.top - at.height - 8 >= pane.top ? "above" : "below");
     setOpen(true);
   };
   const hide = () => { if (bar.current && !toolsHeld(bar.current)) setOpen(false); };
@@ -101,26 +104,27 @@ export function Toolbar({ m, ctx, can, acts, left, menuOpen, onMenuOpen, title, 
     if (quote) { store.setDraft(ctx.conv, { ...store.draft(ctx.conv), replyTo: m.id, quote }); window.getSelection()?.removeAllRanges(); } else acts.reply();
     focusComposer(root, ctx.conv);
   };
-  const row = (open || menuOpen || !can.react) && <div className="flex items-center rounded-[inherit]">
-    {can.react && quickReactions().slice(0, 3).map(e => <button key={e} type="button" tabIndex={-1} aria-label={"React " + e} aria-pressed={mine.includes(e)} onClick={() => { react(e, mine.includes(e)); setOpen(false); }}
+  const more = <Menu.Root modal={false} open={menuOpen} onOpenChange={(open, details) => {
+    // Cancelled, not only ignored: an ignored close still runs the menu's own close.
+    if (!open && details.reason === "focus-out" && performance.now() - personInput > 1000) { details.cancel(); return; }
+    setQuote(open && can.reply ? pressed.current || quoteOf() : null);
+    pressed.current = null;
+    onMenuOpen(open);
+  }}>
+    <Menu.Trigger aria-label="More actions" title="More actions" onPointerDown={() => { pressed.current = menuOpen ? null : quoteOf(); }} className={btn}><IconDots size={18} /></Menu.Trigger>
+    <Menu.Portal container={portal}>
+      <Menu.Positioner side="bottom" align={left ? "start" : "end"} sideOffset={6} collisionPadding={12} className="z-50">
+        <MenuCard can={can} acts={acts} m={m} ctx={ctx} title={title} beside={can.react} onMoreEmoji={onMoreEmoji}
+          onReply={() => answer()} onQuote={quote ? () => answer(quote) : undefined} />
+      </Menu.Positioner>
+    </Menu.Portal>
+  </Menu.Root>;
+  const row = can.react && (open || menuOpen) && <div className="flex items-center rounded-[inherit]">
+    {quickReactions().slice(0, 3).map(e => <button key={e} type="button" tabIndex={-1} aria-label={"React " + e} aria-pressed={mine.includes(e)} onClick={() => { react(e, mine.includes(e)); setOpen(false); }}
       className={btn + (mine.includes(e) ? " [box-shadow:inset_0_0_0_1.5px_var(--an-agent-ink)]" : "")}><span className="text-[18px] leading-none">{e}</span></button>)}
-    {can.react && <span aria-hidden="true" className="mx-1 h-4 w-px bg-hairline" />}
+    <span aria-hidden="true" className="mx-1 h-4 w-px bg-hairline" />
     {can.reply && <button type="button" aria-label="Reply" title="Reply" onClick={() => answer()} className={btn}><IconArrowBackUp size={18} /></button>}
-    <Menu.Root modal={false} open={menuOpen} onOpenChange={(open, details) => {
-      // Cancelled, not only ignored: an ignored close still runs the menu's own close.
-      if (!open && details.reason === "focus-out" && performance.now() - personInput > 1000) { details.cancel(); return; }
-      setQuote(open && can.reply ? pressed.current || quoteOf() : null);
-      pressed.current = null;
-      onMenuOpen(open);
-    }}>
-      <Menu.Trigger aria-label="More actions" title="More actions" onPointerDown={() => { pressed.current = menuOpen ? null : quoteOf(); }} className={btn}><IconDots size={18} /></Menu.Trigger>
-      <Menu.Portal container={portal}>
-        <Menu.Positioner side="bottom" align={left ? "start" : "end"} sideOffset={6} collisionPadding={12} className="z-50">
-          <MenuCard can={can} acts={acts} m={m} ctx={ctx} title={title} beside onMoreEmoji={onMoreEmoji}
-            onReply={() => answer()} onQuote={quote ? () => answer(quote) : undefined} />
-        </Menu.Positioner>
-      </Menu.Portal>
-    </Menu.Root>
+    {more}
   </div>;
   return (
     <div className={"pointer-events-none absolute inset-y-0 -bottom-1 z-10 flex w-11 flex-col justify-end fine-only:w-8 " + (left ? "right-[calc(100%-8px)] items-end" : "left-[calc(100%-8px)] items-start")}>
@@ -135,13 +139,11 @@ export function Toolbar({ m, ctx, can, acts, left, menuOpen, onMenuOpen, title, 
         }}
         className="pointer-events-auto sticky bottom-2 rounded-full opacity-0 transition-opacity duration-150 group-hover/msg:opacity-100 group-has-[:focus-visible]/msg:opacity-100 has-[[data-popup-open]]:opacity-100">
         <div className={pill}>
-          {can.react && (
-            <ReactPopover m={m} ctx={ctx} wide all onDone={() => setOpen(false)}
-              trigger={<button type="button" aria-label="React" title="All emoji" className={btn}><IconMoodSmile size={18} /></button>} />
-          )}
-          {!above && row}
+          {can.react ? <ReactPopover m={m} ctx={ctx} wide all onDone={() => setOpen(false)}
+            trigger={<button type="button" aria-label="React" title="All emoji" className={btn}><IconMoodSmile size={18} /></button>} /> : more}
+          {!side && row}
         </div>
-        {above && row && <div className={"absolute bottom-full rounded-[inherit] pb-1.5 " + (left ? "left-0" : "right-0")}><div className={pill}>{row}</div></div>}
+        {side && row && <div className={"absolute rounded-[inherit] " + (side === "above" ? "bottom-full pb-1.5 " : "top-full pt-1.5 ") + (left ? "left-0" : "right-0")}><div className={pill}>{row}</div></div>}
       </div>
     </div>
   );
@@ -236,6 +238,7 @@ function Items({ can, acts, m, render }: { can: Can; acts: Acts; m: AnyMsg; rend
       {can.select && acts.move && render(<IconArrowsMove size={20} />, "Move to topic…", acts.move)}
       {can.select && acts.select && render(<IconSquareCheck size={20} />, "Select", acts.select)}
       {can.remind && acts.remind && render(<IconAlarm size={20} />, acts.reminded ? "Change reminder…" : "Remind me…", acts.remind)}
+      {acts.drive && render(<IconBrandGoogleDrive size={20} />, "Save to Google Drive…", acts.drive)}
       {render(<IconInfoCircle size={20} />, acts.detailsLabel || "Details", acts.details)}
       {acts.report && render(<IconFlag size={20} />, "Report…", acts.report, true)}
       {can.del && render(<IconTrash size={20} />, "Delete…", acts.del, true)}
@@ -277,7 +280,7 @@ export function ActionSheet({ open, onOpenChange, m, ctx, can, acts, who, onMore
       <div className="flex flex-col">
         {can.reply && quote && <SheetItem icon={<IconQuote size={22} />} label="Quote" onClick={quoteReply} />}
         {can.reply && <SheetItem icon={<IconArrowBackUp size={22} />} label="Reply" onClick={reply} />}
-        <Items can={can} acts={{ ...acts, copy: close(acts.copy), copyLink: acts.copyLink && (href => { onOpenChange(false); acts.copyLink!(href); }), unread: acts.unread && close(acts.unread), unreadFrom: acts.unreadFrom && close(acts.unreadFrom), edit: close(acts.edit), del: close(acts.del), details: close(acts.details), select: acts.select && close(acts.select), remind: acts.remind && close(acts.remind), move: acts.move && close(acts.move), assign: acts.assign && close(acts.assign) }} m={m}
+        <Items can={can} acts={{ ...acts, copy: close(acts.copy), copyLink: acts.copyLink && (href => { onOpenChange(false); acts.copyLink!(href); }), unread: acts.unread && close(acts.unread), unreadFrom: acts.unreadFrom && close(acts.unreadFrom), edit: close(acts.edit), del: close(acts.del), details: close(acts.details), select: acts.select && close(acts.select), remind: acts.remind && close(acts.remind), move: acts.move && close(acts.move), assign: acts.assign && close(acts.assign), drive: acts.drive && close(acts.drive) }} m={m}
           render={(icon, label, onClick, danger, detail) => <SheetItem key={detail ? "link " + detail : label} icon={icon} label={detail ? <LinkLabel label={label} href={detail} /> : label} onClick={onClick} danger={danger} />} />
       </div>
     </Sheet>
