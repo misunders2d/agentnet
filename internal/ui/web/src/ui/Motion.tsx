@@ -43,10 +43,21 @@ export function Swap({ id, children, className = "", side = "", enter, leave, ms
     const t = setTimeout(() => setSt((s) => (s.gone === gone ? { ...s, gone: null } : s)), ms);
     return () => clearTimeout(t);
   }, [gone, ms]);
+  // Hiding a leaving side (styles.css) can reset its scrolling: a side that is
+  // back before it was gone gets it back. A chat's messages also see to theirs
+  // (Conversation.timeline.tsx), as a phone's card is no Swap.
+  const places = useRef(new Map<Element, number>());
+  useLayoutEffect(() => {
+    for (const [el, top] of places.current) {
+      if (!el.isConnected) places.current.delete(el);
+      else if (top > 0 && cur.current?.contains(el) && !el.scrollTop) el.scrollTop = top;
+    }
+  }, [id, gone]);
   // The new side comes first and the old one after it, so React keeps the
   // old side's elements where they are (moving them would reset scrolling).
   return (
-    <div className={"relative isolate " + className} data-swap={label}>
+    <div className={"relative isolate " + className} data-swap={label}
+      onScrollCapture={(e) => { const el = e.target as Element; if (el.closest("[data-swap-side]") === cur.current) places.current.set(el, el.scrollTop); }}>
       {/* Both sides have the same tree shape (div > Leaving > content): the side that
           leaves keeps its mounted content, it is not drawn again from scratch. */}
       <div key={id} ref={cur} className={side + " " + (gone ? enter : "")} data-swap-side="current"><Leaving.Provider value={parentLeaving}>{children}</Leaving.Provider></div>

@@ -103,8 +103,8 @@
   @supports (-webkit-nbsp-mode: space) {
     .an-swap-gone, [data-card][inert]:has([data-part=message-rows] > :nth-child(501)) { display: none !important; }
   }
-  /* Firefox builds the whole leaving side anew when it leaves the flow. The
-     timeline puts its own scrolling back on a quick return. */
+  /* Firefox builds the whole leaving side anew when it leaves the flow. Swap
+     and the timeline put the scrolling back on a quick return. */
   @supports (-moz-appearance: none) {
     .an-swap-gone { display: none !important; }
   }

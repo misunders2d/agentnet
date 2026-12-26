@@ -1589,13 +1589,17 @@ try {
   const shownList=()=>[...root.querySelectorAll('section[aria-label="Chats"][data-part="list"]')].filter(shown);
   const deletedChatLeft=()=>{const lists=shownList();return lists.length===1&&![...lists[0].querySelectorAll('[data-part="chat-row"]')].some(b=>b.textContent.includes('Vitalii'))&&!chatRow()&&!anyShown('form[data-conv="'+CSS.escape(deletedConv)+'"]')&&(innerWidth>=1024||!anyShown('button[aria-label="Back to chats"]'));};
   await measure('chat.delete-refused',()=>[...confirmChat.querySelectorAll('button')].find(b=>label(b)==='Delete').click(),brief(deletedChatLeft),innerWidth<1024?'phone: chat leaves and closes before the refusal, then returns with why':'chat leaves the list before the refusal',()=>visibleText('Synthetic delete refusal')&&anyShown('form[data-conv="'+CSS.escape(deletedConv)+'"]')&&(innerWidth<1024?anyShown('button[aria-label="Back to chats"]'):!!chatRow()&&onScreen(row())));
-  // The same while reading further up: the returning chat shows the same lines.
-  // A slower refusal opens the chat anew, at its latest message.
-  {const log=()=>[...root.querySelectorAll('[data-part="timeline"]')].find(shown),box=log().parentElement;await settled();box.scrollTop=Math.max(0,box.scrollHeight-box.clientHeight-600);
-  await settled();await pause(60);const before=box.scrollTop;assert(before>0,'chat scrolled up');confirmChat=await askDeleteChat();
-  [...confirmChat.querySelectorAll('button')].find(b=>label(b)==='Delete').click();await until(deletedChatLeft,'chat leaves again',3000);await until(()=>chatRow()&&log(),'chat returns again',3000);await settled();await pause(60);
-  const same=log().parentElement===box;reports.chatReturn={same,before,after:box.scrollTop};assert(!same||Math.abs(box.scrollTop-before)<2,'returning chat keeps its place: '+before+' → '+box.scrollTop);
-  if(same){box.scrollTop=box.scrollHeight;await settled();}}
+  // A quick return keeps its place, also further up. A slow frame can outlast
+  // the leaving side, which then opens anew: try until one really returned.
+  const quickReturn=async(what,find,leave,back)=>{for(let tries=0;tries<10;tries++){
+   await settled();await until(find,what+' to scroll');const box=find();box.scrollTop=Math.max(0,box.scrollHeight-box.clientHeight-600);await frame();await frame();const before=box.scrollTop;assert(before>0,what+' does not scroll');
+   leave();await until(()=>box.closest('[inert]')||!box.isConnected,what+' left');await frame();back();await until(()=>{const now=find();return now&&!now.closest('[inert]');},what+' returned');await pause(80);
+   if(find()!==box)continue;
+   assert(Math.abs(box.scrollTop-before)<2,what+' lost its place: '+before+' → '+box.scrollTop);box.scrollTop=box.scrollHeight;await frame();await frame();return;
+  }throw Error(what+' never returned before it was gone');};
+  await quickReturn('chat',()=>[...root.querySelectorAll('[data-part="timeline"]')].find(shown)?.parentElement,()=>openTarget('','channel'),()=>chatRow().click());
+  if(innerWidth>=1024){const side=()=>root.querySelector('[data-swap="list"] > [data-swap-side="current"]'),filler=document.createElement('div');filler.style.height='4000px';side().append(filler);
+   await quickReturn('chat list',()=>{if(!filler.isConnected&&chatRow())side().append(filler);return side().contains(filler)?side():null;},()=>button('Settings').click(),()=>button('Chats').click());filler.remove();}
   chatDeleteFailure=false;let releaseChatDelete;chatDeleteHold=new Promise(r=>releaseChatDelete=r);confirmChat=await askDeleteChat();
   await measure('chat.delete',()=>[...confirmChat.querySelectorAll('button')].find(b=>label(b)==='Delete').click(),()=>innerWidth<1024?!chatOpen()&&!chatRow():!chatRow()&&!onScreen(row()),'chat leaves the list and closes with the server answer held');
   // Any write still unanswered also says so, wherever the person has gone since.
