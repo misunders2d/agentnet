@@ -59,6 +59,7 @@ func TestIdleLookupPlans(t *testing.T) {
 			{"HistoryProgress", historyCopyStates, nil, "SEARCH o USING COVERING INDEX outbox_carrier_state (id=?)"},
 			{"deviceHistoryProgress", deviceHistoryCopyStates, nil, "SEARCH o USING COVERING INDEX outbox_carrier_state (id=?)"},
 			{"convControls", convControlsSQL(convControlsIn, convControlsOut), []any{"c1", "self", "fp", "c1"}, "SEARCH o USING INDEX outbox_conv_ref (conv=? AND ref_id>?)"},
+			{"legacyControls", legacyControlsQuery, []any{"peer/x", "self", "fp", "peer/x"}, "SEARCH o USING INDEX outbox_ref (ref_id>?)"},
 			{"reply receiver", replyReceiverWaiting, []any{"b"}, "SEARCH o USING INDEX outbox_reply_receiver (reply_receiver=?)"},
 			{"syncWindow", syncWindowQuery, []any{"peer/x", "f", "peer/x", "f"}, "COVERING INDEX outbox_archive_staged"},
 			{"conversationPeers", conversationPeersQuery, nil, "COVERING INDEX outbox_direct_peer"},
@@ -71,6 +72,63 @@ func TestIdleLookupPlans(t *testing.T) {
 			if scansInOrOut.MatchString(plan) {
 				t.Errorf("%s %s scans a table: %s", name, c.what, plan)
 			}
+		}
+	}
+}
+
+// A device thread's controls are the rows device_thread_links names for its
+// peer: native ones by sender or recipient, imported ones by the peer their
+// history names, and no chat's.
+func TestLegacyControlsMatchThreadLinks(t *testing.T) {
+	s := idleStores(t)["fresh"]
+	for _, q := range []string{
+		`INSERT INTO inbox(id,sender,ts,kind,body,received_at,state,sub,ref_id,ref_fp,conv) VALUES
+			('in-native','peer/x',1,'message','b',1,'','reaction','m','f',NULL),('in-other','peer/y',1,'message','b',1,'','reaction','m','f',NULL),
+			('in-imported','me/phone',1,'message','b',1,'','status','m','f',NULL),('in-moved','peer/x',1,'message','b',1,'','status','m','f',NULL),
+			('in-chat','peer/x',1,'message','b',1,'','reaction','m','f','C'),('in-plain','peer/x',1,'message','b',1,'',NULL,NULL,NULL,NULL)`,
+		`INSERT INTO outbox(id,recipient,body,envelope,state,created_at,sub,ref_id,ref_fp,conv) VALUES
+			('out-native','peer/x','b','{}','delivered',1,'revision','m','f',NULL),('out-other','peer/y','b','{}','delivered',1,'revision','m','f',NULL),
+			('out-imported','me/phone','b','{}','delivered',1,'status','m','f',NULL),('out-moved','peer/x','b','{}','delivered',1,'status','m','f',NULL),
+			('out-chat','peer/x','b','{}','delivered',1,'revision','m','f','C'),('out-plain','peer/x','b','{}','delivered',1,NULL,NULL,NULL,NULL)`,
+		`INSERT INTO device_history_rows(storage,id,recipient,recipient_fp,peer,direction,author_fp,hash,reply_to,at) VALUES
+			('in','in-imported','','','peer/x','in','','','',1),('in','in-moved','','','peer/y','in','','','',1),
+			('out','out-imported','','','peer/x','out','','','',1),('out','out-moved','','','peer/y','out','','','',1),
+			('in','out-other','','','peer/x','in','','','',1)`,
+	} {
+		if _, err := s.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for peer, want := range map[string]string{
+		"peer/x": "[in-imported in-native out-imported out-native]", "peer/y": "[in-moved in-other out-moved out-other]", "me/phone": "[]",
+	} {
+		rows, err := legacyControlsIn(s.db, peer, "self", "fp")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got, linked []string
+		for _, r := range rows {
+			got = append(got, r.id)
+			if (r.isOut) != strings.HasPrefix(r.id, "out") || r.isOut && (r.author != "self" || r.authorFP != "fp") {
+				t.Errorf("%s: %+v", peer, r)
+			}
+		}
+		links, err := s.db.Query(`SELECT l.id FROM device_thread_links l WHERE l.peer=? AND l.id NOT LIKE '%plain'`, peer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for links.Next() {
+			var id string
+			if err := links.Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			linked = append(linked, id)
+		}
+		links.Close()
+		slices.Sort(got)
+		slices.Sort(linked)
+		if fmt.Sprint(got) != want || fmt.Sprint(linked) != want {
+			t.Errorf("%s: controls %v, thread links %v, want %s", peer, got, linked, want)
 		}
 	}
 }

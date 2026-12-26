@@ -9,6 +9,8 @@ This record starts with v0.8.1; earlier releases remain on the
 - The background service does far less work while idle. Its regular check for
   waiting work reread much of a long message history each time; now it reads
   only what is waiting.
+- Opening the app and refreshing long chats read about half as much stored
+  history as before.
 - Every message shows its time, and yours their checkmark, all the time. The
   sender's picture stays in view while you read through their messages.
 - Point at a message and one small button shows on its corner. It opens a few

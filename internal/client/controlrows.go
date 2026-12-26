@@ -59,12 +59,18 @@ func scanControls(rows *sql.Rows) ([]controlRow, error) {
 	return out, rows.Err()
 }
 
+// legacyControlsQuery starts from the few rows that refer to another
+// (inbox_ref, outbox_ref) and names each one's peer as device_thread_links
+// does. Through that view it read every row of the thread. The outbox side
+// names its index: SQLite otherwise reads every direct row, envelopes included.
+const legacyControlsQuery = `SELECT i.id, i.id, 0, i.sub, i.sender, coalesce(i.verified_by, i.claimed_fp, ''), i.ref_id, i.ref_fp, i.body, coalesce(i.received_ms, i.received_at * 1000), coalesce(i.pid, ''), coalesce(i.agent_id, ''), coalesce(i.origin, ''), coalesce(i.human,'')
+		  FROM inbox i LEFT JOIN device_history_rows h ON h.storage='in' AND h.id=i.id WHERE i.conv IS NULL AND i.ref_id IS NOT NULL AND coalesce(h.peer, i.sender)=?
+		UNION ALL SELECT o.id, o.id, 1, o.sub, ?, ?, o.ref_id, o.ref_fp, o.body, coalesce(o.created_ms, o.created_at * 1000), coalesce(o.pid, ''), coalesce(o.agent_id, ''), coalesce(o.origin, ''), coalesce(o.human,'')
+		  FROM outbox o INDEXED BY outbox_ref LEFT JOIN device_history_rows h ON h.storage='out' AND h.id=o.id WHERE o.conv IS NULL AND o.ref_id IS NOT NULL AND coalesce(h.peer, o.recipient)=?`
+
 // legacyControlsIn loads the controls of the device thread with peer from q.
 func legacyControlsIn(q dbq, peer, self, selfFP string) ([]controlRow, error) {
-	rows, err := q.Query(`SELECT id, id, 0, sub, sender, coalesce(verified_by, claimed_fp, ''), ref_id, ref_fp, body, coalesce(received_ms, received_at * 1000), coalesce(pid, ''), coalesce(agent_id, ''), coalesce(origin, ''), coalesce(human,'')
-		  FROM inbox WHERE conv IS NULL AND ref_id IS NOT NULL AND id IN (SELECT id FROM device_thread_links WHERE peer=? AND storage='in')
-		UNION ALL SELECT id, id, 1, sub, ?, ?, ref_id, ref_fp, body, coalesce(created_ms, created_at * 1000), coalesce(pid, ''), coalesce(agent_id, ''), coalesce(origin, ''), coalesce(human,'')
-		  FROM outbox WHERE conv IS NULL AND ref_id IS NOT NULL AND id IN (SELECT id FROM device_thread_links WHERE peer=? AND storage='out')`, peer, self, selfFP, peer)
+	rows, err := q.Query(legacyControlsQuery, peer, self, selfFP, peer)
 	if err != nil {
 		return nil, err
 	}
