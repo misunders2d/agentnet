@@ -622,7 +622,7 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
                   </div>
                 : <MessageView key={it.key} m={it.m} inRun={!it.events && !ev(it.m)} targets={it.events} ctx={ctx} all={messages} first={it.first} last={it.last} status={it.status} compact={it.compact} onJump={jump} tabStop={it.key === keyboardID} onEntryFocus={entryFocus} formatTime={formatTime}
                     selecting={!!selected} selected={!!selected?.includes(it.m.id)} onSelect={onSelect} onMove={onMove} />;
-            return "run" in row ? <MessageRun key={row.key} m={row.run[0].m} ctx={ctx} selecting={!!selected}>{row.run.map(show)}</MessageRun> : show(row);
+            return "run" in row ? <MessageRun key={row.key} m={row.run[0].m} lastID={row.run[row.run.length - 1].key} ctx={ctx} selecting={!!selected}>{row.run.map(show)}</MessageRun> : show(row);
           })}
           </PictureLayout.Provider>
           {hasLater && <button type="button" onClick={later} className="mx-auto min-h-11 px-4 text-sm font-semibold underline">Later messages</button>}

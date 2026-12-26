@@ -101,13 +101,14 @@ export function Toolbar({ m, ctx, can, acts, menuOpen, onMenuOpen, title, onMore
     <div className="pointer-events-none absolute inset-y-0 -bottom-1 left-[calc(100%-8px)] z-10 flex w-11 flex-col justify-end fine-only:w-8">
       <div ref={bar} data-part="message-tools" data-open={open || undefined}
         onPointerEnter={e => { if (e.pointerType !== "touch") show(); }} onFocus={show}
+        onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget) && !e.currentTarget.querySelector("[data-popup-open]") && !e.currentTarget.matches(":hover")) setOpen(false); }}
         onPointerLeave={e => { if (!e.currentTarget.querySelector("[data-popup-open]") && !e.currentTarget.contains(e.currentTarget.ownerDocument.activeElement)) setOpen(false); }}
         className={"pointer-events-auto sticky bottom-2 flex w-max items-center rounded-full bg-surface stroke opacity-0 shadow-pop-sm transition-opacity duration-150 group-hover/msg:opacity-100 group-has-[:focus-visible]/msg:opacity-100 has-[[data-popup-open]]:opacity-100" + (open && back ? " self-end" : "")}>
         {can.react && (
           <ReactPopover m={m} ctx={ctx} wide all onDone={() => setOpen(false)}
             trigger={<button type="button" aria-label="React" title="All emoji" className={btn + (open && back ? " order-last" : "")}><IconMoodSmile size={18} /></button>} />
         )}
-        {open && can.react && quickReactions().slice(0, 3).map(e => <button key={e} type="button" aria-label={"React " + e} aria-pressed={mine.includes(e)} onClick={() => { react(e, mine.includes(e)); setOpen(false); }}
+        {open && can.react && quickReactions().slice(0, 3).map(e => <button key={e} type="button" tabIndex={-1} aria-label={"React " + e} aria-pressed={mine.includes(e)} onClick={() => { react(e, mine.includes(e)); setOpen(false); }}
           className={btn + (mine.includes(e) ? " [box-shadow:inset_0_0_0_1.5px_var(--an-agent-ink)]" : "")}><span className="text-[18px] leading-none">{e}</span></button>)}
         {can.reply && (open || !can.react) && <button type="button" aria-label="Reply" title="Reply" onClick={() => answer()} className={btn}><IconArrowBackUp size={18} /></button>}
         {(open || !row || menuOpen) && <Menu.Root modal={false} open={menuOpen} onOpenChange={(open, details) => {

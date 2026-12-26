@@ -784,17 +784,20 @@ function CollectiveMention({ href, name, ctx }: { href: string; name: string; ct
  *  as long as any of them is, as Telegram Desktop's (history_inner_widget.cpp
  *  enumerateUserpics): at the top in a wide window, at the bottom otherwise.
  *  It stops at the last bubble: reactions under it are other people's. */
-export function MessageRun({ m, ctx, selecting, children }: { m: AnyMsg; ctx: Ctx; selecting?: boolean; children: ReactNode }) {
+const tails = new WeakMap<Element, HTMLElement>(); // the last message's tail -> its run's face column
+let tailSizes: ResizeObserver | undefined; // one for every run: a long chat has hundreds
+export function MessageRun({ m, lastID, ctx, selecting, children }: { m: AnyMsg; lastID: string; ctx: Ctx; selecting?: boolean; children: ReactNode }) {
   const wide = useWide(), who = whoWrote(m, ctx);
   const run = useRef<HTMLDivElement>(null), column = useRef<HTMLSpanElement>(null);
   const shown = wide || !who.mine;
   useLayoutEffect(() => {
     const tail = shown && run.current?.querySelector<HTMLElement>(":scope > :last-child [data-part=message-tail]");
-    if (!tail) return;
-    const sized = new ResizeObserver(([entry]) => { if (column.current) column.current.style.bottom = entry.contentRect.height + "px"; });
-    sized.observe(tail);
-    return () => sized.disconnect();
-  });
+    if (!tail || !column.current) return;
+    tailSizes ||= new ResizeObserver(all => { for (const { target, contentRect } of all) { const face = tails.get(target); if (face) face.style.bottom = contentRect.height + "px"; } });
+    tails.set(tail, column.current);
+    tailSizes.observe(tail);
+    return () => { tailSizes!.unobserve(tail); tails.delete(tail); };
+  }, [shown, lastID]);
   return (
     <div ref={run} data-part="message-run" className="relative flex flex-col">
       {shown && <span ref={column} className={"pointer-events-none absolute top-3.5 bottom-0 flex flex-col " + (wide ? "" : "justify-end ") + (selecting ? "left-16 sm:left-[4.25rem]" : "left-3 sm:left-4")}>
