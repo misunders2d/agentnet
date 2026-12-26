@@ -1,7 +1,7 @@
 // Shared scheduled-message UI. Entries supply their existing draft/host binding;
 // this never invokes ordinary Send, switches workspaces or installs a timer.
-import {captureSchedule,clearScheduledDraft,localScheduleTime,scheduleDue,scheduleEdit,scheduleNote,scheduleReason,scheduleRefused,scheduleStanding,scheduleSummary,scheduleTopic,scheduleWaiting,submitSchedule} from './schedule-model.mjs';
-import {scheduleSaves} from './schedule-saves.mjs';
+import {captureSchedule,clearScheduledDraft,localScheduleTime,scheduleDue,scheduleEdit,scheduleNote,scheduleReason,scheduleRefused,scheduleSaveNote,scheduleStanding,scheduleSummary,scheduleTopic,scheduleWaiting,submitSchedule} from './schedule-model.mjs';
+import {scheduleSaveIDs,scheduleSaves} from './schedule-saves.mjs';
 import {collectivePlain} from './collective-mentions.mjs';
 
 const states=Object.freeze({pending:'Pending',dispatching:'Preparing to send',sent:'Queued to send',cancelled:'Cancelled',needs_review:'Needs review'});
@@ -64,6 +64,7 @@ export function mountSchedule({root,host,owner,context,capture,getDraft,setDraft
       return host.api('/api/schedule/create',payload);
     },
     cancelSchedule:(id,rev)=>host.api('/api/schedule/cancel',{id,rev}),
+    schedule:id=>host.api('/api/schedules?'+new URLSearchParams({id})),
   };
   function changed(){
     if(!active())return;
@@ -167,7 +168,7 @@ export function mountSchedule({root,host,owner,context,capture,getDraft,setDraft
       await submitSchedule(api,attempt);ledger.settle(chat,attempt.payload.id,'confirmed');
       if(viewing(version)){await openList();if(viewing())notice='Scheduled. It has not been sent yet.';}
     }catch(error){
-      const refused=scheduleRefused(error);ledger.settle(chat,attempt.payload.id,refused?'refused':'uncertain',refused?'Save refused. Your draft is kept. Review the chat, audience, time and attachments before a changed save.':'Save not confirmed. Retry this original same-ID save; it may already be scheduled.');
+      const refused=scheduleRefused(error);ledger.settle(chat,attempt.payload.id,refused?'refused':'uncertain',scheduleSaveNote(error));
     }finally{busy=false;if(viewing())paint();else update(false);}
   }
   function start(){
@@ -180,10 +181,10 @@ export function mountSchedule({root,host,owner,context,capture,getDraft,setDraft
     if(!viewing()||busy||s.status==='saving')return;
     const chat=conv,version=epoch;busy=true;found=null;paint();
     try{
-      const row=await host.api('/api/schedules?'+new URLSearchParams({id:s.id}));
-      if(row.id!==s.id||row.conv!==chat)throw Error('Different saved state.');
-      ledger.settle(chat,s.id,'uncertain',s.attempt?'Saved state found; confirm with same-ID save. The lookup alone cannot verify attachment contents and does not clear your draft.':'Saved state found. Compare it with your draft before explicitly finishing this review. Your draft is kept.');
-      if(viewing(version))found=row;
+      const ids=scheduleSaveIDs(s),rows=(await Promise.all(ids.map(id=>api.schedule(id).catch(()=>null)))).filter(Boolean);
+      if(!rows.length||rows.some(row=>!ids.includes(row.id)||row.conv!==chat))throw Error('Different saved state.');
+      ledger.settle(chat,s.id,'uncertain',rows.length<ids.length?'Found '+rows.length+' of '+ids.length+' copies, one for each agent. The others could not be confirmed. Your draft is kept.':s.attempt?'Saved state found; confirm with same-ID save. The lookup alone cannot verify attachment contents and does not clear your draft.':'Saved state found. Compare it with your draft before explicitly finishing this review. Your draft is kept.');
+      if(viewing(version))found={id:s.id,rows};
     }catch{ledger.settle(chat,s.id,'uncertain','Saved state could not be confirmed. It may still be saved by an earlier request. This original intent is kept; no new ID was allocated.');}
     finally{busy=false;if(viewing())paint();else update(false);}
   }
@@ -231,8 +232,10 @@ export function mountSchedule({root,host,owner,context,capture,getDraft,setDraft
       box.append(button('Forget…',()=>{forgetting=true;paint();},busy||s.status==='saving'));
     }
     if(found?.id===s.id&&!s.attempt){
-      box.append(para(shown(found.body)),para(new Date(found.due).toLocaleString()+' · '+(states[found.state]||'Unavailable')));
-      for(const f of found.files||[])box.append(para(f.name+' · '+f.size+' bytes'));
+      for(const row of found.rows){
+        box.append(para(shown(row.body)),...(row.ask_pid?[para(asks([row.ask_pid],conv))]:[]),para(new Date(row.due).toLocaleString()+' · '+statusOf(row)));
+        for(const f of row.files||[])box.append(para(f.name+' · '+f.size+' bytes'));
+      }
       box.append(para('Compare this saved state with your draft. Attachment names and sizes do not prove identical contents.'),button('Keep draft and finish review',()=>{ledger.forget(conv,s.id);found=null;void openList();},busy));
     }
     if(forgetting)box.append(para('It may already be scheduled. Check Scheduled messages before saving again.'),button('Forget unconfirmed save',()=>{ledger.forget(conv,s.id);forgetting=false;found=null;void openCreate();},busy||s.status==='saving'));

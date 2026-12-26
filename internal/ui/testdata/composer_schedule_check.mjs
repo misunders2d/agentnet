@@ -44,9 +44,9 @@ assert(scheduleReason({...eligible,ordinary:false}));assert(scheduleReason({...e
  assert.equal(two.payload,a);assert.equal(a.id,id);assert.notEqual(b.id,id);assert.deepEqual([a.ask_pid,b.ask_pid],['p1','p2']);assert.equal(a.kind,'question');assert(a.send_group&&a.send_group===b.send_group);assert.equal(a.topic,fresh.topic);assert.notEqual(a.topic,'old');assert.equal(b.topic,a.topic);
  const alone=captureSchedule(id,'conv','ask one',attempt.draft,attempt.payload.due,'UTC',attempt.payload.audience,['p1'],newID);assert.equal(alone.payloads.length,1);assert(!('send_group' in alone.payload));assert(!('ask_pid' in attempt.payload));
  const sent=[],cancelled=[];let refuse=true,lost=false;
- const api={stage:async()=>'s'+sent.length,discard:async()=>{},createSchedule:async p=>{sent.push(p);if(refuse&&p.id===b.id)throw Error('The scheduled message is unavailable or could not be saved.');return {id:p.id,rev:3,state:'pending'};},cancelSchedule:async(...x)=>{if(lost)throw Error('offline');cancelled.push(x);}};
+ const api={stage:async()=>'s'+sent.length,discard:async()=>{},createSchedule:async p=>{sent.push(p);if(refuse&&p.id===b.id)throw Error('The scheduled message is unavailable or could not be saved.');return {id:p.id,rev:3,state:'pending'};},cancelSchedule:async(...x)=>{if(lost)throw Error('offline');cancelled.push(x);return {id:x[0],rev:4,state:'cancelled'};},schedule:async id=>({id,rev:3,state:'pending'})};
  await assert.rejects(submitSchedule(api,two),e=>model.scheduleRefused(e));assert.deepEqual(cancelled,[[id,3]],'the copy already saved is taken back');
- lost=true;await assert.rejects(submitSchedule(api,two),e=>!model.scheduleRefused(e));
+ lost=true;await assert.rejects(submitSchedule(api,two),e=>!model.scheduleRefused(e)&&/may still be sent/.test(model.scheduleSaveNote(e)));
  refuse=false;sent.length=0;assert.equal((await submitSchedule(api,two)).id,id);assert.deepEqual(sent.map(p=>p.id),[id,b.id]);assert.notEqual(sent[0].files[0],sent[1].files[0],'each copy has its own files');
  await assert.rejects(submitSchedule({...api,createSchedule:async p=>({id:p.id,state:'cancelled'})},alone),e=>model.scheduleRefused(e));
  // Afterwards the composer is back where it was, not in a topic that does not exist yet.

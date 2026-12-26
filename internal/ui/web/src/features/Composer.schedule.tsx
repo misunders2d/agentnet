@@ -8,13 +8,13 @@ import type { T } from "../api";
 import { useAgentNames, useApp } from "../context";
 import { useRetainedText } from "../retained-text";
 import { useStore, type Draft } from "../store";
-import type { ScheduleSave } from "../schedule-saves";
+import { scheduleSaveIDs, type ScheduleSave } from "../schedule-saves";
 import { agentName, dueText, participants, plain } from "../model";
 import { Button } from "../ui/Button";
 import { Sheet } from "../ui/Sheet";
 import { Empty, SearchBox, chatName, foldLine, rowMeta, rowText, rowTitle, searchInput } from "./Outbox.parts";
 import { sendID } from "../optimistic.mjs";
-import { captureSchedule, localScheduleTime, scheduleDue, scheduleEdit, scheduleHeld, scheduleNote, scheduleRefused, scheduleStanding, scheduleSummary, scheduleTopic, scheduleWaiting, sameSchedule, submitSchedule, type ScheduleAttempt } from "./Composer.schedule-model";
+import { captureSchedule, localScheduleTime, scheduleDue, scheduleEdit, scheduleHeld, scheduleNote, scheduleRefused, scheduleSaveNote, scheduleStanding, scheduleSummary, scheduleTopic, scheduleWaiting, sameSchedule, submitSchedule, type ScheduleAttempt } from "./Composer.schedule-model";
 
 export type SchedulePane = "create" | "list" | null;
 type Snapshot = {draft: Draft; body: string; asks?: string[]}; // asks: the tagged agents
@@ -43,7 +43,7 @@ export function ScheduleDialogs({pane,onPane:setPane,conv,dm,capture,reason,page
   const [audience,setAudience] = useState<T.ScheduledAudience | null>(null);
   const slot=useStore(store,s=>s.scheduleSaves[conv]);
   const blocked=!!slot && slot.status!=="refused";
-  const [notice,setNotice] = useState(""), [found,setFound] = useState<T.ScheduledSend | null>(null), [forgetting,setForgetting] = useState(false);
+  const [notice,setNotice] = useState(""), [found,setFound] = useState<{id:string;rows:T.ScheduledSend[]} | null>(null), [forgetting,setForgetting] = useState(false);
   const [rows,setRows] = useState<T.ScheduledSend[]>([]), [selected,setSelected] = useState<T.ScheduledSend | null>(null);
   const [historyOpen,setHistoryOpen] = useState(false);
   const [editOrder,setEditOrder] = useState<string[]>([]);
@@ -119,7 +119,7 @@ export function ScheduleDialogs({pane,onPane:setPane,conv,dm,capture,reason,page
       if(mounted.current&&store.isActive()){onPane(null);if(store.get().overview?.directory?.current===false)store.toast("Saved only on this device. Go online so the server can send it on time.");else store.toast("Scheduled for "+dueText(attempt.payload.due)+" · Outbox → Scheduled", "ok");}
     } catch (error) {
       const refused=scheduleRefused(error);
-      store.settleScheduleSave(conv,attempt.payload.id!,refused?"refused":"uncertain",refused?"Save refused. Your draft is kept. Review the chat, audience, time and attachments before a changed save.":"Save not confirmed. Retry this original same-ID save; it may already be scheduled.");
+      store.settleScheduleSave(conv,attempt.payload.id!,refused?"refused":"uncertain",scheduleSaveNote(error));
     } finally { busyRef.current=false;setBusy(false); }
   }
   function start() {
@@ -130,10 +130,10 @@ export function ScheduleDialogs({pane,onPane:setPane,conv,dm,capture,reason,page
   async function lookup(p: ScheduleSave) {
     if(busyRef.current)return;busyRef.current=true;setBusy(true);setFound(null);
     try {
-      const row=await store.api.schedule(p.id);
-      if(row.id!==p.id || row.conv!==conv)throw Error("Saved state did not match this chat.");
-      store.settleScheduleSave(conv,p.id,"uncertain",p.attempt?"Saved state found; confirm with same-ID save. The lookup alone cannot verify attachment contents and does not clear your draft.":"Saved state found. Compare it with your draft before explicitly finishing this review. Your draft is kept.");
-      if(mounted.current&&store.isActive())setFound(row);
+      const ids=scheduleSaveIDs(p),rows=(await Promise.all(ids.map(id=>store.api.schedule(id).catch(()=>null)))).filter(row=>row!==null);
+      if(!rows.length||rows.some(row=>!ids.includes(row.id)||row.conv!==conv))throw Error("Saved state did not match this chat.");
+      store.settleScheduleSave(conv,p.id,"uncertain",rows.length<ids.length?"Found "+rows.length+" of "+ids.length+" copies, one for each agent. The others could not be confirmed. Your draft is kept.":p.attempt?"Saved state found; confirm with same-ID save. The lookup alone cannot verify attachment contents and does not clear your draft.":"Saved state found. Compare it with your draft before explicitly finishing this review. Your draft is kept.");
+      if(mounted.current&&store.isActive())setFound({id:p.id,rows});
     } catch {store.settleScheduleSave(conv,p.id,"uncertain","Saved state could not be confirmed. It may still be saved by an earlier request. This original intent is kept; no new ID was allocated.");}
     finally {busyRef.current=false;setBusy(false);}
   }
@@ -297,7 +297,7 @@ export function ScheduleDialogs({pane,onPane:setPane,conv,dm,capture,reason,page
         <Button size="sm" variant="ghost" disabled={busy||slot.status==="saving"} onClick={()=>void lookup(slot)}>Check saved state</Button>
         <Button size="sm" variant="ghost" disabled={busy||slot.status==="saving"} onClick={()=>setForgetting(true)}>Forget…</Button>
       </div>
-      {found?.id===slot.id&&!slot.attempt&&<div className="mt-3 rounded-xl bg-surface p-3"><p className="whitespace-pre-wrap break-words">{shownBody(found.body)}</p><p>{new Date(found.due).toLocaleString()} · {found.timezone} · {states[found.state] || "Unavailable"}</p>{found.files?.map((f,i)=><p key={i}>{f.name} · {f.size} bytes</p>)}<p>Compare this saved state with your draft. Attachment names and sizes do not prove identical contents.</p><Button size="sm" disabled={busy} onClick={()=>{store.forgetScheduleSave(conv,slot.id);setFound(null);onPane("list");setNotice("Saved-state review finished. Your draft is kept; compare it before saving another schedule.");}}>Keep draft and finish review</Button></div>}
+      {found?.id===slot.id&&!slot.attempt&&<div className="mt-3 rounded-xl bg-surface p-3">{found.rows.map(row=><div key={row.id} className="mb-3"><p className="whitespace-pre-wrap break-words">{shownBody(row.body)}</p>{row.ask_pid&&<p>{"Asks "+agentText(row.ask_pid)}</p>}<p>{new Date(row.due).toLocaleString()} · {row.timezone} · {scheduleStanding(row).label || states[row.state] || "Unavailable"}</p>{row.files?.map((f,i)=><p key={i}>{f.name} · {f.size} bytes</p>)}</div>)}<p>Compare this saved state with your draft. Attachment names and sizes do not prove identical contents.</p><Button size="sm" disabled={busy} onClick={()=>{store.forgetScheduleSave(conv,slot.id);setFound(null);onPane("list");setNotice("Saved-state review finished. Your draft is kept; compare it before saving another schedule.");}}>Keep draft and finish review</Button></div>}
       {forgetting&&<div className="mt-3"><p>It may already be scheduled. Check Scheduled messages before saving again.</p><Button size="sm" variant="danger" disabled={busy||slot.status==="saving"} onClick={()=>{store.forgetScheduleSave(conv,slot.id);setForgetting(false);setFound(null);}}>Forget unconfirmed save</Button></div>}
     </div>}
     {pane==="list" && <div className={page?"":"pt-3"}>

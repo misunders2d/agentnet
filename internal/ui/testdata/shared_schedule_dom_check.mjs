@@ -49,7 +49,7 @@ function fixture(options={}){
   if(url.pathname==='/api/schedule/audience')return options.audience?options.audience():structuredClone(audience);
   if(url.pathname==='/api/upload/discard'){discards.push(body.ids);for(const h of body.ids)handles.delete(h);return{};}
   if(url.pathname==='/api/schedules'){
-   if(url.searchParams.has('id')){if(lookup404)throw Error('404 PRIVATE');const row=rows.get(url.searchParams.get('id'));if(!row)throw Error('404');return structuredClone(row);}
+   if(url.searchParams.has('id')){if(lookup404)throw Error('404 PRIVATE');const row=rows.get(url.searchParams.get('id'));if(!row)throw Error('404');options.look?.(row);return structuredClone(row);}
    return options.list?options.list():structuredClone([...rows.values()]);
   }
   if(url.pathname==='/api/schedule/create'){
@@ -64,7 +64,7 @@ function fixture(options={}){
    const row=rows.get(body.id);assert(row);assert.equal(body.rev,row.rev);
    if(conflict){conflict=false;row.rev++;throw Error('PRIVATE remote revision');}
    if(url.pathname.endsWith('/edit'))Object.assign(row,body);
-   else if(url.pathname.endsWith('/cancel'))row.state='cancelled';else Object.assign(row,{state:'sent',detail:''}); // a sent row's detail is the host's words
+   else if(url.pathname.endsWith('/cancel')){row.state='cancelled';options.cancel?.(row);}else Object.assign(row,{state:'sent',detail:''}); // a sent row's detail is the host's words
    row.rev++;return structuredClone(row);
   }
   throw Error('UNAUTHORIZED ROUTE '+path);
@@ -334,6 +334,29 @@ try{
   const listed=words(box.root);assert(listed.includes('Asks Agent C.')&&listed.includes('@Casey boxes left?')&&!listed.includes('agentnet:'),'the Outbox names the agent and reads tags as names');box.stop();checks++;
   const rows=new Map(),half=fixture({asks,rows,create:async b=>{if(b.ask_pid===asks[1])throw Object.assign(Error('changed'),{code:'scheduled_audience'});const r={...b,rev:1,state:'pending',files:[]};rows.set(b.id,r);return r;}});draft(half);
   await half.click('Schedule message');await half.click('Save schedule');assert.deepEqual([...rows.values()].map(r=>r.state),['cancelled'],'the copy already saved is taken back');assert.equal(half.clears.length,0,'the draft stays');half.stop();checks++;
+  // A copy the server has not let go of can still be sent: the save stays open until it has.
+  {
+   const refuse=(rows)=>async b=>{if(b.ask_pid===asks[1])throw Object.assign(Error('changed'),{code:'scheduled_audience'});if(!rows.has(b.id))rows.set(b.id,{...b,rev:1,state:'pending',files:[]});return structuredClone(rows.get(b.id));};
+   const timer=globalThis.setTimeout;globalThis.setTimeout=f=>setImmediate(f);
+   try{
+    const kept=new Map(),slow=fixture({asks,rows:kept,create:refuse(kept),cancel:row=>{row.sync='cancelling';}});draft(slow);
+    await slow.click('Schedule message');await slow.click('Save schedule');for(let i=0;i<30;i++)await tick();
+    assert.deepEqual([...kept.values()].map(r=>r.sync),['cancelling']);assert(words(slow.root).includes('may still be sent')&&!words(slow.root).includes('Save refused'),words(slow.root));assert(slow.button('Retry same save'));
+    for(const row of kept.values())delete row.sync;
+    await slow.click('Retry same save');for(let i=0;i<30;i++)await tick();
+    assert(words(slow.root).includes('Save refused'));assert.equal(kept.size,1,'a retry makes no other copy');assert.equal(slow.clears.length,0);slow.stop();checks++;
+    let looks=0;const soon=new Map(),quick=fixture({asks,rows:soon,create:refuse(soon),cancel:row=>{row.sync='cancelling';},look:row=>{if(row.sync&&++looks>1)delete row.sync;}});draft(quick);
+    await quick.click('Schedule message');await quick.click('Save schedule');for(let i=0;i<30;i++)await tick();assert(words(quick.root).includes('Save refused'),'refused once the server has let go');quick.stop();checks++;
+   }finally{globalThis.setTimeout=timer;}
+  }
+  // After a reload each agent's copy is looked for, not only the first.
+  {
+   const kept=new Map(),id='dom-many-'+serial,lost=fixture({id,asks,rows:kept,create:async b=>{if(b.ask_pid===asks[1])throw Error('lost PRIVATE response');const r={...b,rev:1,state:'pending',files:[]};kept.set(b.id,r);return r;}});draft(lost);
+   await lost.click('Schedule message');await lost.click('Save schedule');const sent=lost.calls.filter(c=>c.path==='/api/schedule/create').map(c=>c.body);assert.equal(sent.length,2);lost.stop();
+   const again=fixture({id,rows:kept});await again.click('Schedule message');await again.click('Check saved state');assert(words(again.root).includes('Found 1 of 2 copies'));
+   kept.set(sent[1].id,{...sent[1],rev:1,state:'pending',files:[]});await again.click('Check saved state');
+   assert(words(again.root).includes('Asks Agent C.')&&words(again.root).includes('Asks Agent D.'),words(again.root));assert.equal(count(again,'/api/schedule/create'),0);again.stop();checks++;
+  }
  }
  // Partial stage failure and a view change during staging never POST a schedule.
  {

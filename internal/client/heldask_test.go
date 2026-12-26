@@ -56,6 +56,11 @@ func TestHeldAskIsSentWithItsDeviceOff(t *testing.T) {
 		t.Run("direct chat "+kind, func(t *testing.T) {
 			stub := installAgentStub(t)
 			w, conv, stop := heldWorld(t)
+			// Bob knows alice's key from her first message; only then can he allow her tasks.
+			eventually(t, "bob to have the first message", func() bool {
+				_, n := convMsg(t, w.bob, conv, func(m ConvMessage) bool { return m.Body == "hello" })
+				return n == 1
+			})
 			stubAgent(t, stub, w.bob)
 			heldAskOff(t, stub, w, conv, kind, participate(t, w, conv, nil, []string{w.alice.Self().Fingerprint()}), stop)
 		})

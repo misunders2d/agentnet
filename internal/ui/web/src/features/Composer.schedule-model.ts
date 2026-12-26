@@ -56,19 +56,30 @@ export function captureSchedule(id: string, conv: string, body: string, draft: D
 // Staging handles are single-use even when POST refuses or its response is lost.
 // Keep actual Files and restage them for every same-ID confirmation. Browser
 // hosts use in-process handles, as in the existing ordinary Composer send.
-export async function submitSchedule(api: Pick<Api,"stage"|"createSchedule"|"discard"> & Partial<Pick<Api,"cancelSchedule">>, attempt: ScheduleAttempt) {
-  const rows: T.ScheduledSend[] = [];
-  try { for (const payload of attempt.payloads || [attempt.payload]) rows.push(await submitOne(api,attempt,payload)); }
+export async function submitSchedule(api: Pick<Api,"stage"|"createSchedule"|"discard"> & Partial<Pick<Api,"cancelSchedule"|"schedule">>, attempt: ScheduleAttempt) {
+  const saved = copies.get(attempt) || new Set<string>(); copies.set(attempt,saved);
+  let first: T.ScheduledSend | undefined;
+  try { for (const payload of attempt.payloads || [attempt.payload]) { const row = await submitOne(api,attempt,payload); saved.add(row.id); first ||= row; } }
   catch (e) {
     // One agent's copy was refused: the others' are taken back, so a changed
-    // save starts clean. When that is not confirmed, neither is the save.
-    if (rows.length && scheduleRefused(e)) for (const row of rows) {
-      if (!api.cancelSchedule) throw Error("Some copies were saved.");
-      await api.cancelSchedule(row.id,row.rev).catch(() => { throw Error("Some copies were saved."); });
+    // save starts clean. Until each is really cancelled, the save is not refused.
+    if (saved.size && scheduleRefused(e)) {
+      const gone = await Promise.all([...saved].map(id => takeBack(api,id).catch(() => false)));
+      if (!gone.every(Boolean)) throw Object.assign(Error("Some copies were saved."),{code:"scheduled_partial"});
     }
     throw e;
   }
-  return rows[0]!;
+  return first!;
+}
+// The copies each attempt has saved, its earlier tries included.
+const copies = new WeakMap<ScheduleAttempt,Set<string>>();
+// A cancelled copy can still be sent until the server has let go of it.
+async function takeBack(api: Partial<Pick<Api,"cancelSchedule"|"schedule">>, id: string) {
+  if (!api.cancelSchedule || !api.schedule) return false;
+  let row = await api.schedule(id);
+  if (row.state !== "cancelled") row = await api.cancelSchedule(id,row.rev);
+  for (let i = 0; i < 10 && row.sync === "cancelling"; i++) { await new Promise(done => setTimeout(done,300)); row = await api.schedule(id); }
+  return row.state === "cancelled" && row.sync !== "cancelling";
 }
 async function submitOne(api: Pick<Api,"stage"|"createSchedule"|"discard">, attempt: ScheduleAttempt, payload: Readonly<T.ScheduleDraft>) {
   const staged: unknown[] = [];
@@ -120,6 +131,12 @@ export function scheduleRefused(error: unknown) {
     /^(The scheduled message (ID already names different content|changed; review it again|is unavailable or could not be saved)|The approved audience)/i.test(e?.message || "");
 }
 
+// What a save that did not succeed leaves the person with.
+export function scheduleSaveNote(error: unknown) {
+  if (scheduleRefused(error)) return "Save refused. Your draft is kept. Review the chat, audience, time and attachments before a changed save.";
+  if ((error as { code?: string })?.code === "scheduled_partial") return "Not every agent’s copy could be saved, and one already saved may still be sent. Check it in the Outbox, then retry this save or forget it. Your draft is kept.";
+  return "Save not confirmed. Retry this original same-ID save; it may already be scheduled.";
+}
 // Nothing changed since a refused save: the same one would be refused again.
 export function sameSchedule(attempt: ScheduleAttempt | undefined, body: string, draft: Draft, asks: readonly string[], due: string, audience: T.ScheduledAudience | null) {
   return !!attempt && attempt.payload.body===body && attempt.draft.text===draft.text && sameTopic(attempt.draft,draft) && attempt.payload.reply_to===draft.replyTo && localScheduleTime(new Date(attempt.payload.due))===due &&

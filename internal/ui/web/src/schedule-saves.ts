@@ -4,7 +4,7 @@ import type { Host } from "./host";
 import { skin as brand } from "./skin/brand";
 import { savedStorage } from "./saved-storage";
 import type { ScheduleAttempt } from "./features/Composer.schedule-model";
-export interface ScheduleToken {id:string;conv:string;files:{name:string;size:number}[]}
+export interface ScheduleToken {id:string;conv:string;files:{name:string;size:number}[];more?:string[]} // more: the other agents' copies
 export interface ScheduleSave extends ScheduleToken {
   owner?:string; attempt?:ScheduleAttempt; status:"saving"|"uncertain"|"refused"|"confirmed"; durable:boolean; note?:string;
 }
@@ -12,6 +12,9 @@ type Shared = {handle?:string;slots:Map<string,ScheduleSave>;changed:(()=>void)|
 const holders = new WeakMap<Host,Shared>(), key = Symbol.for("agentnet.ui.scheduleSaves");
 const validID = (id:unknown) => typeof id === "string" && /^[a-f0-9]{32}$/.test(id);
 const validConv = (id:unknown) => typeof id === "string" && /^[a-f0-9]{64}$/.test(id);
+
+// Every ID the save may have made: a message to several agents has one for each.
+export const scheduleSaveIDs = (save:ScheduleToken) => [save.id,...(save.more||[])];
 
 export function scheduleSaves(host:Host, changed:()=>void) {
   const owner=brand.storage;
@@ -22,8 +25,8 @@ export function scheduleSaves(host:Host, changed:()=>void) {
       if(raw?.v!==1 || !raw.conv || typeof raw.conv!=="object" || Array.isArray(raw.conv))return out;
       for(const [conv,value] of Object.entries(raw.conv)) {
         const t=value as ScheduleToken;
-        if(!validConv(conv)||!t||t.conv!==conv||!validID(t.id)||Object.keys(t).some(k=>!["id","conv","files"].includes(k))||!Array.isArray(t.files)||t.files.length>8||t.files.some(f=>!f||typeof f.name!=="string"||!Number.isSafeInteger(f.size)||f.size<0||Object.keys(f).some(k=>!["name","size"].includes(k))))continue;
-        out[conv]={id:t.id,conv,files:t.files.map(f=>({name:f.name,size:f.size}))};
+        if(!validConv(conv)||!t||t.conv!==conv||!validID(t.id)||Object.keys(t).some(k=>!["id","conv","files","more"].includes(k))||t.more&&(!Array.isArray(t.more)||!t.more.every(validID))||!Array.isArray(t.files)||t.files.length>8||t.files.some(f=>!f||typeof f.name!=="string"||!Number.isSafeInteger(f.size)||f.size<0||Object.keys(f).some(k=>!["name","size"].includes(k))))continue;
+        out[conv]={id:t.id,conv,files:t.files.map(f=>({name:f.name,size:f.size})),...(t.more?.length?{more:t.more}:{})};
       }
       return out;
     }catch{return {};}
@@ -32,7 +35,7 @@ export function scheduleSaves(host:Host, changed:()=>void) {
     try {
       const all=tokens();
       if(remove){if(all[token.conv]?.id!==token.id)return true;delete all[token.conv];}
-      else all[token.conv]={id:token.id,conv:token.conv,files:token.files.map(f=>({name:f.name,size:f.size}))};
+      else all[token.conv]={id:token.id,conv:token.conv,files:token.files.map(f=>({name:f.name,size:f.size})),...(token.more?.length?{more:token.more}:{})};
       if(Object.keys(all).length)savedStorage().setItem(storageKey,JSON.stringify({v:1,conv:all}));else savedStorage().removeItem(storageKey);
       return true;
     }catch{return false;}
@@ -54,7 +57,8 @@ export function scheduleSaves(host:Host, changed:()=>void) {
       if(!validID(id)||!validConv(conv)||attempt.payload.conv!==conv)throw Error("Choose an exact chat and schedule ID.");
       const prior=ledger.slots.get(conv);
       if(prior && (prior.status==="saving" || prior.status==="confirmed" && prior.owner!==owner || prior.status==="uncertain" && (!prior.attempt || prior.id!==id || prior.attempt!==attempt)))throw Error("Resolve the original unconfirmed save before starting another schedule.");
-      const token={id,conv,files:attempt.files.map(f=>({name:f.name,size:f.size}))};
+      const more=(attempt.payloads||[]).slice(1).map(p=>p.id!);
+      const token={id,conv,files:attempt.files.map(f=>({name:f.name,size:f.size})),...(more.length?{more}:{})};
       const durable=persist(token);ledger.slots.set(conv,{...token,owner:prior?.attempt===attempt?prior.owner:owner,attempt,status:"saving",durable});notify();
     },
     settle(conv:string,id:string,status:ScheduleSave["status"],note?:string) {
