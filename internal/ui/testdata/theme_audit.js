@@ -92,23 +92,26 @@ window.audit = ({ touch = false } = {}) => {
   // drawn, so these look at the messages, not at what is visible.
   const log = root.querySelector('[data-part=timeline]')?.parentElement, pane = log?.getBoundingClientRect();
   if (log) {
-    const seen = el => { if (!el) return false; const r = el.getBoundingClientRect(); return r.width > 1 && r.height > 1 && r.top >= pane.top - 1 && r.bottom <= pane.bottom + 1 && css(el).visibility === 'visible' && fade(el) > .05; };
+    // Something drawn over it: a control or a floating button, not its own parts.
+    const covered = (el, r) => { const n = root.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2), row = el.closest('[data-part=message]'); return !!n && !n.contains(el) && !el.contains(n) && !!(n.closest('button,[data-part=message-tools]') && !(row && row.contains(n) && !n.closest('[data-part=message-tools]'))); };
+    const seen = el => { if (!el) return false; const r = el.getBoundingClientRect(); return r.width > 1 && r.height > 1 && r.top >= pane.top - 1 && r.bottom <= pane.bottom + 1 && css(el).visibility === 'visible' && fade(el) > .05 && !covered(el, r); };
     const rows = [...log.querySelectorAll('[data-part=message]')].filter(el => el.querySelector('[data-part=bubble]')), author = el => el.dataset.author || el.dataset.from;
     let run = [];
     const judge = () => {
-      const visible = run.filter(el => { const b = el.querySelector('[data-part=bubble]').getBoundingClientRect(); return Math.min(b.bottom, pane.bottom) - Math.max(b.top, pane.top) > 56; });
+      const visible = run.filter(el => { const b = el.querySelector('[data-part=bubble]').getBoundingClientRect(); return Math.min(b.bottom, pane.bottom) - Math.max(b.top, pane.top) > Math.min(56, b.height - 2); });
       if (visible.length && !(touch && run[0].dataset.from === 'me')) {
-        const box = run[0].closest('[data-part=message-run]') || run[0].parentElement, faces = [...run, ...(box.matches('[data-part=message-run]') ? [box] : [])].flatMap(el => [...el.querySelectorAll('[data-part=message-face],[data-part=message-name]')]);
+        const from = visible[0].getBoundingClientRect().top, to = visible[visible.length - 1].querySelector('[data-part=bubble]').getBoundingClientRect().bottom;
+        const beside = [...log.querySelectorAll('[data-part=message-face]')].filter(el => { const r = el.getBoundingClientRect(); return r.bottom > from && r.top < to; }), faces = [...run.flatMap(el => [...el.querySelectorAll('[data-part=message-name]')]), ...beside];
         if (!faces.some(seen)) add('message without its author', visible[0].querySelector('[data-part=bubble]'), 'not on screen', 'name or face');
       }
       for (const el of visible) {
         const bubble = el.querySelector('[data-part=bubble]'), b = bubble.getBoundingClientRect(); if (b.bottom > pane.bottom - 2) continue; // its end is further down
         if (![...bubble.querySelectorAll('time')].some(seen)) add('message without its time', bubble, 'not shown', 'time');
-        if (el.dataset.from === 'me' && !el.querySelector('[data-message-deleted]') && !seen(bubble.querySelector('[data-quote-skip] svg'))) add('own message without its mark', bubble, 'not shown', 'clock, check, checks or warning');
+        if (el.dataset.from === 'me' && !el.querySelector('[data-message-deleted]') && !seen(bubble.querySelector('[data-delivery] svg'))) add('own message without its mark', bubble, 'not shown', 'clock, check, checks or warning');
       }
       run = [];
     };
-    for (const el of rows) { if (run.length && author(run[0]) !== author(el)) judge(); run.push(el); }
+    for (const el of rows) { if (run.length && (author(run[0]) !== author(el) || el.querySelector('[data-part=message-name]'))) judge(); run.push(el); }
     if (run.length) judge();
   }
 

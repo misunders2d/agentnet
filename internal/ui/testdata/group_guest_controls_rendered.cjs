@@ -824,7 +824,7 @@ if(process.env.AGENTNET_REPLY_AGENT_TAG==='1'){
        const actions=row.getByRole('button',{name:/^(Message|More) actions$/});
        await actions.focus();await actions.press('Enter');
       }
-      else await row.hover();
+      else await openTools(row);
       await (width===390?page.getByRole('dialog'):row).getByRole('button',{name:'Reply',exact:true}).click({timeout:3000});
       return;
      }catch(e){
@@ -1042,7 +1042,7 @@ if(process.env.AGENTNET_ATTENTION_LABELS==='1'){
  try{
   const id=(180).toString(16).padStart(32,'0'),row=page.locator('[data-mid="'+id+'"]');await row.scrollIntoViewIfNeeded();let menu;const b=row.getByRole('button',{name:width===390?'Message actions':'More actions',exact:true});
   if(width===390){await b.focus();await b.press('Enter');menu=page.getByRole('dialog');}
-  else{await row.hover();await b.focus();await b.press('Enter');menu=page.getByRole('menu');}
+  else{await openTools(row);await b.focus();await b.press('Enter');menu=page.getByRole('menu');}
   const item=menu.getByRole(width===390?'button':'menuitem',{name:'Mark unread',exact:true});await item.focus();await item.press('Enter');await menu.waitFor({state:'hidden'});await settle(page);
   assert(await b.evaluate(e=>e===e.getRootNode().activeElement),'closing keyboard Mark unread returns to its exact trigger');
   const rows=page.locator('[data-mid]'),earlier=page.getByRole('button',{name:'Earlier messages',exact:true});
@@ -1232,7 +1232,7 @@ if(process.env.AGENTNET_EMOJI_LAYOUT==='1'){
   };
   const openReaction=async id=>{
    const m=row(id);await m.evaluate(e=>e.scrollIntoView({block:e.dataset.mid==='context'?'end':'center'}));await settle(page);
-   if(phone)await m.getByLabel('Add a reaction',{exact:true}).click();else{await m.hover();await m.getByLabel(/^(Add a reaction|React)$/).first().click();}
+   if(phone)await m.getByLabel('Add a reaction',{exact:true}).click();else{await openTools(m);return timed(m.getByRole('button',{name:'React',exact:true}));} // a mouse's button opens the whole picker
    return timed(page.getByRole('button',{name:'More reactions',exact:true}));
   };
   const openComposer=()=>timed(page.getByRole('button',{name:'Emoji',exact:true}));

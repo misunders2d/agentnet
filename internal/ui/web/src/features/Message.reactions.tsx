@@ -137,7 +137,7 @@ function AddReaction({ m, ctx, wide }: { m: AnyMsg; ctx: Ctx; wide: boolean }) {
   return (
     <ReactPopover m={m} ctx={ctx} wide={wide}
       trigger={<button type="button" aria-label="Add a reaction" title="Add a reaction" className="group/add inline-grid size-11 place-items-center">
-        <span className="grid size-8 place-items-center rounded-full border-[1.5px] border-dashed border-outline/50 text-text-2 group-hover/add:border-solid group-hover/add:bg-surface"><IconMoodPlus size={17} /></span>
+        <span className="grid size-8 place-items-center rounded-full border border-hairline bg-surface text-text-2 group-hover/add:bg-sunken"><IconMoodPlus size={17} /></span>
       </button>} />
   );
 }

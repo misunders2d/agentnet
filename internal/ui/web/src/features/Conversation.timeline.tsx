@@ -19,7 +19,7 @@ import type { T } from "../api";
 import { StopOwnRequest } from "./RequestResolution";
 import { useOwned } from "../owned";
 import { focusComposer } from "./Composer.focus";
-import { MessageRun, MessageView } from "./Message";
+import { MessageView, RunFace } from "./Message";
 import { PictureLayout } from "./Message.files";
 import { MessageRail, rowsWithin } from "./Conversation.rail";
 import { agentLabel, agentOf, ev, foldable, isRequest, isThreadMsg, threadAgentName, whoWrote, working, terminalStopLabel, type AnyMsg, type Ctx } from "./Message.model";
@@ -53,7 +53,6 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
   const { root } = useOwned();
   const box = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
-  const runKeys = useRef(new Map<string, string>());
   const foot = useRef<HTMLDivElement>(null);
   const initialFocus = useRef(focus);
   const [reserve, setReserve] = useState(0);
@@ -610,20 +609,22 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
             : items.length > 0 && start}
           {begin > 0 && visible[0]?.type !== "day" && groups[from] && <DayChip label={dayLabel(groups[from].m.at)} />}
           <PictureLayout.Provider value={layoutPicture}>
-          {runs(visible, runKeys.current).map(row => {
-            const show = (it: Item) =>
-            it.type === "day" ? <DayChip key={it.key} label={it.label} />
-              : it.type === "new" ? <NewLine key={it.key} />
-                : it.type === "gap" ? <div key={it.key} data-history-gap={it.index} className="py-3 text-center text-sm text-text-2">Loading messages…</div>
-                : it.targets ? <div key={it.key} data-send-group={isThreadMsg(it.m) ? undefined : it.m.send_group} className="mt-3 rounded-2xl border border-outline/20 py-2">
+          {/* One column of rows, and beside it each run's face over the rows it is for. */}
+          <div data-part="message-rows" className="grid grid-cols-[0_minmax(0,1fr)]">
+          {visible.map(it => <div key={it.key} className="col-start-2 min-w-0">{
+            it.type === "day" ? <DayChip label={it.label} />
+              : it.type === "new" ? <NewLine />
+                : it.type === "gap" ? <div data-history-gap={it.index} className="py-3 text-center text-sm text-text-2">Loading messages…</div>
+                : it.targets ? <div data-send-group={isThreadMsg(it.m) ? undefined : it.m.send_group} className="mt-3 rounded-2xl border border-outline/20 py-2">
                     <MessageView m={it.m} targets={it.targets} ctx={ctx} all={messages}
                       first={it.first} last={it.last} grouped onJump={jump} tabStop={it.key === keyboardID} onEntryFocus={entryFocus} formatTime={formatTime}
                       selecting={!!selected} selected={!!selected?.includes(it.m.id)} selectedIds={selected || undefined} onSelect={onSelect} onMove={onMove} />
                   </div>
-                : <MessageView key={it.key} m={it.m} inRun={!it.events && !ev(it.m)} targets={it.events} ctx={ctx} all={messages} first={it.first} last={it.last} status={it.status} compact={it.compact} onJump={jump} tabStop={it.key === keyboardID} onEntryFocus={entryFocus} formatTime={formatTime}
-                    selecting={!!selected} selected={!!selected?.includes(it.m.id)} onSelect={onSelect} onMove={onMove} />;
-            return "run" in row ? <MessageRun key={row.key} m={row.run[0].m} lastID={row.run[row.run.length - 1].key} ctx={ctx} selecting={!!selected}>{row.run.map(show)}</MessageRun> : show(row);
-          })}
+                : <MessageView m={it.m} inRun={inRun(it)} targets={it.events} ctx={ctx} all={messages} first={it.first} last={it.last} status={it.status} compact={it.compact} onJump={jump} tabStop={it.key === keyboardID} onEntryFocus={entryFocus} formatTime={formatTime}
+                    selecting={!!selected} selected={!!selected?.includes(it.m.id)} onSelect={onSelect} onMove={onMove} />
+          }</div>)}
+          {runs(visible).map(run => <RunFace key={"face:" + run.first.key} m={run.first.m} lastID={run.last.m.id} rows={run.rows} ctx={ctx} selecting={!!selected} />)}
+          </div>
           </PictureLayout.Provider>
           {hasLater && <button type="button" onClick={later} className="mx-auto min-h-11 px-4 text-sm font-semibold underline">Later messages</button>}
           {items.length > 0 && !hasLater && end}
@@ -797,25 +798,17 @@ function build(messages: AnyMsg[], ctx: Ctx, firstUnread?: string): Item[] {
 }
 
 type Row = Item & { type: "msg" };
-/** runs: each author's messages in a row become one MessageRun. A run keeps its
- *  key while any of its messages stays, so earlier history joining it at the
- *  top never draws its pictures and open editors anew. */
-function runs(items: Item[], kept: Map<string, string>): (Item | { key: string; run: Row[] })[] {
-  const out: (Item | { key: string; run: Row[] })[] = [];
-  let open: { key: string; run: Row[] } | null = null;
-  for (const it of items) {
-    if (it.type !== "msg" || it.targets || it.events || ev(it.m)) { open = null; out.push(it); continue; }
-    if (open && !it.first) open.run.push(it); else out.push(open = { key: "", run: [it] });
-  }
-  const used = new Set<string>(), now: [string, string][] = [];
-  for (const row of out) if ("run" in row) {
-    const had = row.run.map(it => kept.get(it.key)).find(key => key && !used.has(key));
-    row.key = had || "run:" + row.run[0].key;
-    if (!had && used.has(row.key)) row.key += ":" + used.size;
-    used.add(row.key);
-    for (const it of row.run) now.push([it.key, row.key]);
-  }
-  kept.clear(); for (const [key, run] of now) kept.set(key, run);
+const inRun = (it: Item): it is Row => it.type === "msg" && !it.targets && !it.events && !ev(it.m);
+/** runs: each author's messages in a row, and the grid rows they take. */
+function runs(items: Item[]): { first: Row; last: Row; rows: string }[] {
+  const out: { first: Row; last: Row; rows: string }[] = [];
+  let from = 0;
+  items.forEach((it, i) => {
+    if (!inRun(it)) { from = 0; return; }
+    if (!from || it.first) { from = i + 1; out.push({ first: it, last: it, rows: "" }); }
+    const run = out[out.length - 1];
+    run.last = it; run.rows = from + " / " + (i + 2);
+  });
   return out;
 }
 

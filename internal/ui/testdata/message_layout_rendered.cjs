@@ -31,13 +31,32 @@ const { start } = require('./theme_world.cjs');
     }
     const row = page.locator('[data-part=message]').filter({ has: bubble(mine) }).first();
     const openMore = async text => { await bubble(text).hover(); await bubble(text).locator('[data-part=message-tools]').hover(); await bubble(text).getByRole('button', { name: 'More actions', exact: true }).click(); };
+    // Nothing the open row shows may cover when the message was sent, or stick out of the chat.
+    const clear = async (at, name) => {
+      const hidden = await at.evaluate(el => {
+        const box = e => e.getBoundingClientRect(), t = box([...el.querySelectorAll('[data-part=message-time]')].pop()), log = box(el.closest('[role=log]').parentElement);
+        return [...el.querySelectorAll('[data-part=message-tools] button')].map(b => [b.getAttribute('aria-label'), box(b)]).filter(([, b]) => b.left < t.right && b.right > t.left && b.top < t.bottom && b.bottom > t.top || b.left < log.left || b.right > log.right).map(([label]) => label);
+      });
+      assert.deepEqual(hidden, [], name + ': the controls cover the time or leave the chat');
+    };
+    if (width === 800) {
+      // A narrower window with a mouse has the same controls, on the inner side of your own messages.
+      for (const text of [mine, theirs]) {
+        await bubble(text).evaluate(el => el.scrollIntoView({ block: 'center' }));
+        await openMore(text);
+        await page.locator('[data-message-menu]').waitFor(); await clear(bubble(text), name);
+        await page.keyboard.press('Escape'); await page.locator('[data-message-menu]').waitFor({ state: 'detached' });
+        assert.equal(await bubble(text).getByRole('button', { name: /^React ./ }).count(), 3, name + ': a few emoji');
+        await page.mouse.move(2, 2);
+      }
+    }
     if (wide) {
       // The name and the face are on top; the time ends the bubble's last line.
       await row.evaluate(el => el.scrollIntoView({ block: 'center' })); // at the pane's top edge the face slides down to stay in view
-      const head = await row.evaluate(el => { const top = s => (el.querySelector(s) || el.closest('[data-part=message-run]').querySelector(s)).getBoundingClientRect().top; return { face: top('[data-part=message-face]'), name: top('[data-part=message-name]'), bubble: top('[data-part=bubble]') }; });
+      const head = await row.evaluate(el => { const top = s => el.querySelector(s).getBoundingClientRect().top, bubble = top('[data-part=bubble]'), name = top('[data-part=message-name]'); return { name, bubble, face: [...el.closest('[data-part=message-rows]').querySelectorAll('[data-part=message-face]')].map(f => f.getBoundingClientRect().top).find(t => Math.abs(t - name) < 24) }; });
       assert(head.face <= head.bubble && head.name <= head.bubble, name + ': face and name on top ' + JSON.stringify(head));
       // One small button on the message's corner; pointing at it opens the row (owner, 2026-12-26).
-      for (const text of [mine, 'I went through the photos']) {
+      for (const text of [mine, 'I went through the photos', ...(open === 'group' ? ['Checked all three suppliers'] : [])]) {
         await bubble(text).evaluate(el => el.scrollIntoView({ block: 'center' }));
         await bubble(text).hover();
         const bar = bubble(text).locator('[data-part=message-tools]'), place = () => bubble(text).evaluate(el => {
@@ -53,6 +72,7 @@ const { start } = require('./theme_world.cjs');
         assert.equal(await bar.getByRole('button', { name: /^React ./ }).count(), 3, name + ': a few emoji');
         const wideOpen = await place();
         assert(wideOpen.height <= 36 && wideOpen.room >= 0 && Math.abs(wideOpen.bottom - small.bottom) < 1, name + ': the row opens in place ' + JSON.stringify(wideOpen));
+        await clear(bubble(text), name);
         await page.mouse.move(2, 2);
         await bar.waitFor({ state: 'detached' });
       }
@@ -63,8 +83,9 @@ const { start } = require('./theme_world.cjs');
       const dots = await items();
       await bubble(mine).click({ button: 'right', position: { x: 12, y: 12 } });
       assert.equal(await page.getByRole('dialog').count(), 0, name + ': a right-click opens no window');
-      assert.deepEqual(await items(), dots, name + ': one message menu');
-      assert.deepEqual(dots.slice(0, 1).concat(dots.includes('More reactions') ? 'More reactions' : [], dots.includes('Reply') ? 'Reply' : []), ['React 👍', 'More reactions', 'Reply'], name + ': reactions first ' + dots);
+      const all = await items();
+      assert.deepEqual(all.filter(n => !/^(React .|More reactions$|Reply$)/.test(n)), dots, name + ': one message menu; the row beside "…" already has the emoji and Reply');
+      assert(all[0] === 'React 👍' && all.includes('More reactions') && all.includes('Reply'), name + ': reactions first ' + all);
       // Reply from the menu lands in the message box; a reaction from it shows at once.
       await bubble(mine).click({ button: 'right', position: { x: 12, y: 12 } });
       await menu.getByRole('menuitem', { name: 'Reply', exact: true }).click();

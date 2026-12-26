@@ -67,13 +67,14 @@ let personInput = -Infinity;
 if (typeof document !== "undefined") for (const type of ["keydown", "pointerdown"]) document.addEventListener(type, () => { personInput = performance.now(); }, true);
 
 // One small button on the message's corner, as Telegram Desktop's reaction
-// button (history_view_reactions_button.cpp; chat.style reactionCornerCenter);
-// pointing at it opens Slack's row of a few emoji, all emoji, Reply and "…"
-// (owner, 2026-12-26). It opens over the empty side of the chat, or back over
-// the message where there is none, the button staying under the pointer. In a
-// message taller than the window it stays in view. toolRoom is its overhang.
+// button (history_view_reactions_button.cpp; chat.style reactionCornerCenter),
+// on the left for a message on the right; pointing at it opens Slack's row of a
+// few emoji, all emoji, Reply and "…" (owner, 2026-12-26). The button never
+// moves: the row opens beside it over the empty side of the chat, or above it
+// where there is none, so it never covers the message's time. In a message
+// taller than the window it stays in view. toolRoom is its overhang.
 export const toolRoom = "[--tool:2.75rem] fine-only:[--tool:2rem] [--tools:var(--tool)]";
-export function Toolbar({ m, ctx, can, acts, menuOpen, onMenuOpen, title, onMoreEmoji, quoteOf }: { m: AnyMsg; ctx: Ctx; can: Can; acts: Acts; menuOpen: boolean; onMenuOpen: (open: boolean) => void; title?: string; onMoreEmoji: () => void; quoteOf: () => ReplyQuote | null }) {
+export function Toolbar({ m, ctx, can, acts, left, menuOpen, onMenuOpen, title, onMoreEmoji, quoteOf }: { m: AnyMsg; ctx: Ctx; can: Can; acts: Acts; left?: boolean; menuOpen: boolean; onMenuOpen: (open: boolean) => void; title?: string; onMoreEmoji: () => void; quoteOf: () => ReplyQuote | null }) {
   const portal = usePortal();
   const { root } = useOwned();
   const store = useApp();
@@ -81,67 +82,92 @@ export function Toolbar({ m, ctx, can, acts, menuOpen, onMenuOpen, title, onMore
   const mine = useReactionView(m, ctx).list.filter((r) => r.mine).map((r) => r.emoji);
   const bar = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const [back, setBack] = useState(false); // no room beside the message: it opens over it
-  const [quote, setQuote] = useState<ReplyQuote | null>(null); // the words selected when "…" was pressed
-  const row = can.react || can.reply; // otherwise "…" alone is the button
+  const [above, setAbove] = useState(false);
+  // The words selected as "…" was pressed (the press may clear them), or as a key opened it.
+  const pressed = useRef<ReplyQuote | null>(null);
+  const [quote, setQuote] = useState<ReplyQuote | null>(null);
   const show = () => {
     const el = bar.current, chat = el?.closest("[role=log]")?.parentElement;
-    if (!el || !row || open) return;
-    const at = el.getBoundingClientRect();
-    setBack(!!chat && at.left + at.height * 6.5 > chat.getBoundingClientRect().right - 8);
+    if (!el || open) return;
+    const at = el.getBoundingClientRect(), pane = chat?.getBoundingClientRect(), row = at.height * 5.5 + 8;
+    setAbove(!!pane && (left ? at.left - row < pane.left : at.right + row > pane.right));
     setOpen(true);
   };
+  const hide = () => { if (bar.current && !toolsHeld(bar.current)) setOpen(false); };
   const btn = "grid size-11 fine-only:size-8 shrink-0 place-items-center rounded-[inherit] text-text-2 hover:bg-sunken hover:text-ink data-[popup-open]:bg-sunken data-[popup-open]:text-ink";
+  const pill = "flex w-max items-center rounded-[inherit] bg-surface stroke shadow-pop-sm" + (left ? " flex-row-reverse" : "");
   const answer = (quote?: ReplyQuote) => {
     flushSync(() => { onMenuOpen(false); setOpen(false); });
     if (quote) { store.setDraft(ctx.conv, { ...store.draft(ctx.conv), replyTo: m.id, quote }); window.getSelection()?.removeAllRanges(); } else acts.reply();
     focusComposer(root, ctx.conv);
   };
+  const row = (open || menuOpen || !can.react) && <div className="flex items-center rounded-[inherit]">
+    {can.react && quickReactions().slice(0, 3).map(e => <button key={e} type="button" tabIndex={-1} aria-label={"React " + e} aria-pressed={mine.includes(e)} onClick={() => { react(e, mine.includes(e)); setOpen(false); }}
+      className={btn + (mine.includes(e) ? " [box-shadow:inset_0_0_0_1.5px_var(--an-agent-ink)]" : "")}><span className="text-[18px] leading-none">{e}</span></button>)}
+    {can.react && <span aria-hidden="true" className="mx-1 h-4 w-px bg-hairline" />}
+    {can.reply && <button type="button" aria-label="Reply" title="Reply" onClick={() => answer()} className={btn}><IconArrowBackUp size={18} /></button>}
+    <Menu.Root modal={false} open={menuOpen} onOpenChange={(open, details) => {
+      // Cancelled, not only ignored: an ignored close still runs the menu's own close.
+      if (!open && details.reason === "focus-out" && performance.now() - personInput > 1000) { details.cancel(); return; }
+      setQuote(open && can.reply ? pressed.current || quoteOf() : null);
+      pressed.current = null;
+      onMenuOpen(open);
+    }}>
+      <Menu.Trigger aria-label="More actions" title="More actions" onPointerDown={() => { pressed.current = menuOpen ? null : quoteOf(); }} className={btn}><IconDots size={18} /></Menu.Trigger>
+      <Menu.Portal container={portal}>
+        <Menu.Positioner side="bottom" align={left ? "start" : "end"} sideOffset={6} collisionPadding={12} className="z-50">
+          <MenuCard can={can} acts={acts} m={m} ctx={ctx} title={title} beside onMoreEmoji={onMoreEmoji}
+            onReply={() => answer()} onQuote={quote ? () => answer(quote) : undefined} />
+        </Menu.Positioner>
+      </Menu.Portal>
+    </Menu.Root>
+  </div>;
   return (
-    <div className="pointer-events-none absolute inset-y-0 -bottom-1 left-[calc(100%-8px)] z-10 flex w-11 flex-col justify-end fine-only:w-8">
+    <div className={"pointer-events-none absolute inset-y-0 -bottom-1 z-10 flex w-11 flex-col justify-end fine-only:w-8 " + (left ? "right-[calc(100%-8px)] items-end" : "left-[calc(100%-8px)] items-start")}>
       <div ref={bar} data-part="message-tools" data-open={open || undefined}
-        onPointerEnter={e => { if (e.pointerType !== "touch") show(); }} onFocus={show}
-        onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget) && !e.currentTarget.querySelector("[data-popup-open]") && !e.currentTarget.matches(":hover")) setOpen(false); }}
-        onPointerLeave={e => { if (!e.currentTarget.querySelector("[data-popup-open]") && !e.currentTarget.contains(e.currentTarget.ownerDocument.activeElement)) setOpen(false); }}
-        className={"pointer-events-auto sticky bottom-2 flex w-max items-center rounded-full bg-surface stroke opacity-0 shadow-pop-sm transition-opacity duration-150 group-hover/msg:opacity-100 group-has-[:focus-visible]/msg:opacity-100 has-[[data-popup-open]]:opacity-100" + (open && back ? " self-end" : "")}>
-        {can.react && (
-          <ReactPopover m={m} ctx={ctx} wide all onDone={() => setOpen(false)}
-            trigger={<button type="button" aria-label="React" title="All emoji" className={btn + (open && back ? " order-last" : "")}><IconMoodSmile size={18} /></button>} />
-        )}
-        {open && can.react && quickReactions().slice(0, 3).map(e => <button key={e} type="button" tabIndex={-1} aria-label={"React " + e} aria-pressed={mine.includes(e)} onClick={() => { react(e, mine.includes(e)); setOpen(false); }}
-          className={btn + (mine.includes(e) ? " [box-shadow:inset_0_0_0_1.5px_var(--an-agent-ink)]" : "")}><span className="text-[18px] leading-none">{e}</span></button>)}
-        {can.reply && (open || !can.react) && <button type="button" aria-label="Reply" title="Reply" onClick={() => answer()} className={btn}><IconArrowBackUp size={18} /></button>}
-        {(open || !row || menuOpen) && <Menu.Root modal={false} open={menuOpen} onOpenChange={(open, details) => {
-          // Cancelled, not only ignored: an ignored close still runs the menu's own close.
-          if (!open && details.reason === "focus-out" && performance.now() - personInput > 1000) { details.cancel(); return; }
-          onMenuOpen(open);
-        }}>
-          <Menu.Trigger aria-label="More actions" title="More actions" onPointerDown={() => setQuote(can.reply ? quoteOf() : null)} className={btn}><IconDots size={18} /></Menu.Trigger>
-          <Menu.Portal container={portal}>
-            <Menu.Positioner side="bottom" align="end" sideOffset={6} collisionPadding={12} className="z-50">
-              <MenuCard can={can} acts={acts} m={m} ctx={ctx} title={title} onMoreEmoji={onMoreEmoji}
-                onReply={() => answer()} onQuote={quote ? () => answer(quote) : undefined} />
-            </Menu.Positioner>
-          </Menu.Portal>
-        </Menu.Root>}
+        onPointerEnter={e => { if (e.pointerType !== "touch") show(); }} onFocus={show} onPointerLeave={hide}
+        onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget) && !e.currentTarget.matches(":hover")) hide(); }}
+        onKeyDown={e => {
+          if (e.key !== "Escape" || !open || !e.currentTarget.contains(e.target as Node)) return; // a menu's own keys pass through here too
+          e.preventDefault(); e.stopPropagation();
+          setOpen(false);
+          e.currentTarget.closest<HTMLElement>("[data-message-bubble]")?.focus();
+        }}
+        className="pointer-events-auto sticky bottom-2 rounded-full opacity-0 transition-opacity duration-150 group-hover/msg:opacity-100 group-has-[:focus-visible]/msg:opacity-100 has-[[data-popup-open]]:opacity-100">
+        <div className={pill}>
+          {can.react && (
+            <ReactPopover m={m} ctx={ctx} wide all onDone={() => setOpen(false)}
+              trigger={<button type="button" aria-label="React" title="All emoji" className={btn}><IconMoodSmile size={18} /></button>} />
+          )}
+          {!above && row}
+        </div>
+        {above && row && <div className={"absolute bottom-full rounded-[inherit] pb-1.5 " + (left ? "left-0" : "right-0")}><div className={pill}>{row}</div></div>}
       </div>
     </div>
   );
 }
 
+/** toolsHeld: something of el's is in use: an open menu, or the keyboard's
+ *  focus. The skin lives in a shadow root, whose focus the document hides. */
+export function toolsHeld(el: Element): boolean {
+  const focus = (el.getRootNode() as Document | ShadowRoot).activeElement;
+  return !!el.querySelector("[data-popup-open]") || !!focus && el.contains(focus) && focus.matches(":focus-visible");
+}
+
 const menuItem = "flex min-h-11 fine-only:min-h-8 cursor-pointer items-center gap-3 rounded-lg px-2.5 text-[15px] font-medium outline-none data-[highlighted]:bg-sunken ";
 
-/** MenuCard: a message's actions on a desktop, for both "…" and a right-click. */
-function MenuCard({ can, acts, m, ctx, title, onReply, onQuote, onMoreEmoji }: { can: Can; acts: Acts; m: AnyMsg; ctx: Ctx; title?: string; onReply: () => void; onQuote?: () => void; onMoreEmoji: () => void }) {
+/** MenuCard: a message's actions on a desktop, for both "…" and a right-click.
+ *  beside: opened from the row that already offers the emoji and Reply. */
+function MenuCard({ can, acts, m, ctx, title, beside, onReply, onQuote, onMoreEmoji }: { can: Can; acts: Acts; m: AnyMsg; ctx: Ctx; title?: string; beside?: boolean; onReply: () => void; onQuote?: () => void; onMoreEmoji: () => void }) {
   // Reply, Quote and Edit put the cursor in a field: the closing menu must not take it back.
   const writing = useRef(false);
   const write = (fn: () => void) => () => { writing.current = true; fn(); };
   return (
     <Menu.Popup data-message-menu finalFocus={() => !writing.current} className="max-h-[var(--available-height)] min-w-56 max-w-[min(320px,calc(100vw-24px))] overflow-y-auto overscroll-contain rounded-xl bg-surface p-1 text-ink outline-none stroke shadow-pop transition-[opacity,scale] duration-150 data-[ending-style]:opacity-0 motion-reduce:transition-opacity">
       {title && <p className="px-2.5 py-1.5 text-[14px] text-muted">{title}</p>}
-      {can.react && <MenuReactions m={m} ctx={ctx} onMore={onMoreEmoji} />}
+      {!beside && can.react && <MenuReactions m={m} ctx={ctx} onMore={onMoreEmoji} />}
       {can.reply && onQuote && <Menu.Item onClick={write(onQuote)} className={menuItem}><IconQuote size={20} />Quote</Menu.Item>}
-      {can.reply && <Menu.Item onClick={write(onReply)} className={menuItem}><IconArrowBackUp size={20} />Reply</Menu.Item>}
+      {!beside && can.reply && <Menu.Item onClick={write(onReply)} className={menuItem}><IconArrowBackUp size={20} />Reply</Menu.Item>}
       <Items can={can} acts={{ ...acts, edit: write(acts.edit) }} m={m} render={(icon, label, onClick, danger, detail) => (
         <Menu.Item key={detail ? "link " + detail : label} onClick={onClick} className={menuItem + (danger ? "text-danger" : "")}>
           {icon}{detail ? <LinkLabel label={label} href={detail} /> : label}

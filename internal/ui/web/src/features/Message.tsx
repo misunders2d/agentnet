@@ -37,7 +37,7 @@ import { AssignMessage } from "./Message.assign";
 import { ReportSheet } from "./Report";
 import { MessageFiles, hasFiles } from "./Message.files";
 import { EmojiDialog, Reactions, ReactionTargets } from "./Message.reactions";
-import { ActionSheet, DeleteMessage, DetailsSheet, EditBox, MessageMenu, Toolbar, inside, toolRoom, useTouchGestures, discardEditDraft, type Acts, type Can } from "./Message.actions";
+import { ActionSheet, DeleteMessage, DetailsSheet, EditBox, MessageMenu, Toolbar, inside, toolRoom, toolsHeld, useTouchGestures, discardEditDraft, type Acts, type Can } from "./Message.actions";
 import {
   adjacentMessage, agentLabel, agentOf, agentReplied, answerTo, ev, excerpt, historicalTargetLabel, isReply, isRequest, isThreadMsg, lower, problem, referenceParent, requestLabel, requestState, shownText, whoWrote, working,
   type AnyMsg, type Ctx, type Who,
@@ -70,7 +70,7 @@ export interface MessageProps {
   tabStop?: boolean;         // the timeline's current keyboard entry
   onEntryFocus?: (id: string) => void;
   formatTime?: (at: string) => string;
-  inRun?: boolean;           // the timeline's MessageRun draws the author's face
+  inRun?: boolean;           // the timeline's RunFace draws the author's face
 }
 
 export const MessageView = memo(function MessageView(p: MessageProps) {
@@ -81,10 +81,10 @@ export const MessageView = memo(function MessageView(p: MessageProps) {
 function Bubble({ m, ctx, all, first = true, last = true, status, compact, grouped, targets, selectedIds, outcomeOnly, readOnly, onJump, selecting, selected, onSelect, onMove, tabStop, onEntryFocus, formatTime = stampOf, inRun }: MessageProps) {
   const store = useApp();
   const wide = useWide();
-  // A phone width never draws the "•••" beside each message (owner,
-  // 2026-12-04; CSS below sm); a narrow window shows it on the message under the mouse: long-press, right-click and the focusable
-  // hidden button stay.
-  const hoverPointer = useHoverPointer();
+  // Every window with a mouse has the corner button; a phone width draws no
+  // control beside a message (owner, 2026-12-04): long-press, right-click and
+  // the focusable hidden button stay.
+  const hoverPointer = useHoverPointer(), tools = useHoverPointer(640) || wide;
   const who = whoWrote(m, ctx);
   const bubbleRef = useRef<HTMLDivElement>(null);
   // Sheets and menus mount on first use: a long conversation keeps none of them around unopened.
@@ -106,7 +106,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
   // under the cursor; a short one widens only enough for Save and Cancel.
   const [editWidth, setEditWidth] = useState<number>();
   const startEditing = () => { setEditWidth(bubbleRef.current?.getBoundingClientRect().width || undefined); setEditing(true); };
-  const gutter = hoverPointer && !editing && !wide; // room for the "•••" from sm up
+  const gutter = hoverPointer && !editing && !wide; // room for the corner button from sm up
   const [remind, setRemind] = useState<boolean | null>(null);
   const [assign, setAssign] = useState<boolean | null>(null);
   const [report, setReport] = useState<boolean | null>(null);
@@ -214,7 +214,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
     <div ref={bubbleRef} data-bare-gif={bare ? "" : undefined} data-message-bubble data-part="bubble" tabIndex={(wide || tabStop !== undefined) && (menu || attention) && !selecting ? tabStop === false ? -1 : 0 : undefined} role={(wide || tabStop !== undefined) && (menu || attention) ? "group" : undefined} aria-label={(wide || tabStop !== undefined) && (menu || attention) ? who.name + ", " + formatTime(m.at) : undefined}
       style={editing && editWidth ? { width: Math.max(editWidth, 260) } : undefined}
       className={"relative min-w-0 " + measure + "focus-visible:outline-offset-2 " + (bare ? "rounded-[18px]" : "stroke px-3.5 py-2 " + shape) + editClass + (selected ? " ring-[3px] ring-agent-ink ring-offset-2 ring-offset-canvas" : "")}>
-      {wide && (hot || menuOpen) && (menu || attention) && !selecting && !editing && <Toolbar m={m} ctx={ctx} can={can} acts={acts} menuOpen={menuOpen} onMenuOpen={setMenuOpen} onMoreEmoji={() => setEmoji(true)} quoteOf={() => selectedQuote(bubbleRef.current, m, text)} title={outcomeOnly ? exactRequestLabel(m, ctx) : undefined} />}
+      {tools && (hot || menuOpen) && (menu || attention) && !selecting && !editing && <Toolbar m={m} ctx={ctx} can={can} acts={acts} left={who.mine && !roomy} menuOpen={menuOpen} onMenuOpen={setMenuOpen} onMoreEmoji={() => setEmoji(true)} quoteOf={() => selectedQuote(bubbleRef.current, m, text)} title={outcomeOnly ? exactRequestLabel(m, ctx) : undefined} />}
       {!roomy && last && !who.mine && !inRun && <span className="absolute -left-10 bottom-0">{face}</span>}
       {link && <button type="button" className={"mb-1 block truncate text-left text-[14px] text-muted " + (bare ? "rounded-lg px-2 py-1 " + overBare : "max-w-full")} onClick={()=>onJump?.(request!.id)}>↳ {m.kind==="message"?"update on":"answer to"} {plain(maskSpoilers(mediaWords(replyText(shownText(request!))))).split("\n")[0]}</button>}
       {!grouped && m._local && <div className="text-[14px] text-muted" role="status" data-local-send={m._failed ? "stopped" : "waiting"}>{sendFailure(m.state_text, ctx.overview?.role === "admin")?.reason || m.state_text}<LocalSendActions m={m} /></div>}
@@ -257,10 +257,11 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
     <div data-mid={outcomeOnly ? undefined : m.id} data-message-ids={targets?.map(target => target.id).join(" ")} data-part={outcomeOnly ? undefined : "message"} data-agent-outcome={outcomeOnly ? m.id : undefined} data-from={who.mine ? "me" : who.agent ? "agent" : "person"} data-author={who.key} data-send-target={outcomeOnly && !isThreadMsg(m) ? m.pid : undefined} className={"min-w-0 [overflow-wrap:anywhere] " + (first && !compact ? "mt-3.5" : "mt-1")}>
       <div hidden={terminal} className={"group/msg relative flex px-3 sm:px-4 [touch-action:pan-y] " + (who.mine && !roomy ? "justify-end" : "justify-start") + (selecting ? " cursor-pointer" : "")}
         onClick={selecting && can.select ? (e) => { if (inside(e)) onSelect?.(m.id); } : undefined}
-        onPointerEnter={wide ? () => setHot(true) : undefined} onFocus={() => { if (wide) setHot(true); onEntryFocus?.(m.id); }}
-        onPointerLeave={wide ? (e) => { if (!e.currentTarget.querySelector("[data-popup-open]") && !e.currentTarget.contains(document.activeElement)) setHot(false); } : undefined}
+        onPointerEnter={tools ? () => setHot(true) : undefined} onFocus={() => { if (tools) setHot(true); onEntryFocus?.(m.id); }}
+        onPointerLeave={tools ? (e) => { if (!toolsHeld(e.currentTarget)) setHot(false); } : undefined}
+        onBlur={tools ? (e) => { const row = e.currentTarget; if (row.contains(e.target) && !row.contains(e.relatedTarget) && !row.matches(":hover") && !toolsHeld(row)) setHot(false); } : undefined}
         {...(readOnly || selecting ? {} : touch.handlers)}
-        onPointerMove={e => { if (wide && !hot) setHot(true); if (!readOnly && !selecting) touch.handlers.onPointerMove(e); }}
+        onPointerMove={e => { if (tools && !hot) setHot(true); if (!readOnly && !selecting) touch.handlers.onPointerMove(e); }}
         onContextMenu={readOnly || selecting ? undefined : e => {
           if (!inside(e) || (e.target as Element).closest("a[href]")) return;
           if (!menu && !attention) return;
@@ -299,17 +300,10 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
           {live && !selecting && <ReminderChangeStatus message={m.id} />}
           </div>
         </div>
-        {!outcomeOnly && !wide && (menu || attention) && !selecting && (
-          <button type="button" aria-label={hoverPointer ? "More actions" : "Message actions"} onClick={e => {
-            if (!hoverPointer || !matchMedia("(min-width: 640px)").matches) { openSheet(); return; }
-            // A mouse gets the small menu under the button in a half-width window too; the sheet is for touch and phone widths.
-            const at = e.currentTarget.getBoundingClientRect();
-            setPicked(selectedQuote(bubbleRef.current, m, text));
-            setMenuAt({ x: at.left, y: at.bottom });
-          }} className={hoverPointer
-            ? "ml-1 inline-flex min-h-11 shrink-0 self-end items-center rounded-lg px-2 text-text-2 hover:bg-sunken hover:text-ink fine-only:min-h-8 fine-only:sm:opacity-0 group-hover/msg:opacity-100 focus-visible:opacity-100 max-sm:sr-only max-sm:min-h-0 max-sm:focus:not-sr-only max-sm:focus:absolute max-sm:focus:right-2 max-sm:focus:top-0 max-sm:focus:min-h-11 max-sm:focus:px-3 max-sm:focus:stroke"
-            : "sr-only focus:not-sr-only focus:absolute focus:right-2 focus:top-0 focus:inline-flex focus:min-h-11 focus:items-center focus:rounded-full focus:bg-surface focus:px-3 focus:stroke"}>
-            {hoverPointer ? <><span aria-hidden="true" className="max-sm:hidden">•••</span><span className="sm:hidden">More actions</span></> : "Message actions"}
+        {!outcomeOnly && !tools && (menu || attention) && !selecting && (
+          <button type="button" aria-label={hoverPointer ? "More actions" : "Message actions"} onClick={openSheet}
+            className="sr-only focus:not-sr-only focus:absolute focus:right-2 focus:top-0 focus:inline-flex focus:min-h-11 focus:items-center focus:rounded-full focus:bg-surface focus:px-3 focus:stroke">
+            {hoverPointer ? "More actions" : "Message actions"}
           </button>
         )}
         {sheet !== null && <ActionSheet open={sheet} onOpenChange={setSheet} m={m} ctx={ctx} can={can} acts={acts} who={who.name} onMoreEmoji={() => setEmoji(true)} title={outcomeOnly ? exactRequestLabel(m, ctx) : undefined} quote={can.reply ? picked : null} />}
@@ -780,30 +774,30 @@ function CollectiveMention({ href, name, ctx }: { href: string; name: string; ct
   </Popover.Root>;
 }
 
-/** MessageRun: one author's messages in a row with their face once, in view for
+/** RunFace: the author's face beside their messages in a row, once, in view for
  *  as long as any of them is, as Telegram Desktop's (history_inner_widget.cpp
- *  enumerateUserpics): at the top in a wide window, at the bottom otherwise.
- *  It stops at the last bubble: reactions under it are other people's. */
+ *  enumerateUserpics): at the top in a wide window, at the bottom otherwise. It
+ *  spans those messages' rows in the timeline's grid (rows) and holds none of
+ *  them, so one arriving between two others never draws either anew. It stops at
+ *  the last bubble: reactions under it are other people's. */
 const tails = new WeakMap<Element, HTMLElement>(); // the last message's tail -> its run's face column
 let tailSizes: ResizeObserver | undefined; // one for every run: a long chat has hundreds
-export function MessageRun({ m, lastID, ctx, selecting, children }: { m: AnyMsg; lastID: string; ctx: Ctx; selecting?: boolean; children: ReactNode }) {
+export function RunFace({ m, lastID, rows, ctx, selecting }: { m: AnyMsg; lastID: string; rows: string; ctx: Ctx; selecting?: boolean }) {
   const wide = useWide(), who = whoWrote(m, ctx);
-  const run = useRef<HTMLDivElement>(null), column = useRef<HTMLSpanElement>(null);
+  const column = useRef<HTMLDivElement>(null);
   const shown = wide || !who.mine;
   useLayoutEffect(() => {
-    const tail = shown && run.current?.querySelector<HTMLElement>(":scope > :last-child [data-part=message-tail]");
-    if (!tail || !column.current) return;
-    tailSizes ||= new ResizeObserver(all => { for (const { target, contentRect } of all) { const face = tails.get(target); if (face) face.style.bottom = contentRect.height + "px"; } });
-    tails.set(tail, column.current);
+    const el = column.current, tail = el?.parentElement?.querySelector("[data-mid=\"" + CSS.escape(lastID) + "\"] [data-part=message-tail]");
+    if (!el || !tail) return;
+    tailSizes ||= new ResizeObserver(all => { for (const { target, contentRect } of all) { const face = tails.get(target); if (face) face.style.marginBottom = contentRect.height + "px"; } });
+    tails.set(tail, el);
     tailSizes.observe(tail);
     return () => { tailSizes!.unobserve(tail); tails.delete(tail); };
   }, [shown, lastID]);
+  if (!shown) return null;
   return (
-    <div ref={run} data-part="message-run" className="relative flex flex-col">
-      {shown && <span ref={column} className={"pointer-events-none absolute top-3.5 bottom-0 flex flex-col " + (wide ? "" : "justify-end ") + (selecting ? "left-16 sm:left-[4.25rem]" : "left-3 sm:left-4")}>
-        <span data-part="message-face" className={"sticky block " + (wide ? "top-2" : "bottom-2")}><Face who={who} ctx={ctx} /></span>
-      </span>}
-      {children}
+    <div ref={column} data-part="message-run" style={{ gridRow: rows }} className={"pointer-events-none z-[1] col-start-1 flex w-8 flex-col pt-3.5 " + (wide ? "" : "justify-end ") + (selecting ? "ml-16 sm:ml-[4.25rem]" : "ml-3 sm:ml-4")}>
+      <span data-part="message-face" className={"sticky block " + (wide ? "top-2" : "bottom-2")}><Face who={who} ctx={ctx} /></span>
     </div>
   );
 }

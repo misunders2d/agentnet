@@ -81,8 +81,8 @@ a contract: AgentNet keeps them on the same elements, and
 | `message-rail-time` | The card's sent date and time (`<time datetime>`) beside the sender |
 | `message` | One message (`data-from`: me, person, agent) |
 | `bubble` | Its bubble |
-| `message-face` | From `lg`: the author's picture at the top of a message; it stays in view while a long message scrolls |
-| `message-tools` | From `lg`: the small bar (react, reply, "…") on the top right corner of the message under the mouse or focus |
+| `message-face` | The author's picture beside their messages in a row; it stays in view while they scroll, at the top from `lg`, at the bottom below |
+| `message-tools` | The button on a message's corner and the row it opens (emoji, all emoji, Reply, "…"); its `border-radius` sets both |
 | `check` | The round mark of a choice in a list (a chosen person or agent); give an empty one an edge people can see |
 | `youtube-preview` | A YouTube link's preview in a message: title, thumbnail, Play |
 | `typing` | Who is typing |
