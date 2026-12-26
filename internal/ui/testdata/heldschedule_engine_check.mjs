@@ -173,6 +173,8 @@ await test('a private description delivered as a message is never one, and a bro
  const w=await setup(),a=w.alice,b=await w.phone();await w.on(a);const s=await a.scheduleSend(input(w));await w.sync(a);
  const set=w.relay.sets.get(s.id),view=set.copies.find(c=>c.view);w.posts.push(view.raw);await w.drain(b);assert.equal((await b.store.get('held',view.env.id)).reason,'invalid');assert.equal((await b.store.byConv('inbox',w.conv)).filter(r=>r.id===view.env.id).length,0);assert.equal((await b.store.prefix('kv','schedule/')).length,0);
  w.off(a);set.rev++;await w.on(b);assert.equal(await b.scheduledSend(s.id),null);set.rev--;
+ const ask={pid:s.id,kind:'task',host:'carol/desk',host_key:a.fp,agent_id:'',send_group:''},plain={id:s.id,rev:1,conv:w.conv,due:5,timezone:'',persons:[],pids:[]};assert.deepEqual(wire.parseScheduleView(JSON.stringify({v:2,ask,...plain})).ask,ask);
+ for(const bad of [{v:1,ask},{v:2,ask:{...ask,kind:'message'}},{v:2,ask:{...ask,host:'x'}},{v:2,ask:{...ask,more:1}},{v:2,ask,quote:s.id}])assert.throws(()=>wire.parseScheduleView(JSON.stringify({...plain,...bad})));
  for(const bad of [{v:2},{rev:0},{due:0},{extra:1},{persons:['x']},{files:[{sha256:'x',size:1,name:'a'}]},{body:'x',body_in_copy:true}])assert.throws(()=>wire.parseScheduleView(JSON.stringify({v:1,id:s.id,rev:1,conv:w.conv,due:5,timezone:'',persons:[],pids:[],...bad})));
 });
 async function group(w){const {alice:a,bob:b}=w,conv=await a.createGroup('Held group'),inv=await a.inviteGroup({conv,person:b.me.person});await w.drain(b);await b.retryHeld();await b.decideGroup({id:inv.id,accept:true});await w.drain(a);if(a.recoveringGroups)await a.recoveringGroups;await a.recoverGroupIntents();await w.drain(b);await b.retryHeld();return conv;}
@@ -192,6 +194,34 @@ await test('one that fails holds back no other, and local changes do not become 
  let requests=0;w.relay.hook=p=>{requests++;return p.includes(bad.id)?reply({error:'no'},503):null;};await a.heldSchedules().wake();assert.equal((await shownOf(a,good)).sync,'server');assert.ok((await shownOf(a,bad)).sync!=='server');
  const before=requests;for(let i=0;i<20;i++)a.changed();await Promise.resolve();assert.equal(requests,before);assert.ok([...a.timers.values()].some(t=>t.ms<=45_000),'it is tried again');
  w.relay.hook=null;await w.sync(a);assert.equal((await shownOf(a,bad)).sync,'server');
+});
+// invited is an agent of carol's in the chat of alice and bob, accepted there.
+async function invited(w,...others){const {alice:a,bob:b,carol:c}=w,p=await a.inviteAgent({conv:w.conv,host:c.address,agent_id:w.agent.id});for(const e of [b,c,...others])await w.drain(e);const e=await w.accept(p.pid);for(const o of others)await w.receive(await w.from(c,o,{sub:'event',pid:p.pid,body:wire.eventJSON(e)}),o);return p.pid;}
+const asked=async(w,s,from)=>{const out=[];for(const raw of w.posts){const env=wire.parseEnvelope(raw);if(env.to!==w.carol.address)continue;const n=await wire.open(raw,w.carol.keys,w.carol.address,from.pub).catch(()=>null);if(n?.lid===s.id)out.push(n);}return out;};
+await test('a question or task for an agent goes to it from the relay, in the topic it opens',async()=>{
+ const w=await setup(),a=w.alice,c=w.carol,b=await w.phone(),pid=await invited(w,b);await w.on(a);await w.on(b);
+ for(const kind of ['question','task']){
+  const topic=id(),group=id(),s=await a.scheduleSend(input(w,{body:'Exact '+kind,topic,ask_pid:pid,kind,send_group:group}));assert.equal(a.scheduledShown(s).ask_pid,pid);assert.ok(!('ask' in a.scheduledShown(s)));
+  await w.sync(a,b);assert.equal((await shownOf(a,s)).sync,'server',JSON.stringify(await a.scheduledSend(s.id)));
+  const there=await shownOf(b,s);assert.equal(there.ask_pid,pid);assert.equal(there.topic,topic);assert.equal(there.sync,'server');assert.deepEqual((await b.scheduledSend(s.id)).ask,(await a.scheduledSend(s.id)).ask);
+  // Changed on the phone, it stays the same request to the same agent.
+  await b.editScheduledSend(s.id,there.rev,input(w,{body:'Changed '+kind,topic}));await w.sync(b,a);assert.equal((await shownOf(b,s)).sync,'server',JSON.stringify(await b.scheduledSend(s.id)));assert.equal((await shownOf(a,s)).ask_pid,pid);
+  w.at(at((await b.scheduledSend(s.id)).due));w.relay.release();const n=await asked(w,s,b);assert.equal(n.length,1);
+  assert.equal(n[0].kind,kind);assert.equal(n[0].body,'Changed '+kind);assert.equal(n[0].topic,topic);assert.equal(n[0].replica,false);assert.equal(n[0].target.fingerprint,c.fp);assert.equal(n[0].target.agent_id,w.agent.id);assert.equal(n[0].pid,pid);
+  await w.drain(w.bob);assert.equal((await got(w.bob,s))[0]?.kind,kind);await w.sync(a,b);for(const e of [a,b])assert.equal((await shownOf(e,s)).state,'sent');assert.equal((await copies(b,s)).length,3);
+ }
+});
+await test('an agent that left before its time is not asked, on any device',async()=>{
+ const w=await setup(),a=w.alice,b=await w.phone(),pid=await invited(w,b);await w.on(a);await w.on(b);
+ const s=await a.scheduleSend(input(w,{ask_pid:pid,body:'Too late'}));await w.sync(a,b);assert.equal((await shownOf(b,s)).sync,'server');
+ await a.dismissAgent(pid);await w.sync(a,b);const told=await shownOf(a,s);assert.equal(told.state,'needs_review');assert.equal(told.detail,'This agent is no longer active in this chat. This message was not sent.');assert.equal(w.relay.sets.get(s.id).state,'cancelled');assert.equal((await shownOf(b,s)).state,'cancelled');
+ w.at(at(s.due)+1000);w.relay.release();a.running=true;await a.scheduledWake();a.running=false;assert.equal((await asked(w,s,a)).length,0);assert.equal((await copies(a,s)).length,0);
+ await assert.rejects(()=>a.scheduleSend(input(w,{ask_pid:pid})),e=>e.code==='scheduled_ask');await a.cancelScheduledSend(s.id,told.rev);await w.sync(a);assert.equal((await a.scheduledSends()).length,0);
+});
+await test('the same request saved again is one; without the server this device asks',async()=>{
+ const w=await setup(),a=w.alice,pid=await invited(w);await w.on(a,false);const one=input(w,{id:id(),ask_pid:pid,kind:'question',send_group:id(),body:'Once',topic:id()});
+ const s=await a.scheduleSend(one);assert.equal((await a.scheduleSend(one)).rev,s.rev);for(const x of [{ask_pid:''},{kind:'task'},{send_group:id()}])await assert.rejects(()=>a.scheduleSend({...one,...x}),e=>e.code==='scheduled_id_conflict');
+ w.at(Date.parse(s.due));const done=await a.dispatchScheduledSend(s.id);assert.equal(done.state,'sent',JSON.stringify(done));await w.drain(w.carol);const n=await asked(w,s,a);assert.equal(n.length,1);assert.equal(n[0].kind,'question');assert.equal(n[0].topic,one.topic);
 });
 const seals=e=>e.store.prefix('files','held/');
 const removedDevice=(e,d)=>e.store.write([{s:'kv',k:'revoked-device/'+d.address+'/'+d.fp,v:{address:d.address,fingerprint:d.fp}}]);

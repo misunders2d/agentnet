@@ -423,7 +423,8 @@ route a click back to the exact message; do not promise that behavior there.
 ## Scheduled messages
 
 These optional routes show the person's scheduled messages, whichever of their
-own devices made them, and do not schedule an agent job. A message is saved on
+own devices made them. A message may be a question or task for one agent of the
+chat; the agent gets it only at its time. A message is saved on
 this device first; the device then gives it, sealed, to the relay, which sends it
 at its time with every device off.
 
@@ -454,7 +455,7 @@ technical cause.
 | `GET /api/schedules` | D B | List the person's schedules, optionally for one exact conversation. | Optional `conv`; `all=1` includes terminal records, absent/0 lists active records, with a cancel still under way | `ScheduledSend[]` |
 | `GET /api/schedules?id=…` | D B | Read one exact schedule, or 404. Cannot combine with a nonempty `conv` or `all`. | Exact 32-lowercase-hex `id` | `ScheduledSend` |
 | `GET /api/schedule/audience` | D B | Read the current verified audience for explicit review. Reads do not change a saved ceiling. | `conv`, optional existing `topic` | `{persons,pids,author_pid?}` |
-| `POST /api/schedule/create` | D B | Durably save an ordinary human chat message locally. | `ScheduleDraft`, optional stable `id`, no positive `rev` | `ScheduledSend` |
+| `POST /api/schedule/create` | D B | Durably save a person's chat message, or question or task for one agent, locally. | `ScheduleDraft`, optional stable `id`, no positive `rev` | `ScheduledSend` |
 | `POST /api/schedule/edit` | D B | Change a mutable schedule at its exact revision. | `ScheduleDraft` with `id` and positive `rev` | `ScheduledSend` |
 | `POST /api/schedule/cancel` | D B | Cancel a mutable schedule. | `{id,rev}` | `ScheduledSend` |
 | `POST /api/schedule/send_now` | D B | Send it now, retaining its approved audience. The relay sends what it holds, so the answer may still be `pending` with its due time moved to now. | `{id,rev}` | `ScheduledSend` |
@@ -472,7 +473,12 @@ technical cause, for a details view only. The message's normal row takes over
 under the same `lid`. Nothing here is a delivery receipt.
 
 `ScheduleDraft` is `{id?,rev?,conv,topic?,body,reply_to?,quote?,due,timezone,
-files?,audience?}`. `due` is an absolute RFC3339 instant. Browser precision is
+files?,audience?,ask_pid?,kind?,send_group?}`. `ask_pid` names the one agent
+(its participation in the chat) a question is for; `kind` is `question` (default)
+or `task`; `send_group` is one ID shared by the copies of a message for several
+agents, each its own schedule. These three are for create only: an edit keeps the
+agent and refuses them. A message that opens a topic names a fresh 32-hex `topic`
+ID; `new` is refused. `due` is an absolute RFC3339 instant. Browser precision is
 milliseconds; nonzero finer digits are refused. Stage actual files through
 `host.stage` and pass its values unchanged: native string IDs and browser
 workspace-bound file handles differ. Parsed save/refusal attempts consume native
@@ -480,7 +486,9 @@ stage IDs. A retry re-stages the original actual files. Omitted edit files retai
 and reverify them; `files:[]` removes them.
 
 `ScheduledSend` returns the draft fields, `id`, `rev`, `state`, the saved audience,
-file descriptors `{sha256,size,name}`, and optional fixed `detail`. States are
+file descriptors `{sha256,size,name}`, optional `ask_pid`, and optional fixed
+`detail`. When the agent is no longer active in the chat, the schedule becomes
+`needs_review` and nothing is sent. States are
 `pending`, `dispatching`, `sent`, `cancelled`, `needs_review`. **Sent means the
 relay sent it, or it is queued in the ordinary outbox: not delivered.** A same-scope text/time edit omitting
 `audience` retains its ceiling. Scope changes or reapproval require a newly

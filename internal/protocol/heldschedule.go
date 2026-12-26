@@ -53,7 +53,8 @@ type ScheduleCopy struct {
 
 // ScheduleView is that description: what the person's other devices show and
 // seal again. Body is left out (BodyInCopy) when only the ordinary copy for
-// the same device has room for it.
+// the same device has room for it. V is 1, or 2 with Ask: a device that knows
+// only messages must not seal a request again as one.
 type ScheduleView struct {
 	V          int            `json:"v"`
 	ID         string         `json:"id"`
@@ -70,6 +71,23 @@ type ScheduleView struct {
 	PIDs       []string       `json:"pids"`
 	AuthorPID  string         `json:"author_pid,omitempty"`
 	Files      []ScheduleFile `json:"files,omitempty"`
+	Ask        *ScheduleAsk   `json:"ask,omitempty"`
+}
+
+// ScheduleAsk names the one agent a scheduled question or task is for.
+type ScheduleAsk struct {
+	PID       string `json:"pid"`
+	Kind      string `json:"kind"` // question or task
+	Host      string `json:"host"`
+	HostKey   string `json:"host_key"`
+	AgentID   string `json:"agent_id,omitempty"`
+	SendGroup string `json:"send_group,omitempty"`
+}
+
+func (a *ScheduleAsk) valid() bool {
+	_, _, err := SplitAddress(a.Host)
+	return err == nil && ValidID(a.PID) && (a.Kind == "question" || a.Kind == "task") && ValidFingerprint(a.HostKey) &&
+		(a.AgentID == "" || ValidAgentID(a.AgentID)) && (a.SendGroup == "" || ValidID(a.SendGroup))
 }
 
 // ScheduleFile names one attached file by its plain content.
@@ -84,7 +102,7 @@ type ScheduleFile struct {
 func ParseScheduleView(data []byte) (ScheduleView, error) {
 	var v ScheduleView
 	bad := errors.New("schedule: invalid view")
-	if len(data) > MaxBody || decodeStrictJSON(data, &v) != nil || v.V != 1 || v.Rev < 1 || v.Rev > MaxTopicTitleRevision || !ValidID(v.ID) || !ValidHash(v.Conv) ||
+	if len(data) > MaxBody || decodeStrictJSON(data, &v) != nil || v.V != 1 && v.V != 2 || (v.V == 2) != (v.Ask != nil) || v.Ask != nil && (!v.Ask.valid() || v.ReplyTo != v.Quote) || v.Rev < 1 || v.Rev > MaxTopicTitleRevision || !ValidID(v.ID) || !ValidHash(v.Conv) ||
 		v.Topic != "" && !ValidID(v.Topic) || v.ReplyTo != "" && !ValidID(v.ReplyTo) || v.Quote != "" && !ValidID(v.Quote) ||
 		v.Due <= 0 || v.Due > MaxTopicTitleRevision || len(v.Timezone) > 64 || v.BodyInCopy && v.Body != "" || v.AuthorPID != "" && !ValidID(v.AuthorPID) {
 		return v, bad

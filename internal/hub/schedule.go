@@ -136,12 +136,14 @@ func (s *store) stageSchedule(caller, id string, rev int64, first bool, copies [
 		}
 	}
 	for _, c := range copies {
-		var set, author string
+		// The copy an agent's device runs carries its request's own id in every
+		// revision, so a copy is kept under the revision it belongs to.
+		key := c.env.ID + "@" + strconv.FormatInt(rev, 10) + "@" + caller
+		var set string
 		var have []byte
-		var at int64
-		err := tx.QueryRow(`SELECT set_id,rev,author,envelope FROM held_copies WHERE id=?`, c.env.ID).Scan(&set, &at, &author, &have)
+		err := tx.QueryRow(`SELECT set_id,envelope FROM held_copies WHERE id=?`, key).Scan(&set, &have)
 		if err == nil {
-			if set != id || at != rev || author != caller || string(have) != string(c.canonical) {
+			if set != id || string(have) != string(c.canonical) {
 				return errIDConflict
 			}
 			continue // the same copy again
@@ -150,7 +152,7 @@ func (s *store) stageSchedule(caller, id string, rev int64, first bool, copies [
 			return err
 		}
 		var used bool
-		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM messages WHERE id=?)`, c.env.ID).Scan(&used); err != nil {
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM messages WHERE id=?) OR EXISTS(SELECT 1 FROM held_copies WHERE set_id<>? AND id>=? AND id<?)`, c.env.ID, id, c.env.ID, c.env.ID+"A").Scan(&used); err != nil {
 			return err
 		}
 		if used {
@@ -167,7 +169,7 @@ func (s *store) stageSchedule(caller, id string, rev int64, first bool, copies [
 			return errNotFound
 		}
 		if _, err := tx.Exec(`INSERT INTO held_copies(id,set_id,rev,author,recipient,recipient_fp,recipient_person,ts,view,envelope,staged_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
-			c.env.ID, id, rev, caller, c.env.To, to.Public.Fingerprint(), to.Person, c.env.TS, c.view, c.canonical, now.Unix()); err != nil {
+			key, id, rev, caller, c.env.To, to.Public.Fingerprint(), to.Person, c.env.TS, c.view, c.canonical, now.Unix()); err != nil {
 			return err
 		}
 	}
@@ -754,6 +756,10 @@ func (h *Hub) writeScheduleError(w http.ResponseWriter, err error) {
 	}
 }
 
+func schedulable(kind string, view bool) bool {
+	return kind == envelope.KindMessage || !view && (kind == envelope.KindQuestion || kind == envelope.KindTask)
+}
+
 func (h *Hub) handleScheduleCopies(w http.ResponseWriter, r *http.Request) {
 	caller, body, ok := h.authenticateBody(w, r)
 	if !ok {
@@ -774,11 +780,13 @@ func (h *Hub) handleScheduleCopies(w http.ResponseWriter, r *http.Request) {
 	copies := make([]stagedCopy, 0, len(req.Copies))
 	for _, c := range req.Copies {
 		s := stagedCopy{view: c.View}
-		// Only ordinary messages wait here: a question, task, answer or result
-		// is never timed by the Hub, and none is bound to a running session.
-		if decodeStrict(c.Envelope, &s.env) != nil || s.env.From != caller || s.env.To == caller || !protocol.ValidID(s.env.ID) || s.env.Kind != envelope.KindMessage || s.env.Session != "" || s.env.Fallback ||
+		// Only what a person sends waits here: a message, or a question or task
+		// for an agent, whose own side still decides whether it runs. An agent's
+		// answer or result is never timed, and nothing is bound to a running
+		// session.
+		if decodeStrict(c.Envelope, &s.env) != nil || s.env.From != caller || s.env.To == caller || !protocol.ValidID(s.env.ID) || !schedulable(s.env.Kind, s.view) || s.env.Session != "" || s.env.Fallback ||
 			s.view && (len(s.env.Blobs) != 0 || s.env.Attn) {
-			writeError(w, http.StatusBadRequest, "", "only an ordinary message of this device can be scheduled")
+			writeError(w, http.StatusBadRequest, "", "only a message, question or task of this device can be scheduled")
 			return
 		}
 		if err := s.env.VerifySig(sender.Public.SignKey); err != nil {

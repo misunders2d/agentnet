@@ -1262,10 +1262,12 @@ export const blockMarkNewer=(a,b)=>!b||a.revision>b.revision||a.revision===b.rev
 // parseScheduleView is protocol.ParseScheduleView: what a scheduled message
 // says, for the person's other devices. Its author is checked by the caller.
 export function parseScheduleView(json){
- const r=strictRecord(json,MaxBody,"schedule view",{v:"int",id:"string",rev:"int",conv:"string",topic:"string",body:"string",body_in_copy:"boolean",reply_to:"string",quote:"string",due:"int",timezone:"string",persons:"array",pids:"array",author_pid:"string",files:"array"});
+ const r=strictRecord(json,MaxBody,"schedule view",{v:"int",id:"string",rev:"int",conv:"string",topic:"string",body:"string",body_in_copy:"boolean",reply_to:"string",quote:"string",due:"int",timezone:"string",persons:"array",pids:"array",author_pid:"string",files:"array",ask:"object"});
+ const ask=r.ask==null?null:strict(r.ask,"schedule view ask",{pid:"string",kind:"string",host:"string",host_key:"string",agent_id:"string",send_group:"string"});
  const s={id:r.id||"",rev:r.rev||0,conv:r.conv||"",topic:r.topic||"",body:r.body||"",body_in_copy:!!r.body_in_copy,reply_to:r.reply_to||"",quote:r.quote||"",due:r.due||0,timezone:r.timezone||"",persons:r.persons||[],pids:r.pids||[],author_pid:r.author_pid||"",
-  files:(r.files||[]).map(f=>{const x=strict(f,"schedule view file",{sha256:"string",size:"int",name:"string"});return {sha256:x.sha256||"",size:x.size||0,name:x.name||""};})};
- if(r.v!==1||!validID(s.id)||!validHash(s.conv)||[s.topic,s.reply_to,s.quote,s.author_pid].some(id=>id&&!validID(id))||s.rev<1||s.rev>8640000000000||s.due<=0||s.due>8640000000000||utf8.encode(s.timezone).length>64||s.body_in_copy&&s.body||![...s.persons,...s.pids].every(validID)||s.files.some(f=>!validHash(f.sha256)||f.size<0||!f.name))throw Error("schedule: invalid view");
+  files:(r.files||[]).map(f=>{const x=strict(f,"schedule view file",{sha256:"string",size:"int",name:"string"});return {sha256:x.sha256||"",size:x.size||0,name:x.name||""};}),...(ask?{ask:{pid:ask.pid||"",kind:ask.kind||"",host:ask.host||"",host_key:ask.host_key||"",agent_id:ask.agent_id||"",send_group:ask.send_group||""}}:{})};
+ // V is 2 with ask: a device that knows only messages must not seal a request again as one.
+ if(r.v!==(ask?2:1)||ask&&(!validID(s.ask.pid)||!["question","task"].includes(s.ask.kind)||!validAddress(s.ask.host)||!validFingerprint(s.ask.host_key)||[s.ask.agent_id,s.ask.send_group].some(id=>id&&!validID(id))||s.reply_to!==s.quote)||!validID(s.id)||!validHash(s.conv)||[s.topic,s.reply_to,s.quote,s.author_pid].some(id=>id&&!validID(id))||s.rev<1||s.rev>8640000000000||s.due<=0||s.due>8640000000000||utf8.encode(s.timezone).length>64||s.body_in_copy&&s.body||![...s.persons,...s.pids].every(validID)||s.files.some(f=>!validHash(f.sha256)||f.size<0||!f.name))throw Error("schedule: invalid view");
  return s;
 }
 export function parseBlockSync(json){

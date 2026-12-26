@@ -6,11 +6,19 @@ This record starts with v0.8.1; earlier releases remain on the
 
 ## Unreleased
 
+- Messages that tag an agent or open a new topic can be scheduled too, in
+  every chat. The agent gets the message at its time and answers even when all
+  your devices are off. A message to several agents is scheduled for each of
+  them, and the list names the agent.
+- An agent's answer in a group to a question sent from a phone or the browser
+  now belongs to that question on all your other devices.
+- Saving a schedule on a phone or in the browser is no longer refused because
+  other messages arrive at that moment. Tags in scheduled messages read as
+  names.
 - A scheduled message shows on all your devices, where you can change, cancel
   or send it now. The server sends it on time even when all of them are off.
   It holds the message encrypted and cannot read it. Files can be scheduled on
-  Android too. Messages that tag an agent or open a new topic still cannot be
-  scheduled.
+  Android too.
 - On Windows, opening a file at the moment its download finishes no longer
   fails.
 - Agents and people joining, invited or leaving one after another are one

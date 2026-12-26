@@ -116,7 +116,7 @@ export function heldSchedules(e,Hold,StoreConflict,HubError,retryable) {
       const h=held(row),remote=list.get(row.id),same=remote&&remote.rev===h.rev&&remote.state===h.state&&!h.tried;
       // Not on the relay: given to it, unless its time is here already, when
       // this device sends it itself (scheduledWake).
-      if(!scheduleGiven(row)&&!remote){if(row.state!=='pending'||h.synced||Date.parse(row.due)<=e.now())continue;}
+      if(!scheduleGiven(row)&&!remote){if(row.state!=='pending'||h.synced||h.state==='cancelled'||Date.parse(row.due)<=e.now())continue;} // one withdrawn there stays with this device (withdrawAsk)
       else if(same&&row.state==='needs_review')continue; // the person decides
       else if(same&&h.synced&&h.state==='held'&&!await missing(row.files))continue;
       ids.push(row.id);
@@ -235,9 +235,25 @@ export function heldSchedules(e,Hold,StoreConflict,HubError,retryable) {
     }
     const refusal=alone?{detail:"A recipient's app needs an update first. Review the schedule.",diagnostic:error.message}:e.scheduledRefusal(error);
     if(refusal.waiting)throw error;
+    if(error?.code==='scheduled_ask') {
+      if(held(row).rev>0&&!(row=await withdrawAsk(row)))return true;
+      refusal.detail+=' This message was not sent.';
+    }
     const detail=refusal.detail+(held(row).rev>0&&held(row).state==='held'?' The version saved earlier still goes out at its time.':'');
     if(row.state==='pending'&&await swap(row,{...row,state:'needs_review',detail,diagnostic:refusal.diagnostic}))e.changed();
     return 0;
+  }
+
+  // withdrawAsk takes a message for an agent that left the chat, or changed, off
+  // the relay: the version there would still go to that agent's device. From
+  // then on only this device could send it.
+  async function withdrawAsk(row){
+    try{note(await e.call('DELETE',path(row.id)+'?rev='+held(row).rev));}
+    catch(error){if(error instanceof HubError&&error.status===409&&error.code==='schedule_changed')return null;throw error;} // sent, or changed elsewhere: that decides
+    const next={...row,held:{...none,state:'cancelled'}};
+    if(!await swap(row,next))return null;
+    await drop(row.id,0,held(row).rev);
+    return next;
   }
 
   // forgotten: the relay lost a message it held (a restored backup). Whether
@@ -275,13 +291,15 @@ export function heldSchedules(e,Hold,StoreConflict,HubError,retryable) {
   const sentFiles=row=>row.files?{...row,files:row.files.map(f=>({...f,ct:null,uploaded:true}))}:row;
 
   // basisOf is what a sealed message was sealed against: its audience, every
-  // person's current devices and the group's record. When it moves, the message
-  // is sealed again.
-  async function basisOf(conv,topic,checks=[]){
-    const {audience,members}=await e.scheduledAudience(conv,topic,checks),me=await e.groupRead(checks,'kv','person');
+  // person's current devices and the group's record, and the agent it asks. When
+  // it moves, the message is sealed again.
+  async function basisOf({conv,topic,ask},checks=[]){
+    const {audience,members,events}=await e.scheduledAudience(conv,topic,checks),me=await e.groupRead(checks,'kv','person');
     const group=members.group?{conv,bootstrap:members.group.root.creator.fingerprint,hash:await wire.groupStateHash(members.group.state)}:null;
-    return {basis:JSON.stringify({audience,rosters:[...members.values()].map(p=>p.person+' '+p.hash).sort(),self:me.hash,...(group?{group:group.hash}:{})}),group};
+    return {basis:JSON.stringify({audience,rosters:[...members.values()].map(p=>p.person+' '+p.hash).sort(),self:me.hash,...(group?{group:group.hash}:{}),...(ask?{asked:asked(e.resolveAgent(ask.pid,events,members))}:{})}),group};
   }
+
+  const asked=p=>[p.state,p.held,p.host?.address,p.host?.fingerprint,p.agent_id||''].join(' ');
 
   // resealMoved marks what this device sealed for an audience or devices that
   // changed since, and what only it could send but another own device can see now.
@@ -291,8 +309,8 @@ export function heldSchedules(e,Hold,StoreConflict,HubError,retryable) {
       const h=held(row);
       if(row.state!=='pending'||!h.synced||h.tried||h.rev>0&&h.author!==e.address)continue;
       if(!h.rev){if(others(me).length)await set(row,{synced:false});continue;}
-      const seal=await e.store.get('files',sealKey(row.id,h.rev)),scope=row.conv+'/'+row.topic;
-      if(!seen.has(scope))seen.set(scope,await basisOf(row.conv,row.topic).then(b=>b.basis,()=>'')); // an unreadable chat is met when the relay or the person asks
+      const seal=await e.store.get('files',sealKey(row.id,h.rev)),scope=row.conv+'/'+row.topic+'/'+(row.ask?.pid||'');
+      if(!seen.has(scope))seen.set(scope,await basisOf(row).then(b=>b.basis,()=>'')); // an unreadable chat is met when the relay or the person asks
       if(seen.get(scope)&&seen.get(scope)!==seal?.basis)await set(row,{synced:false});
     }
   }
@@ -315,9 +333,9 @@ export function heldSchedules(e,Hold,StoreConflict,HubError,retryable) {
       if(!current||current.rev!==row.rev||current.state!=='pending')throw e.scheduledError('scheduled_stale','The scheduled message changed.');
       await e.scheduledGuard(row,copies,checks);
       if(copies.some(c=>c.at!==due*1000))throw Error('A held copy names another time.');
-      sealed={copies,checks,ops,...await basisOf(row.conv,row.topic,checks)};
+      sealed={copies,checks,ops,...await basisOf(row,checks)};
     }};
-    await e.sendDM({id:row.id,conv:row.conv,topic:row.topic,body:row.body,reply_to:row.reply_to||'',quote:row.quote||'',files,pid:row.audience.author_pid||'',beforeStore});
+    await e.scheduledMessage(row,files,beforeStore);
     if(!sealed)throw Error('The scheduled message was not prepared.');
     const copies=[];
     for(const c of sealed.copies) {
@@ -330,18 +348,21 @@ export function heldSchedules(e,Hold,StoreConflict,HubError,retryable) {
         else if(probe.state!=='queued')throw Error(probe.detail||'A copy of this message was refused.');
         else if(probe.detail)throw new HubError(0,'',probe.detail);
         else relay=true;
-      }
+      } else if(c.state==='waiting'&&/^server_unavailable/.test(c.detail||''))throw new HubError(0,'',c.detail); // what it can read is not known now
+      // Everyone would see the request but the agent it is for.
+      if(row.ask&&!relay&&c.to===row.ask.host)throw alone();
       copies.push({relay,row:c});
     }
     // Only the relay's own copies count: when nobody else can be sent one yet,
     // this device sends the message, once its reader can take it.
     const own=new Set((await e.store.get('kv','person')).devices.map(d=>d.address)),others=copies.filter(c=>!own.has(c.row.to));
-    if(!(others.length?others:copies).some(c=>c.relay))throw Object.assign(Error('This message has no copy the server could send.'),{code:'held_alone'});
+    if(!(others.length?others:copies).some(c=>c.relay))throw alone();
     copies.push(...await views(row,rev,due,copies));
     const request={v:1,base:rev-1,due,copies:copies.filter(c=>c.relay).length,...(atOnce?{now:true}:{}),...(sealed.group?{group:sealed.group}:{})};
     await e.store.write([{s:'files',k:sealKey(row.id,rev),v:{held:true,rev,row_rev:row.rev,basis:sealed.basis,request,ops:sealed.ops,copies}}],sealed.checks);
   }
 
+  const alone=()=>Object.assign(Error('This message has no copy the server could send.'),{code:'held_alone'});
   const revoked=async c=>(await e.store.get('kv','revoked-device/'+c.to+'/'+c.recipient_fp))?.fingerprint===c.recipient_fp;
 
   // views describes the schedule privately to each other human device of this person.
@@ -351,8 +372,8 @@ export function heldSchedules(e,Hold,StoreConflict,HubError,retryable) {
       const pin=await e.store.get('pins',d.address);
       if(!pin||pin.pending||pin.fingerprint!==d.fingerprint||await revoked({to:d.address,recipient_fp:d.fingerprint}))continue; // it gets no ordinary copy either
       const long=new TextEncoder().encode(row.body).length>viewBody&&copies.some(c=>c.relay&&c.row.to===d.address),id=wire.newID();
-      const view={v:1,id:row.id,rev,conv:row.conv,topic:row.topic||'',body:long?'':row.body,body_in_copy:long,reply_to:row.reply_to||'',quote:row.quote||'',due,timezone:row.timezone,
-        persons:row.audience.persons,pids:row.audience.pids,author_pid:row.audience.author_pid||'',files:row.files};
+      const ask=row.ask,view={v:ask?2:1,id:row.id,rev,conv:row.conv,topic:row.topic||'',body:long?'':row.body,body_in_copy:long,reply_to:row.reply_to||'',quote:row.quote||'',due,timezone:row.timezone,
+        persons:row.audience.persons,pids:row.audience.pids,author_pid:row.audience.author_pid||'',files:row.files,...(ask?{ask}:{})};
       const envelope=await wire.seal({v:wire.Version2,id,from:e.address,to:d.address,ts:due,kind:'message',sub:wire.SubScheduleView,replica:true,body:JSON.stringify(view)},e.keys,await e.pubOf(pin));
       out.push({relay:true,view:true,row:{id,to:d.address,envelope}});
     }
@@ -364,7 +385,7 @@ export function heldSchedules(e,Hold,StoreConflict,HubError,retryable) {
   async function kept(row,rev){
     const seal=await e.store.get('files',sealKey(row.id,rev));
     if(!seal||seal.row_rev!==row.rev)return null;
-    const basis=await basisOf(row.conv,row.topic).then(b=>b.basis,()=>'');
+    const basis=await basisOf(row).then(b=>b.basis,()=>'');
     return basis===seal.basis?seal:null; // sealing again says what changed
   }
   async function stage(id,rev,seal){
@@ -403,7 +424,10 @@ export function heldSchedules(e,Hold,StoreConflict,HubError,retryable) {
       if(await swap(row,{...row,rev:row.rev+1,state:sent?'sent':'cancelled',detail:late?'It was sent before the last change reached the server.':'',diagnostic:'',
         held:{rev:remote.rev,state:remote.state,author:remote.author,tried:0,synced:true}},ops,checks)) {
         e.changed(true,row.conv);
-        if(ops.some(o=>o.s==='outbox'))e.queueOutbox(); // a copy that waited for its reader
+        if(ops.some(o=>o.s==='outbox')) {
+          e.queueOutbox(); // a copy that waited for its reader
+          if(row.ask)e.retryHeld().catch(()=>{}); // its agent may have answered before this device knew it was sent
+        }
         break;
       }
     }
@@ -437,7 +461,7 @@ export function heldSchedules(e,Hold,StoreConflict,HubError,retryable) {
     const checks=[],files=v.files.map(f=>({sha256:f.sha256,size:f.size,name:f.name}));
     const audience={persons:v.persons,pids:v.pids,...(v.author_pid?{author_pid:v.author_pid}:{})};
     const next={id:v.id,conv:v.conv,topic:v.topic,body:v.body,...(v.reply_to?{reply_to:v.reply_to}:{}),...(v.quote?{quote:v.quote}:{}),due:new Date(v.due*1000).toISOString(),timezone:v.timezone,
-      rev:(row?.rev||0)+1,state:'pending',audience,files,...(row&&!held(row).synced&&held(row).rev>0?{detail:'Changed on another of your devices.'}:{}),
+      rev:(row?.rev||0)+1,state:'pending',audience,files,...(v.ask?{ask:v.ask}:{}),...(row&&!held(row).synced&&held(row).rev>0?{detail:'Changed on another of your devices.'}:{}),
       held:{rev:remote.rev,state:remote.state,author:remote.author,tried:0,synced:true}};
     const ops=await e.scheduledReferenceOps(row?.files,files,checks);
     if(await swap(row||undefined,next,ops,checks)){later.delete(v.id);await drop(v.id,0,remote.rev);e.changed();}

@@ -362,22 +362,30 @@ func (a *Agent) AskAgentReplyInTopicQueued(id, pid, kind, body, topic, replyTo s
 	if sendGroup != "" && !protocol.ValidID(sendGroup) {
 		return QueuedSendResult{}, errors.New("invalid human send group")
 	}
-	// Local prechecks only; each attempt repeats them against what is current then.
-	if _, err = a.askOutgoing(info, kind, body, topic, replyTo, receiver, nil); err != nil {
-		return QueuedSendResult{}, err
-	}
-	if _, err = a.prepareReplyReceiver(receiver); err != nil {
-		return QueuedSendResult{}, err
-	}
-	placed, err := a.outgoingTopic(info.Conv, topic, replyTo)
-	if err != nil {
-		return QueuedSendResult{}, err
-	}
-	if err = checkParticipationTopic(a.store.db, info.Topic, envelope.Inner{Conv: info.Conv, Topic: placed, ReplyTo: replyTo}); err != nil && !errors.Is(err, errParticipationTopicPending) {
+	if err = a.askFits(info, kind, body, topic, replyTo, receiver); err != nil {
 		return QueuedSendResult{}, err
 	}
 	ask := &ScheduledAsk{PID: info.PID, Kind: kind, HostAddress: info.Host.Address, HostFingerprint: info.Host.Fingerprint, AgentID: info.AgentID, SendGroup: sendGroup, Receiver: receiver}
 	return a.QueueSend(ScheduledSendInput{ID: id, Conv: info.Conv, Topic: topic, Body: body, ReplyTo: replyTo, Quote: replyTo, Files: files, ask: ask}, "", wait)
+}
+
+// askFits makes an ask's local prechecks only; each attempt repeats them
+// against what is current then.
+func (a *Agent) askFits(info ParticipationInfo, kind, body, topic, replyTo string, receiver *ReplyReceiver) error {
+	if _, err := a.askOutgoing(info, kind, body, topic, replyTo, receiver, nil); err != nil {
+		return err
+	}
+	if _, err := a.prepareReplyReceiver(receiver); err != nil {
+		return err
+	}
+	placed, err := a.outgoingTopic(info.Conv, topic, replyTo)
+	if err != nil {
+		return err
+	}
+	if err = checkParticipationTopic(a.store.db, info.Topic, envelope.Inner{Conv: info.Conv, Topic: placed, ReplyTo: replyTo}); err != nil && !errors.Is(err, errParticipationTopicPending) {
+		return err
+	}
+	return nil
 }
 
 // askable is the participation an ask names, when it can be asked now.
@@ -953,9 +961,11 @@ func (b *sendBatch) names(id string) bool {
 // them for the drain's one transaction.
 func (a *Agent) storeConvOutbox(ctx context.Context, copies []outCopy, local envelope.Inner, claim func(*sql.Tx, string) error, jobKey string, before beforeConvStore, binding *replyBinding) error {
 	if h := holding(ctx); h != nil {
-		if jobKey != "" || binding != nil {
-			return errors.New("the relay holds only an ordinary message")
+		if binding != nil {
+			return errors.New("the relay holds no message with a reply receiver")
 		}
+		// jobKey: this device's own agent is asked. Its job is recorded when
+		// the relay has sent the message (closeSchedule), not before.
 		return a.storeHeld(h, copies, local, claim, before)
 	}
 	b := stagingBatch(ctx)

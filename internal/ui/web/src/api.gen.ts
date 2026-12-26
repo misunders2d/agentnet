@@ -1327,6 +1327,9 @@ export interface ScheduleDraft {
   timezone: string;
   files?: string[];
   audience?: ScheduledAudience;
+  ask_pid?: string;
+  kind?: string;
+  send_group?: string;
 }
 
 export interface ScheduledAudience {
@@ -1356,6 +1359,7 @@ export interface ScheduledSend {
   files: ScheduledFile[] | null;
   detail?: string;
   sync?: string;
+  ask_pid?: string;
 }
 
 export interface SearchHit {

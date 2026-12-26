@@ -30,6 +30,11 @@ type ScheduleDraft struct {
 	Timezone string                    `json:"timezone"`
 	Files    []string                  `json:"files,omitempty"`
 	Audience *client.ScheduledAudience `json:"audience,omitempty"`
+	// AskPID, on create only, makes it a question (or, by Kind, a task) for
+	// that agent; copies for several agents share one SendGroup.
+	AskPID    string `json:"ask_pid,omitempty"`
+	Kind      string `json:"kind,omitempty"`
+	SendGroup string `json:"send_group,omitempty"`
 }
 type ScheduleAction struct {
 	ID  string `json:"id"`
@@ -108,10 +113,20 @@ func (l *Live) ChangeSchedule(ctx context.Context, what string, d ScheduleDraft)
 	if d.ID != "" && !protocol.ValidID(d.ID) || what != "create" && (!protocol.ValidID(d.ID) || d.Rev < 1) || what == "create" && d.Rev != 0 {
 		return client.ScheduledSend{}, Refuse("Choose the exact scheduled message and current revision.")
 	}
+	if d.Kind == "" && d.AskPID != "" {
+		d.Kind = "question"
+	}
+	if d.AskPID == "" && d.Kind+d.SendGroup != "" || d.AskPID != "" && (what != "create" || !protocol.ValidID(d.AskPID)) {
+		return client.ScheduledSend{}, Refuse("Choose the exact agent to ask.")
+	}
 	in := client.ScheduledSendInput{ID: d.ID, Conv: d.Conv, Topic: d.Topic, Body: d.Body, ReplyTo: d.ReplyTo, Quote: d.Quote, Due: d.Due, Timezone: d.Timezone, Files: files, Audience: d.Audience}
 	var row client.ScheduledSend
 	switch what {
 	case "create":
+		if d.AskPID != "" {
+			row, err = l.a.ScheduleAsk(in, d.AskPID, d.Kind, d.SendGroup)
+			break
+		}
 		row, err = l.a.ScheduleSend(in)
 	case "edit":
 		row, err = l.a.EditScheduledSend(d.ID, d.Rev, in)

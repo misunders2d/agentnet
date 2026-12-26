@@ -35,8 +35,25 @@ assert.equal(edit.rev,4);assert(!('audience'in edit));assert(!('files'in edit));
 assert.deepEqual(scheduleEdit(row,'edited',attempt.payload.due,'UTC',true,audience).files,[]);
 assert.equal(scheduleEdit(row,'edited',attempt.payload.due,'UTC',false,audience).audience,audience);
 const eligible={supported:true,conv:'conv',ordinary:true};assert.equal(scheduleReason(eligible),'');
-for(const flag of ['frozen','visitor','newTopic','missing','followup'])assert(scheduleReason({...eligible,[flag]:true}),flag);
+for(const flag of ['frozen','visitor','gone','missing','followup'])assert(scheduleReason({...eligible,[flag]:true}),flag);
 assert(scheduleReason({...eligible,ordinary:false}));assert(scheduleReason({...eligible,supported:false}));
+{
+ // Two tagged agents in a topic the message opens: one save, a copy each.
+ let n=0;const newID=()=>(++n).toString(16).padStart(32,'0'),fresh=model.scheduleTopic({...attempt.draft,topic:'old',newTopic:true},newID);
+ const two=captureSchedule(id,'conv','ask both',fresh,attempt.payload.due,'UTC',attempt.payload.audience,['p1','p2'],newID),[a,b]=two.payloads;
+ assert.equal(two.payload,a);assert.equal(a.id,id);assert.notEqual(b.id,id);assert.deepEqual([a.ask_pid,b.ask_pid],['p1','p2']);assert.equal(a.kind,'question');assert(a.send_group&&a.send_group===b.send_group);assert.equal(a.topic,fresh.topic);assert.notEqual(a.topic,'old');assert.equal(b.topic,a.topic);
+ const alone=captureSchedule(id,'conv','ask one',attempt.draft,attempt.payload.due,'UTC',attempt.payload.audience,['p1'],newID);assert.equal(alone.payloads.length,1);assert(!('send_group' in alone.payload));assert(!('ask_pid' in attempt.payload));
+ const sent=[],cancelled=[];let refuse=true,lost=false;
+ const api={stage:async()=>'s'+sent.length,discard:async()=>{},createSchedule:async p=>{sent.push(p);if(refuse&&p.id===b.id)throw Error('The scheduled message is unavailable or could not be saved.');return {id:p.id,rev:3,state:'pending'};},cancelSchedule:async(...x)=>{if(lost)throw Error('offline');cancelled.push(x);}};
+ await assert.rejects(submitSchedule(api,two),e=>model.scheduleRefused(e));assert.deepEqual(cancelled,[[id,3]],'the copy already saved is taken back');
+ lost=true;await assert.rejects(submitSchedule(api,two),e=>!model.scheduleRefused(e));
+ refuse=false;sent.length=0;assert.equal((await submitSchedule(api,two)).id,id);assert.deepEqual(sent.map(p=>p.id),[id,b.id]);assert.notEqual(sent[0].files[0],sent[1].files[0],'each copy has its own files');
+ await assert.rejects(submitSchedule({...api,createSchedule:async p=>({id:p.id,state:'cancelled'})},alone),e=>model.scheduleRefused(e));
+ // Afterwards the composer is back where it was, not in a topic that does not exist yet.
+ const current={...attempt.draft,topic:'old',newTopic:true},left=model.clearScheduledDraft({...current,text:two.draft.text},two);assert.equal(left.newTopic,false);assert.equal(left.topic,'old');assert.equal(left.text,'');
+ const typed=model.clearScheduledDraft({...current,text:'more'},two);assert.equal(typed.newTopic,true);assert.equal(typed.text,'more');
+ const same=(asks,draft=fresh)=>model.sameSchedule(two,'ask both',draft,asks,localScheduleTime(new Date(a.due)),a.audience);assert(same(['p1','p2']));assert(same(['p1','p2'],{...fresh,topic:'newer'}));assert(!same(['p1']));assert(!same(['p1','p2'],{...fresh,newTopic:false}));
+}
 console.log('PASS real scheduling model: immutable payload/files/audience; lost response same-ID re-stage one row; conflict/past guards; changed draft/file/topic; edits retain audience/files; eligibility/timezone');
 const opaque={workspace:'bound-host',name:file.name,size:file.size,arrayBuffer:()=>file.arrayBuffer()};
 await submitSchedule({stage:async()=>opaque,discard:async()=>{},createSchedule:async p=>{assert.equal(p.files[0],opaque,'browser opaque wrapper remains unmodified');assert.equal(new TextDecoder().decode(await p.files[0].arrayBuffer()),'real bytes');return{id:p.id};}},attempt);
