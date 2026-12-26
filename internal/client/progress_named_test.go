@@ -80,8 +80,12 @@ func TestCapabilityFixtureDropsOnlyRequestedReader(t *testing.T) {
 // They explicitly omit unrelated Drive/model/notification/typing/continuation/
 // follow-up readers and the agent discovery hint, rather than truncate readers.
 func olderRoomFixtureCaps(caps []string) []string {
+	// Before ctl4, ctl3 was the explicit control reader. No rd3 then.
+	if slices.Contains(caps, protocol.CapControlV2) {
+		caps = withCap(caps, protocol.CapControl)
+	}
 	return slices.DeleteFunc(slices.Clone(caps), func(cap string) bool {
-		return slices.Contains([]string{protocol.CapControlV2, protocol.CapDriveSpace, protocol.CapModelSyncV2, protocol.CapNotify, protocol.CapTyping, protocol.CapContinuation, protocol.CapRequestSteer, protocol.CapAgent}, cap)
+		return slices.Contains([]string{protocol.CapControlV2, protocol.CapReadSyncV3, protocol.CapDriveSpace, protocol.CapModelSyncV2, protocol.CapNotify, protocol.CapTyping, protocol.CapContinuation, protocol.CapRequestSteer, protocol.CapAgent}, cap)
 	})
 }
 

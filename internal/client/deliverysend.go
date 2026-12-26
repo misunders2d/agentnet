@@ -32,7 +32,7 @@ END;
 `
 
 func deliveryTrigger(event, name string) string {
-	return "CREATE TRIGGER delivery_"+name+" AFTER "+event+` ON outbox
+	return "CREATE TRIGGER delivery_" + name + " AFTER " + event + ` ON outbox
  WHEN NEW.state IN ('custody','delivered') AND coalesce(NEW.sub,'')='' AND NEW.ref_id IS NULL BEGIN
  INSERT INTO delivery_out(reader,conv,lid)
  SELECT d.fingerprint,coalesce(NEW.conv,''),coalesce(nullif(NEW.lid,''),NEW.id)
@@ -79,7 +79,7 @@ func deliveryPage(tx *sql.Tx, fp string) ([]deliveryWork, bool, error) {
 	err = tx.QueryRow("SELECT v FROM config WHERE k=?", key).Scan(&raw)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		c = deliveryCursor{time.Now().Unix()+1, "", 2000}
+		c = deliveryCursor{time.Now().Unix() + 1, "", 2000}
 	case err != nil:
 		return nil, false, err
 	default:

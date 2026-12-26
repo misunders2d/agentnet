@@ -19,8 +19,8 @@ CREATE TABLE delivery_marks(
 var deliverySyncSchema = deliveryInboxSchema + deliveryQueueSchema +
 	deliveryTrigger("INSERT", "insert") + deliveryTrigger("UPDATE OF state", "update") +
 	viewTable("delivery_marks", "delivery_marks", func(row string) string {
-	return "SELECT CASE WHEN " + row + ".conv='' THEN '*' ELSE 'c:'||" + row + ".conv END AS k"
-})
+		return "SELECT CASE WHEN " + row + ".conv='' THEN '*' ELSE 'c:'||" + row + ".conv END AS k"
+	})
 
 // Only the admitted original can display a mark. In particular a claimed
 // history key or copying a mark's logical ID alone proves nothing.

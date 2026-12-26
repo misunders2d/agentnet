@@ -200,8 +200,8 @@ export async function openIDB(name = "agentnet", lock, onUpgrade) {
       // delivers a reconnect backlog newest first, so local arrival inverts it.
       if(oldVersion<14){const kv=tx.objectStore("kv");kv.createIndex("receive_sent",["address","fingerprint","ts","at"]);for(let c=await kv.openCursor(IDBKeyRange.bound(receivePendingPrefix,receivePendingPrefix+"\uffff"));c;c=await c.continue())if(c.value&&typeof c.value==="object"&&!Number.isFinite(c.value.ts))await c.update({...c.value,ts:pendingSent(c.value.envelope)});}
       if(oldVersion<15)tx.objectStore("kv").createIndex("older_history",["conv","state","last"]);
-      if(oldVersion<17)tx.objectStore("outbox").createIndex("delivery_at",["at","id"]);
       if(oldVersion<16)for(const s of ["inbox","outbox"])tx.objectStore(s).createIndex("lid","lid");
+      if(oldVersion<17)tx.objectStore("outbox").createIndex("delivery_at",["at","id"]);
 
     },
     blocked: onBlocked,
@@ -2712,7 +2712,14 @@ export class Engine {
         continue;
       }
       if(old?.state===state&&previous?.state!=="expired")continue;
-      const hash=conv?await wire.groupHistoryContentHash(conv,row):(await this.directHistory().source(row,true))?.hash;
+      let hash;
+      if(conv)hash=await wire.groupHistoryContentHash(conv,row);
+      else {
+        // Private receiver setup or unavailable legacy proof is not a
+        // visible direct message. It cannot block the rest of the page.
+        try{hash=(await this.directHistory().source(row,true))?.hash;}
+        catch(e){if(e instanceof Hold)continue;throw e;}
+      }
       if(hash)batch.deliveries.push({conv,lid,fingerprint:this.fp,state,hash});
     }
     if(!keys.length){

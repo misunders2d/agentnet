@@ -32,6 +32,7 @@ type ReadRef struct {
 	Fingerprint string `json:"fingerprint"`
 	LID         string `json:"lid"`
 }
+
 type DeliveryMark struct {
 	ReadRef
 	Hash  string `json:"hash"`
@@ -39,12 +40,12 @@ type DeliveryMark struct {
 }
 
 type ReadSync struct {
-	V      int             `json:"v"`
-	Person string          `json:"person"`
-	Roster string          `json:"roster"`
-	Refs   []ReadRef       `json:"refs"`
-	Marks  []AttentionMark `json:"marks,omitempty"`
-	Deliveries []DeliveryMark `json:"deliveries,omitempty"`
+	V          int             `json:"v"`
+	Person     string          `json:"person"`
+	Roster     string          `json:"roster"`
+	Refs       []ReadRef       `json:"refs"`
+	Marks      []AttentionMark `json:"marks,omitempty"`
+	Deliveries []DeliveryMark  `json:"deliveries,omitempty"`
 }
 
 func ParseReadSync(data []byte) (ReadSync, error) {
