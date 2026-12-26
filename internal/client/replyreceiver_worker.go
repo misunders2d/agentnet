@@ -121,6 +121,11 @@ func (a *Agent) ReplyBindingHolds(binding, ref string) (bool, error) {
 	return n > 0, err
 }
 
+// waitingReplyInputsQuery runs on every worker pass: the few waiting inputs
+// first (CROSS JOIN fixes the order), then their messages by id. From the
+// inbox side it read every message in those states.
+const waitingReplyInputsQuery = `SELECT i.id,i.sender,i.kind,i.body,coalesce(i.reply_to,''),coalesce(i.status,''),coalesce(i.verified_by,''),coalesce(i.agent_id,''),x.binding,i.arrival FROM reply_receiver_inputs x CROSS JOIN reply_receivers b ON b.id=x.binding CROSS JOIN inbox i ON i.id=x.inbox_id WHERE x.state='pending' AND b.canceled_at IS NULL AND json_extract(b.receiver,'$.kind')='managed_agent' AND coalesce(json_extract(b.receiver,'$.remote.role'),'')!='origin' AND i.state IN ('','pending','accepted','held','awaiting','conv_held','part_waiting') AND i.arrival>? ORDER BY i.arrival LIMIT 1`
+
 func (a *Agent) claimReplyReceiverJob(available ...func(dbq, *ExecutorStamp) (bool, error)) (job, bool, error) {
 	a.drainReceiverSetups()
 	a.drainCodexReplyInputs()
@@ -138,7 +143,7 @@ func (a *Agent) claimReplyReceiverJob(available ...func(dbq, *ExecutorStamp) (bo
 		var j job
 		var binding, wireAgent string
 		var arrival int64
-		err = tx.QueryRow(`SELECT i.id,i.sender,i.kind,i.body,coalesce(i.reply_to,''),coalesce(i.status,''),coalesce(i.verified_by,''),coalesce(i.agent_id,''),x.binding,i.arrival FROM reply_receiver_inputs x JOIN reply_receivers b ON b.id=x.binding JOIN inbox i ON i.id=x.inbox_id WHERE x.state='pending' AND b.canceled_at IS NULL AND json_extract(b.receiver,'$.kind')='managed_agent' AND coalesce(json_extract(b.receiver,'$.remote.role'),'')!='origin' AND i.state IN ('','pending','accepted','held','awaiting','conv_held','part_waiting') AND i.arrival>? ORDER BY i.arrival LIMIT 1`, after).Scan(&j.ID, &j.From, &j.Kind, &j.Body, &j.ReplyTo, &j.Status, &j.Key, &wireAgent, &binding, &arrival)
+		err = tx.QueryRow(waitingReplyInputsQuery, after).Scan(&j.ID, &j.From, &j.Kind, &j.Body, &j.ReplyTo, &j.Status, &j.Key, &wireAgent, &binding, &arrival)
 		if errors.Is(err, sql.ErrNoRows) {
 			if err = tx.Commit(); err != nil {
 				return job{}, false, err
