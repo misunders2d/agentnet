@@ -1188,9 +1188,11 @@ func (s *store) convMessages(conv, self, selfFP string, own map[string]bool, sel
 		return nil, err
 	}
 	if !partial && !only {
-		for id, files := range receivedFiles { // known from history only: where its request stands
-			if err := markHistoryAvailabilityIn(s.db, id, files); err != nil {
-				return nil, err
+		// Known from history only: where its request stands. A failed lookup
+		// leaves that file "requestable"; it never fails the chat.
+		for id, files := range receivedFiles {
+			for i := range files {
+				markHistoryAvailabilityIn(s.db, id, files[i:i+1])
 			}
 		}
 	}
