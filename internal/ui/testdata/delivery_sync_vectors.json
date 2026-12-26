@@ -1,0 +1,13 @@
+[
+  {"name":"one check","state":"custody","valid":true},
+  {"name":"two checks","state":"delivered","valid":true},
+  {"name":"direct request","state":"delivered","direct":true,"valid":true},
+  {"name":"no withdrawal","state":"none"},
+  {"name":"no execution status","state":"answered"},
+  {"name":"no mixed attention","state":"custody","mixed":true},
+  {"name":"legacy payload","state":"custody","legacy":true},
+  {"name":"wrong digest","state":"delivered","invalidHash":true},
+  {"name":"duplicate reference","state":"delivered","duplicate":true},
+  {"name":"one full page","state":"custody","count":64,"valid":true},
+  {"name":"oversized page","state":"delivered","count":65}
+]

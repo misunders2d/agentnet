@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 )
@@ -86,5 +87,46 @@ func TestReadSyncAttentionCombinedBound(t *testing.T) {
 	raw, _ = json.Marshal(r)
 	if _, err := ParseReadSync(raw); err == nil {
 		t.Fatal("address used as fingerprint writer")
+	}
+}
+
+func TestReadSyncDeliveryVectors(t *testing.T) {
+	raw, err := os.ReadFile("../ui/testdata/delivery_sync_vectors.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Name, State                                         string
+		Direct, Valid, Duplicate, Legacy, InvalidHash, Mixed bool
+		Count                                               int
+	}
+	if err = json.Unmarshal(raw, &cases); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range cases {
+		r := ReadSync{V: 3, Person: NewID(), Roster: strings.Repeat("a", 64), Refs: []ReadRef{}}
+		if v.Legacy {
+			r.V = 2
+		}
+		for range max(1, v.Count) {
+			d := DeliveryMark{ReadRef: ReadRef{Fingerprint: "aaaaaaaa-bbbbbbbb-cccccccc-dddddddd", LID: NewID()}, Hash: r.Roster, State: v.State}
+			if !v.Direct {
+				d.Conv = strings.Repeat("c", 64)
+			}
+			if v.InvalidHash {
+				d.Hash = "bad"
+			}
+			r.Deliveries = append(r.Deliveries, d)
+		}
+		if v.Duplicate {
+			r.Deliveries = append(r.Deliveries, r.Deliveries[0])
+		}
+		if v.Mixed {
+			r.Refs = append(r.Refs, r.Deliveries[0].ReadRef)
+		}
+		record, _ := json.Marshal(r)
+		if _, err := ParseReadSync(record); (err == nil) != v.Valid {
+			t.Errorf("%s: %v", v.Name, err)
+		}
 	}
 }
