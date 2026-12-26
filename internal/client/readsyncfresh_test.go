@@ -312,3 +312,65 @@ func TestReadMarkAdmissionTrustsCurrentMemberList(t *testing.T) {
 		t.Fatal("a mark was admitted on a list no stream keeps current")
 	}
 }
+
+// The other side of that: sending a read mark to another own device asks for
+// no roster while the member list names the pinned one. A send in the same
+// moment then stays one trip (TestSendCurrencyWarmAsk). Without a current
+// list it asks.
+func TestReadMarkDeliveryTrustsCurrentMemberList(t *testing.T) {
+	w := newWorld(t, "")
+	a := w.alice
+	stop := runAgent(t, a)
+	runAgent(t, w.bob)
+	persons(t, a, w.bob)
+	phone := linked(t, a)
+	conv := newDM(t, w.bob, a)
+	if _, err := w.bob.SendConv(tctx(t), conv, ConvOutgoing{Body: "read me"}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the message", func() bool { return len(convBodies(t, a, conv)) == 1 })
+	stop() // the mark stays queued, and lists come only from here
+	id, _ := readState(t, a, conv, "read me")
+	if err := a.MarkRead([]string{id}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.syncReadMarks(); err != nil {
+		t.Fatal(err)
+	}
+	var raw string
+	if err := a.store.db.QueryRow(`SELECT envelope FROM outbox WHERE sub=? AND recipient=? AND state=?`, envelope.SubReadSync, phone.Address, stateQueued).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var env envelope.Envelope
+	if err := json.Unmarshal([]byte(raw), &env); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.sendKey(tctx(t), phone.Address); err != nil { // as deliver does first
+		t.Fatal(err)
+	}
+	rosters := func() (n int) {
+		t.Helper()
+		before := len(w.hub.Requests())
+		if _, allowed, err := a.mayDeliverReadSync(env); err != nil || !allowed {
+			t.Fatalf("allowed %t: %v", allowed, err)
+		}
+		for _, r := range w.hub.Requests()[before:] {
+			if strings.HasPrefix(r, a.Address+" GET /v1/persons/") {
+				n++
+			}
+		}
+		return n
+	}
+	if rosters() == 0 {
+		t.Fatal("a mark left on a list no stream keeps current")
+	}
+	m, err := a.Members(tctx(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, _ := json.Marshal(m)
+	a.onMembers(list)
+	if n := rosters(); n != 0 {
+		t.Fatalf("%d roster requests for a mark the member list vouches for", n)
+	}
+}
