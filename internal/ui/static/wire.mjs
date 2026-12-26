@@ -17,7 +17,7 @@ export const Version = 1;                // envelope.Version
 export const Version2 = 2;               // envelope.Version2: conversation messages
 export const Version3 = 3;               // envelope.Version3: a control (reaction, revision, retraction) about one message
 export const CapControl = "ctl3";        // protocol.CapControl: this device reads version 3 controls
-export const CapControlV2 = "ctl4";      // protocol.CapControlV2: also reads revisions with attachment changes or empty text (MEL-913); advertised alongside ctl3 for older senders and implies ctl3 + typing1 for new readers
+export const CapControlV2 = "ctl4";      // protocol.CapControlV2: also reads revisions with attachment changes or empty text (MEL-913); implies ctl3 + typing1 since v0.11.31
 export const SubReaction = "reaction", SubRevision = "revision", SubRetraction = "retraction";
 export const SubStatus = "status", SubDecision = "decision"; // headless: a host's per-request state; an operator's decision to a host (hdl1)
 export const CapContinuation = "cont1";
