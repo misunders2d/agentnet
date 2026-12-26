@@ -42,15 +42,19 @@ problems=$(jq -r '
 	def results(titles): [.[] | select(.title | IN(titles)) | .title as $t | .jobs[]
 			| select($t == "full" or .conclusion != "skipped")
 			| {name: (.name | stands_for), result: (.conclusion // .status), at: (if .status == "completed" then .completed_at else "9" end)}]
-		| sort_by(.at) | reduce .[] as $j ({}; .[$j.name] = $j.result);
+		| sort_by(.at, .result != "success") | reduce .[] as $j ({}; .[$j.name] = $j.result);
+	# Every job a full run has. A job added to go.yml counts by itself; one that
+	# leaves it must leave here too.
+	def expected: ("ubuntu-latest", "macos-latest", "windows-latest" | "native (\(.))", "native-rendered (\(.))"),
+		(range(6) | "windows-client (\(.))"), (range(2) | "macos-client (\(.))"), "race-build", "race-plan",
+		((range(28) | "client-\(.)"), "pkgs", "cmd-0", "cmd-1", "ui-0", "ui-1", "ui-2" | "race (\(.))"), "container",
+		("ubuntu-22.04", "windows-latest", "macos-latest" | "desktop / app (\(.))"), "android-qualification / android";
 	(map(select(.title == "full")) | sort_by(.created_at) | last) as $full
 	| if $full == null then "no full run of go.yml on this commit"
 	  elif $full.status != "completed" then "the full run has not ended: \($full.status)"
-	  else ([$full.jobs[].name | select(. != "windows-task-probe")]) as $names
+	  else ([expected, ($full.jobs[].name | select(. != "windows-task-probe"))] | unique) as $names
 		| results("full", "whole jobs") as $now | results("10x history") as $ten
-		| ("native (", "native-rendered (", "windows-client (", "macos-client (", "race (", "container", "desktop / ", "android-qualification"
-			| . as $part | select($names | any(startswith($part)) | not) | "\($part): not in the full run"),
-		  ($names[] | select($now[.] != "success") | "\(.): \($now[.])"),
+		| ($names[] | select($now[.] != "success") | "\(.): \($now[.] // "not run")"),
 		  ($names[] | select(startswith("desktop / ") or startswith("android-qualification")) | select($ten[.] != "success")
 			| "\(.) with ten times the history: \($ten[.] // "not run")")
 	  end' <<<"$all")
