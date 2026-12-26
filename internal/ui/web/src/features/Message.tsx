@@ -128,6 +128,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
   const attention = !targets && !readOnly && store.canMarkUnread(m);
   const pictures = !m.deleted && !editing && !compact && !(m.kind === "task" && m.proposal?.proposal_id) && picturesOnly(m, broken);
   const driveReady = useDriveReady(pictures && live && !isThreadMsg(m));
+  useEffect(() => { if (!driveReady) setDrive(null); }, [driveReady]);
   // A reminder on a stored message, where this device keeps reminders (a computer).
   const reminder = live ? reminderOf(ctx.overview, m.id) : undefined;
   const remindable = { id: m.id, text: reminder || remind !== null ? firstLine(replyText(shownText(m)), 90) : "" };
