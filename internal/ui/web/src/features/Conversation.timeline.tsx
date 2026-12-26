@@ -323,6 +323,18 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
     setThrough(to + HISTORY_PAGE < groups.length ? groups[to + HISTORY_PAGE - 1].key : undefined);
   };
 
+  // Back again before the old side was gone (a refused delete, a quick switch):
+  // WebKit hides a leaving side with display:none (styles.css), which resets
+  // its scrolling. Put it back before its scroll event reads as the top.
+  const left = useRef(leaving);
+  useLayoutEffect(() => {
+    const el = box.current, returned = left.current && !leaving;
+    left.current = leaving;
+    if (!returned || !el || el.scrollTop > 0) return;
+    if (atBottom.current) el.scrollTop = el.scrollHeight;
+    else if (lastScrollTop.current) el.scrollTop = lastScrollTop.current;
+  }, [leaving]);
+
   // Open at the bottom or at the focused message; afterwards follow new
   // messages only while at the bottom (or when they are your own).
   let placedOnEntry = false;
