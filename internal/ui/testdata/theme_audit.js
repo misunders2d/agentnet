@@ -92,8 +92,8 @@ window.audit = ({ touch = false } = {}) => {
   // drawn, so these look at the messages, not at what is visible.
   const log = root.querySelector('[data-part=timeline]')?.parentElement, pane = log?.getBoundingClientRect();
   if (log) {
-    // Something drawn over it: a control or a floating button, not its own parts.
-    const covered = (el, r) => { const n = root.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2), row = el.closest('[data-part=message]'); return !!n && !n.contains(el) && !el.contains(n) && !!(n.closest('button,[data-part=message-tools]') && !(row && row.contains(n) && !n.closest('[data-part=message-tools]'))); };
+    // A control of the chat drawn over it, not its own parts and not an open window.
+    const covered = (el, r) => { const n = root.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2), row = el.closest('[data-part=message]'); return !!n && log.contains(n) && !n.contains(el) && !el.contains(n) && !!(n.closest('button,[data-part=message-tools]') && !(row && row.contains(n) && !n.closest('[data-part=message-tools]'))); };
     const seen = el => { if (!el) return false; const r = el.getBoundingClientRect(); return r.width > 1 && r.height > 1 && r.top >= pane.top - 1 && r.bottom <= pane.bottom + 1 && css(el).visibility === 'visible' && fade(el) > .05 && !covered(el, r); };
     const rows = [...log.querySelectorAll('[data-part=message]')].filter(el => el.querySelector('[data-part=bubble]')), author = el => el.dataset.author || el.dataset.from;
     let run = [];

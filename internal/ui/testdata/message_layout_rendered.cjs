@@ -108,9 +108,8 @@ const { start } = require('./theme_world.cjs');
       await page.getByRole('button', { name: 'Cancel reply', exact: true }).click();
     }
     // Every message says when, inside itself, and yours how far it got.
-    const fromPhone = x => /^Fourth one/.test(x.text); // no delivery state from the phone that sent it yet
     const said = await page.locator('[data-part=bubble]').evaluateAll(all => all.map(el => { const b = el.getBoundingClientRect(), t = [...el.querySelectorAll('[data-part=message-time]')].pop()?.getBoundingClientRect(); return { text: el.textContent.slice(0, 40), mine: el.closest('[data-from]').dataset.from === 'me', mark: !!el.querySelector('[data-delivery]'), corner: t && t.width > 0 && b.right - t.right < 24 && b.bottom - t.bottom < 16 }; }));
-    assert(said.length > 5 && said.every(x => x.corner && (!x.mine || x.mark || fromPhone(x))), name + ': time and mark in every message ' + JSON.stringify(said.filter(x => !x.corner || x.mine && !x.mark && !fromPhone(x))));
+    assert(said.length > 5 && said.every(x => x.corner && (!x.mine || x.mark)), name + ': time and mark in every message ' + JSON.stringify(said.filter(x => !x.corner || x.mine && !x.mark)));
     if (open === 'group') {
       const report = await box(bubble('Checked all three suppliers')), text = await box(bubble('I went through the photos'));
       if (wide) {
