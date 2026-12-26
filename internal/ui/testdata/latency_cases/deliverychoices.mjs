@@ -70,9 +70,15 @@ for (const attempt of [1, 2]) {
         ? !!retry() && visibleText('This stored message cannot be retried safely.')
         : !error() && stored.state === 'queued'));
 }
-const queued = () => storedRow() && control(/^Sending\b/, storedRow());
-await until(queued, 'exact stored original shows queued');
-await openDetails('deliverychoices.queued-details', queued());
+// A message on its way shows a clock beside its time, "Sending" to a screen
+// reader; its details open from its menu, as every message's do.
+const queued = () => storedRow()?.querySelector('[data-part="message-time"] [data-delivery="queued"]');
+await until(() => queued()?.getClientRects().length && onScreen(queued().parentElement), 'exact stored original shows queued');
+assert(queued().parentElement.querySelector('.sr-only')?.textContent === 'Sending', 'the queued mark has no words');
+await reveal(storedRow());
+await tap('deliverychoices.queued-menu', storedRow().querySelector('button:is([aria-label="More actions"],[aria-label="Message actions"])'),
+  () => onScreen(control('Details')), 'the stored message menu offers its details');
+await openDetails('deliverychoices.queued-details', control('Details'));
 
 const local = value => rowFor(value)?.querySelector('[data-local-send]');
 const recovery = () => sheet('Saved messages');

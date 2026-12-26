@@ -97,6 +97,8 @@ export function Toolbar({ m, ctx, can, acts, left, menuOpen, onMenuOpen, title, 
     setOpen(true);
   };
   const hide = () => { if (bar.current && !toolsHeld(bar.current)) setOpen(false); };
+  // Its menu or window has closed: with the mouse elsewhere the row goes as well.
+  const closed = (open: boolean) => { if (!open && !bar.current?.matches(":hover")) hide(); };
   const btn = "grid size-11 fine-only:size-8 shrink-0 place-items-center rounded-[inherit] text-text-2 hover:bg-sunken hover:text-ink data-[popup-open]:bg-sunken data-[popup-open]:text-ink";
   const pill = "flex w-max items-center rounded-[inherit] bg-surface stroke shadow-pop-sm" + (left ? " flex-row-reverse" : "");
   const answer = (quote?: ReplyQuote) => {
@@ -110,7 +112,7 @@ export function Toolbar({ m, ctx, can, acts, left, menuOpen, onMenuOpen, title, 
     setQuote(open && can.reply ? pressed.current || quoteOf() : null);
     pressed.current = null;
     onMenuOpen(open);
-  }}>
+  }} onOpenChangeComplete={closed}>
     <Menu.Trigger aria-label="More actions" title="More actions" onPointerDown={() => { pressed.current = menuOpen ? null : quoteOf(); }} className={btn}><IconDots size={18} /></Menu.Trigger>
     <Menu.Portal container={portal}>
       <Menu.Positioner side="bottom" align={left ? "start" : "end"} sideOffset={6} collisionPadding={12} className="z-50">
@@ -129,7 +131,7 @@ export function Toolbar({ m, ctx, can, acts, left, menuOpen, onMenuOpen, title, 
   return (
     <div className={"pointer-events-none absolute inset-y-0 -bottom-1 z-10 flex w-11 flex-col justify-end fine-only:w-8 " + (left ? "right-[calc(100%-8px)] items-end" : "left-[calc(100%-8px)] items-start")}>
       <div ref={bar} data-part="message-tools" data-open={open || undefined}
-        onPointerEnter={e => { if (e.pointerType !== "touch") show(); }} onFocus={show} onPointerLeave={hide}
+        onPointerEnter={e => { if (e.pointerType !== "touch") show(); }} onFocus={e => { if (e.target.matches(":focus-visible")) show(); }} onPointerLeave={hide}
         onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget) && !e.currentTarget.matches(":hover")) hide(); }}
         onKeyDown={e => {
           if (e.key !== "Escape" || !open || !e.currentTarget.contains(e.target as Node)) return; // a menu's own keys pass through here too
@@ -137,9 +139,9 @@ export function Toolbar({ m, ctx, can, acts, left, menuOpen, onMenuOpen, title, 
           setOpen(false);
           e.currentTarget.closest<HTMLElement>("[data-message-bubble]")?.focus();
         }}
-        className="pointer-events-auto sticky bottom-2 rounded-full opacity-0 transition-opacity duration-150 group-hover/msg:opacity-100 group-has-[:focus-visible]/msg:opacity-100 has-[[data-popup-open]]:opacity-100">
+        className="pointer-events-auto sticky bottom-2 rounded-full opacity-0 transition-opacity duration-150 group-hover/msg:opacity-100 group-has-[:focus-visible]/msg:opacity-100 has-[[data-popup-open]]:opacity-100 data-[open]:opacity-100">
         <div className={pill}>
-          {can.react ? <ReactPopover m={m} ctx={ctx} wide all onDone={() => setOpen(false)}
+          {can.react ? <ReactPopover m={m} ctx={ctx} wide all onDone={() => setOpen(false)} onClosed={closed}
             trigger={<button type="button" aria-label="React" title="All emoji" className={btn}><IconMoodSmile size={18} /></button>} /> : more}
           {!side && row}
         </div>

@@ -811,25 +811,28 @@ function CollectiveMention({ href, name, ctx }: { href: string; name: string; ct
  *  enumerateUserpics): at the top in a wide window, at the bottom otherwise. It
  *  spans those messages' rows in the timeline's grid (rows) and holds none of
  *  them, so one arriving between two others never draws either anew. It stops at
- *  the last bubble: reactions under it are other people's. */
-const tails = new WeakMap<Element, HTMLElement>(); // the last message's tail -> its run's face column
+ *  the last bubble: reactions under it are other people's. The face lies in a
+ *  layer of its column, so its place never changes a row's height. */
+const tails = new WeakMap<Element, HTMLElement>(); // the last message's tail -> its run's face layer
 let tailSizes: ResizeObserver | undefined; // one for every run: a long chat has hundreds
 export function RunFace({ m, lastID, rows, ctx, selecting }: { m: AnyMsg; lastID: string; rows: string; ctx: Ctx; selecting?: boolean }) {
   const wide = useWide(), who = whoWrote(m, ctx);
-  const column = useRef<HTMLDivElement>(null);
+  const layer = useRef<HTMLDivElement>(null);
   const shown = wide || !who.mine;
   useLayoutEffect(() => {
-    const el = column.current, tail = el?.parentElement?.querySelector("[data-mid=\"" + CSS.escape(lastID) + "\"] [data-part=message-tail]");
+    const el = layer.current, tail = el?.parentElement?.parentElement?.querySelector("[data-mid=\"" + CSS.escape(lastID) + "\"] [data-part=message-tail]");
     if (!el || !tail) return;
-    tailSizes ||= new ResizeObserver(all => { for (const { target, contentRect } of all) { const face = tails.get(target); if (face) face.style.marginBottom = contentRect.height + "px"; } });
+    tailSizes ||= new ResizeObserver(all => { for (const { target, contentRect } of all) { const face = tails.get(target); if (face) face.style.bottom = contentRect.height + "px"; } });
     tails.set(tail, el);
     tailSizes.observe(tail);
     return () => { tailSizes!.unobserve(tail); tails.delete(tail); };
   }, [shown, lastID]);
   if (!shown) return null;
   return (
-    <div ref={column} data-part="message-run" style={{ gridRow: rows }} className={"pointer-events-none z-[1] col-start-1 flex w-8 flex-col pt-3.5 " + (wide ? "" : "justify-end ") + (selecting ? "ml-16 sm:ml-[4.25rem]" : "ml-3 sm:ml-4")}>
-      <span data-part="message-face" className={"sticky block " + (wide ? "top-2" : "bottom-2")}><Face who={who} ctx={ctx} /></span>
+    <div data-part="message-run" style={{ gridRow: rows }} className={"pointer-events-none relative z-[1] col-start-1 w-8 " + (selecting ? "ml-16 sm:ml-[4.25rem]" : "ml-3 sm:ml-4")}>
+      <div ref={layer} className={"absolute inset-0 flex flex-col pt-3.5 " + (wide ? "" : "justify-end")}>
+        <span data-part="message-face" className={"sticky block " + (wide ? "top-2" : "bottom-2")}><Face who={who} ctx={ctx} /></span>
+      </div>
     </div>
   );
 }

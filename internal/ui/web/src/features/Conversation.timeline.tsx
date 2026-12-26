@@ -610,7 +610,7 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
           {begin > 0 && visible[0]?.type !== "day" && groups[from] && <DayChip label={dayLabel(groups[from].m.at)} />}
           <PictureLayout.Provider value={layoutPicture}>
           {/* One column of rows, and beside it each run's face over the rows it is for. */}
-          <div data-part="message-rows" className="grid grid-cols-[0_minmax(0,1fr)]">
+          <div data-part="message-rows" className="grid shrink-0 grid-cols-[0_minmax(0,1fr)]">
           {/* A row is its own layer: the one whose controls are open lies over the next. */}
           {visible.map(it => <div key={it.key} className="col-start-2 min-w-0 has-[[data-part=message-tools][data-open]]:z-20">{
             it.type === "day" ? <DayChip label={it.label} />

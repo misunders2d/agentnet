@@ -1531,7 +1531,7 @@ try {
   message.unread=second.unread=false;overview.dms[0].unread=0;seq++;emit();await until(()=>runtimePhoneUnread||!markedRow(),'chat read again for the refused case');
   unreadFailure=true;await menu();await measure('unread.mark-refused',()=>item('Mark unread').click(),markedRow,runtimePhoneUnread?'phone unread menu closes before refusal; the list count is read next':'chat row shows unread before the refusal',()=>visibleText('Synthetic unread refusal')&&(runtimePhoneUnread?reports.apiCalls.filter(c=>c.path==='/api/act'&&c.ok===false).length>=2:!markedRow()));unreadFailure=false;await settled();
   await phoneList('refused',0);
-  if((trustedFile==='Message.tsx'||query.get('runtimeWide')==='1')&&await trustedCheckpoint('message-base','actions/dm-open/message-visible/no-sheet'))return {ok:true,...reports};await settled();row().querySelector('[data-message-bubble]').dispatchEvent(new PointerEvent('pointerover',{bubbles:true,pointerType:'mouse'}));await until(()=>rowControls(row()),'message controls');if(row().querySelector('[data-part="message-tools"]'))await measure('reaction.row-open',()=>point(row()),()=>!!item('React 👍'),'quick reactions beside the message');else await menu();
+  if((trustedFile==='Message.tsx'||query.get('runtimeWide')==='1')&&await trustedCheckpoint('message-base','actions/dm-open/message-visible/no-sheet'))return {ok:true,...reports};await settled();row().querySelector('[data-message-bubble]').dispatchEvent(new PointerEvent('pointerover',{bubbles:true,pointerType:'mouse'}));await until(()=>rowControls(row()),'message controls');if(row().querySelector('[data-part="message-tools"]')){const focus=row().getRootNode().activeElement;if(row().contains(focus))focus.blur();await until(()=>!item('React 👍'),'the row closed after the menu');await measure('reaction.row-open',()=>point(row()),()=>!!item('React 👍'),'quick reactions beside the message');}else await menu();
   await measure('reaction.add',()=>item('React 👍').click(),()=>!!pending(),'explicit pending reaction feedback',()=>message.reactions.some(r=>r.mine)&&!pending()&&!!row().querySelector('[aria-pressed="true"]'));await settled();
   // AddReaction (shown once a reaction exists) opens this message's ReactPopover; closed again by a fixture (untimed) trigger click.
   {const add=row().querySelector('button[aria-label="Add a reaction"]');if(add){const own=()=>{const id=add.getAttribute('aria-controls'),d=id&&add.getRootNode().getElementById(id);return d&&d.hasAttribute('data-open')?d:null;};await measure('reaction.add-more-open',()=>add.click(),()=>!!own()&&onScreen(own()),'reaction choices open for this message');add.click();await until(()=>!own(),'reaction choices closed');await settled();}}
@@ -1709,17 +1709,20 @@ try {
  const all=represented();
  assert(all.length===view.messages.length&&new Set(all).size===view.messages.length&&all.every((id,i)=>id===view.messages[i].id),'history gap, duplicate or reordering');reports.olderReveals=reveals;
  // Each extra wrapper here costs thousands of nodes on a long chat exit.
- // The paragraph owns the quote range. The time remains outside a quote,
- // and a sent message still carries its separate delivery status.
+ // The paragraph owns the quote range. The time ends its last line, in a part
+ // no quote takes, and a sent message carries its delivery status there too.
  const plain=findRow(view.messages[0].id)?.querySelector('p[data-quote-root]');
- const clock=plain?.querySelector(':scope > time[data-quote-skip]')||[...findRow(view.messages[0].id).querySelectorAll('time')].find(t=>!t.closest('[data-quote-root]')); // from lg the time stands beside the name
+ const clock=plain?.querySelector(':scope > [data-quote-skip] > time')||[...findRow(view.messages[0].id).querySelectorAll('time')].find(t=>!t.closest('[data-quote-root]')); // from lg the time stands beside the name
  assert(plain?.textContent.includes(view.messages[0].body)&&clock?.dateTime===view.messages[0].at&&clock.textContent&&clock.title,'plain incoming text or its compact, non-quoted time was lost');
  assert(findRow(view.messages[1].id)?.querySelector('[data-quote-skip] .sr-only')?.textContent.includes('Delivered'),'sent message lost its delivery status');
  // Ordinary messages and batches keep the same available width and natural
  // height even after 50 prepends. A shrinking flex item forces another sizing pass.
  const logStyle=getComputedStyle(retained),lineWidth=retained.clientWidth-parseFloat(logStyle.paddingLeft)-parseFloat(logStyle.paddingRight);
- for(const row of [retained.querySelector(':scope > [data-part="message"]'),grouped]){
-  assert(row?.parentElement===retained&&Math.abs(row.offsetWidth-lineWidth)<2&&getComputedStyle(row).flexShrink==='0','retained history row no longer fills the log at its natural height');
+ // They share one grid, which is that item of the log.
+ const rowGrid=retained.querySelector(':scope > [data-part="message-rows"]');
+ assert(rowGrid&&getComputedStyle(rowGrid).flexShrink==='0','the rows of the log shrink');
+ for(const row of [rowGrid.querySelector(':scope > div > [data-part="message"]'),grouped]){
+  assert(row?.parentElement?.parentElement===rowGrid&&Math.abs(row.offsetWidth-lineWidth)<2,'retained history row no longer fills the log at its natural height');
  }
  // A normal scroll must not measure every already revealed row.
  scroller.scrollTop=Math.max(100,scroller.scrollHeight-scroller.clientHeight-200);await frame();await frame();

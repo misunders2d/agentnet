@@ -99,6 +99,13 @@ assert.equal(sentState({ state: 'custody', delivery: 'delivered' }).s, 'delivere
       await bubble(mine).scrollIntoViewIfNeeded();
       await openMore(mine);
       const dots = await items();
+      // Something chosen, or a press elsewhere, with the mouse away from it: the row goes too, not only its menu or window.
+      const gone = async what => { await page.waitForFunction(() => !document.querySelector('#skin').shadowRoot.querySelector('[data-part=message-tools][data-open]'), null, { timeout: 2000 }).catch(() => assert.fail(name + ': the row stays open after ' + what)); };
+      await openMore(mine); await menu.getByRole('menuitem', { name: 'Copy text', exact: true }).click(); await menu.waitFor({ state: 'detached' });
+      await page.mouse.move(2, 2); await gone('a choice in the menu');
+      await openMore(mine); await menu.waitFor(); await page.mouse.click(2, 2); await menu.waitFor({ state: 'detached' }); await gone('a press outside the menu');
+      await bubble(mine).hover(); await bubble(mine).locator('[data-part=message-tools]').hover(); await bubble(mine).getByRole('button', { name: 'React', exact: true }).click();
+      await page.getByRole('dialog').waitFor(); await page.mouse.click(2, 2); await page.getByRole('dialog').waitFor({ state: 'detached' }); await gone('a press outside the emoji');
       await bubble(mine).click({ button: 'right', position: { x: 12, y: 12 } });
       assert.equal(await page.getByRole('dialog').count(), 0, name + ': a right-click opens no window');
       const all = await items();
@@ -125,6 +132,20 @@ assert.equal(sentState({ state: 'custody', delivery: 'delivered' }).s, 'delivere
       assert.match(await page.locator('[data-part=composer]').innerText(), new RegExp(theirs.slice(0, 5)), name + ': the words picked are quoted');
       await page.getByRole('button', { name: 'Cancel reply', exact: true }).click();
     }
+    // What stands under a message comes and goes: the sender's face follows its
+    // bubble without changing any row's height, which would lay the chat out twice.
+    const faces = await page.evaluate(async () => {
+      const root = document.querySelector('#skin').shadowRoot, frame = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))), errors = [];
+      const rows = root.querySelector('[data-part=message-rows]'), tails = [...rows.querySelectorAll('[data-part=message-tail]')], height = () => rows.getBoundingClientRect().height;
+      const failed = e => errors.push(e.message); addEventListener('error', failed);
+      const before = height(), added = tails.map(tail => { const line = document.createElement('div'); line.style.height = '120px'; tail.append(line); return line; });
+      await frame(); const grown = height() - before;
+      const low = [...rows.querySelectorAll('[data-part=message-run]')].filter(run => { const face = run.querySelector('[data-part=message-face]').getBoundingClientRect(), near = [...rows.querySelectorAll('[data-part=bubble]')].filter(b => b.getBoundingClientRect().top < face.bottom).pop(); return near && face.bottom > near.getBoundingClientRect().bottom + 1; }).length;
+      for (const line of added) line.remove();
+      await frame(); removeEventListener('error', failed);
+      return { runs: rows.querySelectorAll('[data-part=message-run]').length, low, grown: Math.round(grown), want: 120 * tails.length, back: Math.round(height() - before), errors };
+    });
+    assert(faces.runs > 0 && !faces.low && faces.grown === faces.want && faces.back === 0 && !faces.errors.length, name + ': the sender\u2019s face follows its message ' + JSON.stringify(faces));
     // Every message says when, inside itself, and yours how far it got.
     const said = await page.locator('[data-part=bubble]').evaluateAll(all => all.map(el => { const b = el.getBoundingClientRect(), t = [...el.querySelectorAll('[data-part=message-time]')].pop()?.getBoundingClientRect(); return { text: el.textContent.slice(0, 40), mine: el.closest('[data-from]').dataset.from === 'me', mark: !!el.querySelector('[data-delivery]'), corner: t && t.width > 0 && b.right - t.right < 24 && b.bottom - t.bottom < 16 }; }));
     assert(said.length > 5 && said.every(x => x.corner && (!x.mine || x.mark)), name + ': time and mark in every message ' + JSON.stringify(said.filter(x => !x.corner || x.mine && !x.mark)));
