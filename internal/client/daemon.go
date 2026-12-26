@@ -1087,11 +1087,14 @@ func (a *Agent) startWorker(ctx context.Context) (func(), error) {
 	// Codex chat requests an earlier daemon left queued leave the queue.
 	withdrawn := make(chan struct{})
 	go func() { defer close(withdrawn); a.keepWithdrawingCodexChats(ctx) }()
+	marking := make(chan struct{})
+	go func() { defer close(marking); a.MarkWrites(ctx) }()
 	a.wakeWorker()
 	return func() {
 		cancel()
 		<-done
 		<-withdrawn
+		<-marking
 		a.kicksLive.Store(false)
 		stopKicks()
 		stopChanges()
