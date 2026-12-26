@@ -53,9 +53,10 @@ const link=(r,t)=>'agentnet://open#realm='+r+'&conv='+conv+'&topic='+t;
    let reads=0;
    await page.route('**/workspaces/'+other+'/*/api/dm?*',async route=>{if(++reads>1)await route.fulfill({status:404,body:'That topic was removed meanwhile.'});else await route.continue();});
    assert.equal(await open(link(otherRealm,topic)),false);
-   await page.unroute('**/workspaces/'+other+'/*/api/dm?*');
    assert.equal(await page.evaluate(()=>window.agentnet.workspace.id),'default');
    assert.equal(await field().inputValue(),'unsent draft stays here');await page.getByText('draft.txt',{exact:true}).waitFor();
+   // Only now: removing the last route can lose a request still on its way.
+   await page.unroute('**/workspaces/'+other+'/*/api/dm?*');
    assert(posts.slice(before).every(p=>p.endsWith('/api/act')||p.endsWith('/api/topic/transfer/location')),'navigation never joins, approves, sends, stages, or requests shared history: '+posts.slice(before));
    assert(!posts.some(p=>/\/api\/(refresh|send|dm\/send|.*\/invite|.*\/decide)/.test(p)));
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
