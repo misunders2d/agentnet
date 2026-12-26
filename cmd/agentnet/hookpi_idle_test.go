@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -132,10 +133,23 @@ func TestIdlePiSessionGoesQuiet(t *testing.T) {
 		t.Fatal(err)
 	}
 	quiet("used before")
+	// A running daemon stores the message and keeps its database open, as this
+	// test does; macOS then tells no watcher of the write itself.
+	daemon, err := client.Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer daemon.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	marking := make(chan struct{})
+	go func() { defer close(marking); daemon.MarkWrites(ctx) }()
+	defer func() { cancel(); <-marking }()
+	quiet("a daemon runs")
 	before := count()
 	if _, err := db.Exec(`INSERT INTO inbox(id,sender,ts,kind,body,received_at,state) VALUES('new','peer/desk',1,'message','x',unixepoch(),'')`); err != nil {
 		t.Fatal(err)
 	}
+	daemon.NoteChange()
 	quiet("a message arrived")
 	if count() == before {
 		t.Fatal("the session did not notice a new message")
