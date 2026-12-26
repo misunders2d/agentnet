@@ -98,13 +98,16 @@ export function ScheduleDialogs({pane,onPane:setPane,conv,dm,capture,reason,page
   }
   function audienceText(a: T.ScheduledAudience) {
     const persons = (a.persons || []).map(id=>people.find(p=>p.person===id)?.label || "Verified participant ("+id.slice(0,8)+")");
-    const pids = (a.pids || []).map(id=>{const guest=selectedDM?.guests?.find(g=>g.pid===id), agent=selectedDM?.agents?.find(g=>g.pid===id);return guest?.host.label || (agent ? (agent.host.label || "Verified host")+" · invited agent" : "Invited participant ("+id.slice(0,8)+")");});
+    const pids = (a.pids || []).map(id=>{const guest=selectedDM?.guests?.find(g=>g.pid===id), agent=selectedDM?.agents?.some(g=>g.pid===id);return guest?.host.label || (agent ? agentText(id,selectedDM?.id) : "Invited participant ("+id.slice(0,8)+")");});
     return [...persons,...pids].join(", ") || "No recipients";
   }
   const names = useAgentNames();
   function agentText(pid: string, chat = conv) {
-    const here = participants((chat ? views?.[chat] as T.DMThread | undefined : undefined) || selectedDM || null,overview,names).find(p=>p.pid===pid)?.name;
+    const room = (chat ? views?.[chat] as T.DMThread | undefined : undefined) || selectedDM || null;
+    const here = participants(room,overview,names).find(p=>p.pid===pid)?.name;
     if (here) return here;
+    const left = room?.agents?.find(a=>a.pid===pid); // dismissed since: still that person's agent
+    if (left) return agentName(left.agent_id,names,left.host,overview?.person);
     for (const p of [overview?.person,...(overview?.people || [])]) for (const a of p?.agents || []) if (a.dms?.some(d=>d.pid===pid)) return agentName(a.agent_id,names,p,overview?.person);
     return "an agent";
   }
