@@ -248,19 +248,76 @@ func groupDeliveryPayloads(q dbq, packet GroupContext) ([]groupDeliveryPayload, 
 	}
 	flush()
 	packet.Proof = nil
-	packet.Memberships, err = roomMembershipProof(q, packet)
+	memberships, err := roomMembershipProof(q, packet)
 	if err != nil {
 		return nil, err
 	}
-	raw, err := json.Marshal(packet)
+	pages, err := groupContextPages(packet, memberships, groupContextPageBound)
 	if err != nil {
 		return nil, err
 	}
-	if len(raw) > protocol.MaxGroupState {
+	for _, raw := range pages {
+		payloads = append(payloads, groupDeliveryPayload{envelope.SubGroupContext, protocol.GroupCarrier{V: 1, Seq: packet.State.Seq, Hash: packet.State.Hash()}, raw})
+	}
+	return payloads, nil
+}
+
+// groupContextPageBound is what one context carrier may hold; a test lowers it.
+var groupContextPageBound = protocol.MaxGroupState
+
+// groupContextPages encodes the current context with its agents' membership
+// records. A room keeps the records of every agent it ever had, so they can
+// outgrow one carrier: each further page repeats the same signed state with
+// the next agents. A receiver admits every page by itself, so an agent's
+// records always stay together.
+func groupContextPages(packet GroupContext, memberships []protocol.ParticipationEvent, bound int) ([][]byte, error) {
+	packet.Memberships = nil
+	bare, err := json.Marshal(packet)
+	if err != nil {
+		return nil, err
+	}
+	if len(bare) > bound {
 		return nil, errors.New("group: current context exceeds bound")
 	}
-	payloads = append(payloads, groupDeliveryPayload{envelope.SubGroupContext, protocol.GroupCarrier{V: 1, Seq: packet.State.Seq, Hash: packet.State.Hash()}, raw})
-	return payloads, nil
+	const field = len(`,"memberships":[]`) - 1 // the last record has no comma
+	var pages [][]byte
+	var page []protocol.ParticipationEvent
+	size := len(bare) + field
+	flush := func() error {
+		packet.Memberships = page
+		raw, err := json.Marshal(packet)
+		if err != nil {
+			return err
+		}
+		if len(raw) > bound {
+			return errors.New("group: one agent's membership records exceed bound")
+		}
+		pages, page, size = append(pages, raw), nil, len(bare)+field
+		return nil
+	}
+	for start := 0; start < len(memberships); {
+		end, records := start, 0
+		for ; end < len(memberships) && memberships[end].PID == memberships[start].PID; end++ {
+			raw, err := json.Marshal(memberships[end])
+			if err != nil {
+				return nil, err
+			}
+			records += len(raw) + 1 // and its comma
+		}
+		if len(page) > 0 && size+records > bound {
+			if err := flush(); err != nil {
+				return nil, err
+			}
+		}
+		page, size = append(page, memberships[start:end]...), size+records
+		start = end
+	}
+	if len(page) > 0 || len(pages) == 0 {
+		if err := flush(); err != nil {
+			return nil, err
+		}
+	}
+	return pages, nil
 }
 
 func groupCarrierRequiredCap(conv string, p groupDeliveryPayload) (string, error) {
@@ -385,9 +442,14 @@ func (a *Agent) groupDeliveryCopies(ctx context.Context, packet GroupContext) (c
 		if err = groupVisitorCarrierDestination(a.store.db, packet, target.pid, target.key.Address, target.key.Fingerprint()); err != nil {
 			return copies, err
 		}
+		stated := false
 		for _, p := range payloads {
 			var value any
 			if p.sub == envelope.SubGroupContext {
+				if stated {
+					continue // further pages hold only other agents' records
+				}
+				stated = true
 				var context GroupContext
 				if err = decodeGroupCarrierJSON(p.raw, &context); err != nil {
 					return copies, err

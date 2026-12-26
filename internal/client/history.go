@@ -3,7 +3,9 @@ package client
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -849,14 +851,27 @@ type groupHistoryBatch struct {
 	copies   []outCopy
 }
 
-const groupHistoryBatchPresentQuery = `SELECT sub,required_cap,body,envelope FROM outbox WHERE conv=? AND recipient=? AND recipient_fp=? AND required_cap IN (?,?) AND coalesce(pid,'')='' AND sub IN ('group-proof','group-context') AND state IN ('queued','waiting','custody','delivered','quarantined','archive_staged','archive_accepted')`
+const groupHistoryBatchPresentQuery = `SELECT sub,required_cap,body,envelope,coalesce((SELECT sha256 FROM sent_attachments WHERE message_id=outbox.id),'') FROM outbox WHERE conv=? AND recipient=? AND recipient_fp=? AND required_cap IN (?,?) AND coalesce(pid,'')='' AND sub IN ('group-proof','group-context') AND state IN ('queued','waiting','custody','delivered','quarantined','archive_staged','archive_accepted')`
 
 func (a *Agent) groupHistoryBatchPresent(q dbq, dev identity.Public, packet GroupContext, payloads []groupDeliveryPayload) (bool, error) {
 	if len(payloads) == 0 {
 		return true, nil
 	}
 	wantCaps := make([]string, len(payloads))
+	// Pages of one context share a descriptor, so there each copy counts only
+	// for the page it holds: two copies of one page never stand for another.
+	pages := make([]string, len(payloads))
+	contexts := 0
+	for _, p := range payloads {
+		if p.sub == envelope.SubGroupContext {
+			contexts++
+		}
+	}
 	for i, p := range payloads {
+		if contexts > 1 && p.sub == envelope.SubGroupContext {
+			sum := sha256.Sum256(p.raw)
+			pages[i] = hex.EncodeToString(sum[:])
+		}
 		capReq, err := groupCarrierRequiredCap(packet.State.Conv, p)
 		if err != nil {
 			return false, err
@@ -871,8 +886,8 @@ func (a *Agent) groupHistoryBatchPresent(q dbq, dev identity.Public, packet Grou
 	seen := make([]bool, len(payloads))
 	remaining := len(payloads)
 	for rows.Next() {
-		var sub, requiredCap, body, raw string
-		if err := rows.Scan(&sub, &requiredCap, &body, &raw); err != nil {
+		var sub, requiredCap, body, raw, page string
+		if err := rows.Scan(&sub, &requiredCap, &body, &raw, &page); err != nil {
 			return false, err
 		}
 		var descriptor protocol.GroupCarrier
@@ -881,7 +896,7 @@ func (a *Agent) groupHistoryBatchPresent(q dbq, dev identity.Public, packet Grou
 		}
 		match := -1
 		for i, p := range payloads {
-			if !seen[i] && sub == p.sub && requiredCap == wantCaps[i] && descriptor.Seq == p.descriptor.Seq && descriptor.Hash == p.descriptor.Hash {
+			if !seen[i] && sub == p.sub && requiredCap == wantCaps[i] && descriptor.Seq == p.descriptor.Seq && descriptor.Hash == p.descriptor.Hash && (pages[i] == "" || pages[i] == page) {
 				match = i
 				break
 			}
@@ -893,12 +908,8 @@ func (a *Agent) groupHistoryBatchPresent(q dbq, dev identity.Public, packet Grou
 		if json.Unmarshal([]byte(raw), &env) != nil || env.V != envelope.Version2 || env.From != a.Address || env.To != dev.Address || env.Kind != envelope.KindMessage || len(env.Blobs) != 1 || env.VerifySig(a.Self().SignKey) != nil {
 			continue
 		}
-		for i, p := range payloads {
-			if !seen[i] && sub == p.sub && requiredCap == wantCaps[i] && descriptor.Seq == p.descriptor.Seq && descriptor.Hash == p.descriptor.Hash {
-				seen[i] = true
-				remaining--
-			}
-		}
+		seen[match] = true
+		remaining--
 		if remaining == 0 {
 			return true, nil
 		}
