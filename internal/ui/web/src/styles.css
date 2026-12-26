@@ -65,12 +65,6 @@
   /* Repeated gradient texture stalls WebKit's first narrow chat paint.
      Keep the existing surface colour; decoration must not delay navigation. */
   .dots { background-image: none; }
-  /* Messages fill the log and keep their natural height. Explicit sizing
-     avoids remeasuring old flex items on each WebKit history prepend. */
-  [data-part=timeline] > :is([data-part=message], [data-send-group]) {
-    width: 100%;
-    flex: none;
-  }
   .press { transition: transform 120ms var(--ease-out-soft), box-shadow 120ms var(--ease-out-soft); }
   .press:active { transform: translate(2px, 2px); box-shadow: none; }
   .pop-in { animation: pop-in 320ms var(--ease-pop) both; }
@@ -102,12 +96,12 @@
   /* A long phone log can take over a second to lay out just to slide
      away. Keep its scroll container for a quick return, skip its contents.
      WebKit also needs display:none, which loses the position in Firefox. */
-  [data-card][inert]:has([data-part=timeline] > :nth-child(501)) {
+  [data-card][inert]:has([data-part=message-rows] > :nth-child(501)) {
     content-visibility: hidden;
     visibility: hidden;
   }
   @supports (-webkit-nbsp-mode: space) {
-    .an-swap-gone, [data-card][inert]:has([data-part=timeline] > :nth-child(501)) { display: none !important; }
+    .an-swap-gone, [data-card][inert]:has([data-part=message-rows] > :nth-child(501)) { display: none !important; }
   }
   .an-pane-in { animation: an-nudge-in 220ms var(--ease-out-soft) both; }
   /* What leaves is gone quickly (90-100 ms) so the two never sit muddled

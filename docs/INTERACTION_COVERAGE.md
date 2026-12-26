@@ -1199,6 +1199,14 @@ regression in `TestPaneEntranceRendered` also checks the 500-child cutoff
 and restores the same offset after a 501-child exit in Chromium, Firefox
 and WebKit. The throttled measurement is a local reproduction.
 
+v0.11.44 undid this: its rows moved into one wrapper, so the rule that
+counts the log's own children matched nothing, and the synthetic DOM of the
+regression did not follow. Android took 1,273 ms again in the 10× run
+51996581015. Chromium slowed 6× at 390 px went from 5,981 to 522 ms with
+the rule on the wrapper's rows and unchanged faces kept (586 ms on
+59ed4984). The history suite now reads the rule on the app's own rows at
+10×, so another change of their structure fails there on any machine.
+
 Firefox on Windows took 1,278 ms at 1440 px. On desktop the outgoing
 pane already has no interaction or animation to show. Skipping its
 contents and hiding the pane with opacity avoids propagating inherited

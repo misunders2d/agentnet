@@ -42,13 +42,13 @@ const server=http.createServer((req,res)=>{if(req.url==='/entry.mjs'){res.setHea
    // A phone card sits outside Swap. Hold its exit while checking both
    // sides of the long-log cutoff and the same scroller on quick return.
    const result=await page.evaluate(async()=>{
-    const card=document.createElement('div'),scroll=document.createElement('div'),log=document.createElement('div');
+    const card=document.createElement('div'),scroll=document.createElement('div'),log=document.createElement('div'),rows=document.createElement('div');
     card.dataset.card='';scroll.style.cssText='height:360px;overflow:auto';log.dataset.part='timeline';
-    log.innerHTML='<p>Retained message</p>'.repeat(500);
-    scroll.append(log);card.append(scroll);document.getElementById('app').prepend(card);
+    rows.dataset.part='message-rows';rows.innerHTML='<p>Retained message</p>'.repeat(500);
+    log.append(rows);scroll.append(log);card.append(scroll);document.getElementById('app').prepend(card);
     scroll.scrollTop=1756;card.inert=true;
     const short=getComputedStyle(card).visibility;
-    log.append(log.firstChild.cloneNode(true));
+    rows.append(rows.firstChild.cloneNode(true));
     await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
     const style=getComputedStyle(card),skipped=style.display==='none'||style.contentVisibility==='hidden';
     card.inert=false;const restored=scroll.scrollTop;card.remove();
