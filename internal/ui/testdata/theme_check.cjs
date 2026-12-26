@@ -12,9 +12,10 @@ const list = (i, all) => process.argv[i] ? process.argv[i].split(',') : all;
 const extra = (process.env.AGENTNET_THEME_SKINS || '').split(',').filter(Boolean).map(s => s.split('=')[0]);
 const skins = list(2, ['office', 'comic', ...extra]), themes = list(3, ['light', 'dark']), sizes = list(4, ['desktop', 'phone']);
 const only = process.env.AGENTNET_THEME_ONLY && new RegExp(process.env.AGENTNET_THEME_ONLY), shots = process.env.AGENTNET_THEME_SHOTS;
-// [where to start, what to press to get there]
+// [where to start, what to press to get there]; ^words scrolls the chat to the
+// middle of the run of messages that start so, its first one out of view.
 const places = [
-  ['list'], ['group'], ['dm'], ['empty'], ['visits'], ['list', 'Outbox'], ['list', 'Outbox', 'Edit schedule'], ['list', 'Outbox', 'View schedule'], ['list', 'Agents'], ['list', 'Requests'], ['list', 'Settings'],
+  ['list'], ['group'], ['dm'], ['empty'], ['visits'], ['reading', '^Brin'], ['reading', '^Phone'], ['reading', '^Agent'], ['list', 'Outbox'], ['list', 'Outbox', 'Edit schedule'], ['list', 'Outbox', 'View schedule'], ['list', 'Agents'], ['list', 'Requests'], ['list', 'Settings'],
   ...['Appearance', 'Notifications', 'Permissions', 'Your devices', 'Coding agents', 'Workspaces', 'Storage', 'People lists', 'About'].map(s => ['list', 'Settings', s]),
 ];
 // A screen has settled when nothing in it changed for a moment: a busy machine
@@ -66,7 +67,11 @@ const settled = page => page.evaluate(() => new Promise(done => {
         const page = await context.newPage(), errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('dialog', d => d.dismiss());
         await page.goto(`${world.origin}/?skin=${skin}&theme=${theme}&open=${place[0]}`); await page.waitForFunction('window.ready'); await settled(page);
         let there = true, before = [];
-        for (const step of [...place.slice(1), ...(name ? [name] : [])]) { if (there && !name) before = before.concat(await names(page)); there = there && await press(page, step, touch); }
+        const middle = words => page.evaluate(words => {
+          const rows = [...document.querySelector('#skin').shadowRoot.querySelectorAll('[data-part=bubble]')].filter(el => el.textContent.trim().startsWith(words)), log = rows[0]?.closest('[role=log]')?.parentElement;
+          if (rows.length < 3) return false; log.scrollTop += rows[1].getBoundingClientRect().top - log.getBoundingClientRect().top + 40; return true;
+        }, words).then(async ok => { await settled(page); return ok; });
+        for (const step of [...place.slice(1), ...(name ? [name] : [])]) { if (there && !name) before = before.concat(await names(page)); there = there && await (step[0] === '^' ? middle(step.slice(1)) : press(page, step, touch)); }
         if (!there) { missing.add(`${size} ${skin}: ${at}`); continue; }
         await page.mouse.move(0, 0).catch(() => {}); screens++;
         const findings = await page.evaluate(touch => audit({ touch }), touch);

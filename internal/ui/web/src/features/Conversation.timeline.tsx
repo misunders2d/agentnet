@@ -19,7 +19,7 @@ import type { T } from "../api";
 import { StopOwnRequest } from "./RequestResolution";
 import { useOwned } from "../owned";
 import { focusComposer } from "./Composer.focus";
-import { MessageView } from "./Message";
+import { MessageRun, MessageView } from "./Message";
 import { PictureLayout } from "./Message.files";
 import { MessageRail, rowsWithin } from "./Conversation.rail";
 import { agentLabel, agentOf, ev, foldable, isRequest, isThreadMsg, threadAgentName, whoWrote, working, terminalStopLabel, type AnyMsg, type Ctx } from "./Message.model";
@@ -53,6 +53,7 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
   const { root } = useOwned();
   const box = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
+  const runKeys = useRef(new Map<string, string>());
   const foot = useRef<HTMLDivElement>(null);
   const initialFocus = useRef(focus);
   const [reserve, setReserve] = useState(0);
@@ -601,7 +602,7 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
     <div className="relative min-h-0 flex-1">
       <MessageRail items={railItems} ctx={ctx} box={box} log={inner} onSelect={railJump} />
       <div ref={box} onWheel={releaseFocusScroll} onTouchMove={releaseFocusScroll} onPointerDown={releaseEntry} onKeyDown={releaseEntry} onScroll={leaving ? undefined : onScroll} className="dots @container/chat h-full overflow-y-auto overscroll-contain">
-        <div ref={inner} role="log" aria-live="polite" aria-relevant="additions" aria-label="Messages" data-part="timeline" onKeyDownCapture={keyboard} className="mx-auto flex min-h-full w-full max-w-[var(--an-timeline-max,880px)] flex-col justify-end pb-6 pt-3 data-[rail=pad]:pl-10 [&>[data-mid]]:[contain:layout_style] [&>[data-send-group]]:[contain:layout_style]"
+        <div ref={inner} role="log" aria-live="polite" aria-relevant="additions" aria-label="Messages" data-part="timeline" onKeyDownCapture={keyboard} className="mx-auto flex min-h-full w-full max-w-[var(--an-timeline-max,880px)] flex-col justify-end pb-6 pt-3 data-[rail=pad]:pl-10 [&_[data-mid]]:[contain:layout_style] [&>[data-send-group]]:[contain:layout_style]"
           style={reserve || hasLater ? { paddingBottom: reserve + (hasLater ? 80 : 24) } : undefined}>
           {items.length === 0 && empty}
           {from > 0 ? <button type="button" ref={earlierButton} onFocus={() => { earlierFocused.current = true; }} onClick={earlier} className="mx-auto min-h-11 px-4 text-sm font-semibold underline">Earlier messages</button>
@@ -609,7 +610,8 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
             : items.length > 0 && start}
           {begin > 0 && visible[0]?.type !== "day" && groups[from] && <DayChip label={dayLabel(groups[from].m.at)} />}
           <PictureLayout.Provider value={layoutPicture}>
-          {visible.map((it) =>
+          {runs(visible, runKeys.current).map(row => {
+            const show = (it: Item) =>
             it.type === "day" ? <DayChip key={it.key} label={it.label} />
               : it.type === "new" ? <NewLine key={it.key} />
                 : it.type === "gap" ? <div key={it.key} data-history-gap={it.index} className="py-3 text-center text-sm text-text-2">Loading messages…</div>
@@ -618,8 +620,10 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
                       first={it.first} last={it.last} grouped onJump={jump} tabStop={it.key === keyboardID} onEntryFocus={entryFocus} formatTime={formatTime}
                       selecting={!!selected} selected={!!selected?.includes(it.m.id)} selectedIds={selected || undefined} onSelect={onSelect} onMove={onMove} />
                   </div>
-                : <MessageView key={it.key} m={it.m} targets={it.events} ctx={ctx} all={messages} first={it.first} last={it.last} status={it.status} compact={it.compact} onJump={jump} tabStop={it.key === keyboardID} onEntryFocus={entryFocus} formatTime={formatTime}
-                    selecting={!!selected} selected={!!selected?.includes(it.m.id)} onSelect={onSelect} onMove={onMove} />)}
+                : <MessageView key={it.key} m={it.m} inRun={!it.events && !ev(it.m)} targets={it.events} ctx={ctx} all={messages} first={it.first} last={it.last} status={it.status} compact={it.compact} onJump={jump} tabStop={it.key === keyboardID} onEntryFocus={entryFocus} formatTime={formatTime}
+                    selecting={!!selected} selected={!!selected?.includes(it.m.id)} onSelect={onSelect} onMove={onMove} />;
+            return "run" in row ? <MessageRun key={row.key} m={row.run[0].m} ctx={ctx} selecting={!!selected}>{row.run.map(show)}</MessageRun> : show(row);
+          })}
           </PictureLayout.Provider>
           {hasLater && <button type="button" onClick={later} className="mx-auto min-h-11 px-4 text-sm font-semibold underline">Later messages</button>}
           {items.length > 0 && !hasLater && end}
@@ -789,6 +793,29 @@ function build(messages: AnyMsg[], ctx: Ctx, firstUnread?: string): Item[] {
     used.add(key);
     out.push({ type: "msg", key, m, first: !(i > 0 && together(i - 1, i)), last: !(end + 1 < messages.length && together(end, end + 1)), status: i === lastMine, compact: false, ...(targets.length > 1 ? {targets} : {}), ...(events ? {events} : {}) });
   });
+  return out;
+}
+
+type Row = Item & { type: "msg" };
+/** runs: each author's messages in a row become one MessageRun. A run keeps its
+ *  key while any of its messages stays, so earlier history joining it at the
+ *  top never draws its pictures and open editors anew. */
+function runs(items: Item[], kept: Map<string, string>): (Item | { key: string; run: Row[] })[] {
+  const out: (Item | { key: string; run: Row[] })[] = [];
+  let open: { key: string; run: Row[] } | null = null;
+  for (const it of items) {
+    if (it.type !== "msg" || it.targets || it.events || ev(it.m)) { open = null; out.push(it); continue; }
+    if (open && !it.first) open.run.push(it); else out.push(open = { key: "", run: [it] });
+  }
+  const used = new Set<string>(), now: [string, string][] = [];
+  for (const row of out) if ("run" in row) {
+    const had = row.run.map(it => kept.get(it.key)).find(key => key && !used.has(key));
+    row.key = had || "run:" + row.run[0].key;
+    if (!had && used.has(row.key)) row.key += ":" + used.size;
+    used.add(row.key);
+    for (const it of row.run) now.push([it.key, row.key]);
+  }
+  kept.clear(); for (const [key, run] of now) kept.set(key, run);
   return out;
 }
 

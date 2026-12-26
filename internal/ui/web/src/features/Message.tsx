@@ -4,7 +4,7 @@
 // what a request asked of an agent and how far it got (only what its
 // executor or an answer proves), and the approval card when the server
 // lists actions for it. Delivery says only what receipts prove.
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { savedReadOnly } from "../saved-storage";
 import { Popover } from "@base-ui/react/popover";
 import { parseCollective } from "../collective-mentions.mjs";
@@ -55,7 +55,7 @@ export interface MessageProps {
   all: AnyMsg[];
   first?: boolean;           // first of a run by one author: name line
   last?: boolean;            // last of the run: avatar and tail corner
-  status?: boolean;          // say this message's delivery in words under it
+  status?: boolean;          // name whose devices are suspended under it
   compact?: boolean;          // another target of the same explicit human send
   grouped?: boolean;          // one bubble, with an exact outcome row per target
   targets?: AnyMsg[];         // verified children represented by one authored message
@@ -70,6 +70,7 @@ export interface MessageProps {
   tabStop?: boolean;         // the timeline's current keyboard entry
   onEntryFocus?: (id: string) => void;
   formatTime?: (at: string) => string;
+  inRun?: boolean;           // the timeline's MessageRun draws the author's face
 }
 
 export const MessageView = memo(function MessageView(p: MessageProps) {
@@ -77,7 +78,7 @@ export const MessageView = memo(function MessageView(p: MessageProps) {
   return <ReactionTargets.Provider value={p.targets}><Bubble {...p} /></ReactionTargets.Provider>;
 });
 
-function Bubble({ m, ctx, all, first = true, last = true, status, compact, grouped, targets, selectedIds, outcomeOnly, readOnly, onJump, selecting, selected, onSelect, onMove, tabStop, onEntryFocus, formatTime = stampOf }: MessageProps) {
+function Bubble({ m, ctx, all, first = true, last = true, status, compact, grouped, targets, selectedIds, outcomeOnly, readOnly, onJump, selecting, selected, onSelect, onMove, tabStop, onEntryFocus, formatTime = stampOf, inRun }: MessageProps) {
   const store = useApp();
   const wide = useWide();
   // A phone width never draws the "•••" beside each message (owner,
@@ -117,7 +118,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
   const early = !!m._local && !m._failed && !readOnly && !m.deleted && !excerpt(m) && !targets && !grouped && !!ctx.dm && m.dir === "out" && (m.can || []).length > 0;
   const menu = live || early;
   // A desktop window: every message starts on the left, as in Telegram
-  // Desktop's wide chats, with its face, name and time on top. It follows the
+  // Desktop's wide chats, with its face and name on top. It follows the
   // window (useWide), so opening a side panel never moves a message.
   const roomy = wide && !readOnly;
   const attention = !targets && !readOnly && store.canMarkUnread(m);
@@ -166,9 +167,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
   const forward = useMemo(() => parseForward(text), [text]);
   const answer = answerTo(m, all, ctx);
   const terminal = !selecting && !readOnly && !grouped && phaseOf(m) === "stopped";
-  // Beside the message (roomy) unless its row is hidden and an approval card shows the bubble alone.
-  const timeBeside = roomy && !terminal;
-  const time = useMemo(() => <Meta m={m} who={who} shared={grouped} answered={!!answer} formatTime={formatTime} beside={timeBeside} />, [m, who.mine, who.agent, grouped, !!answer, formatTime, timeBeside]);
+  const time = useMemo(() => <Meta m={m} who={who} shared={grouped} answered={!!answer} formatTime={formatTime} />, [m, who.mine, who.agent, grouped, !!answer, formatTime]);
   // The header's parent is only the signed, persisted display parent
   // (m.quote; ReplyTo/Followup stay the execution binding). A body quote
   // (MEL-905) never picks a parent: its fragment shows in that header only when
@@ -188,7 +187,9 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
     : (who.mine ? "rounded-[20px] bg-mine text-mine-ink" : "rounded-[20px] bg-theirs text-ink")
       + (roomy ? first ? " rounded-tl-md" : "" : !last ? "" : who.mine ? " rounded-br-md" : " rounded-bl-md");
   // Words keep a comfortable line; a table or code takes the chat's whole width.
-  const measure = !roomy ? "max-w-full " : "max-w-[min(100%-var(--tools),var(--an-bubble-max,40rem))] has-[table,pre]:max-w-[calc(100%-var(--tools))] has-[table,pre]:[&_:is(p,ul,ol,blockquote)]:max-w-[var(--an-bubble-max,40rem)] ";
+  const measure = !roomy ? "max-w-full " : "max-w-[min(100%-var(--tools),var(--an-bubble-max,40rem))] has-[table,pre]:max-w-[calc(100%-var(--tools))] has-[table,pre]:[&_:is(p,ul,ol,blockquote)]:max-w-[var(--an-bubble-max,40rem)] " +
+    // There its time still ends the bubble, not that shorter line.
+    "has-[table,pre]:[&_p:has([data-part=message-time])]:pb-4 has-[table,pre]:[&_p_[data-part=message-time]]:absolute has-[table,pre]:[&_p_[data-part=message-time]]:right-3.5 has-[table,pre]:[&_p_[data-part=message-time]]:bottom-2 ";
 
   // An agent's needs_human result, from its host's record here or its signed
   // owner report: shown as that agent's own chat message, never a card.
@@ -208,14 +209,13 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
   const shared = forward?.length === 1 && !forward[0].notes.length ? forward[0].body : "";
   const bare = !compact && !grouped && !editing && !m.deleted && !m._change && !m._failed && !approved && !hasFiles(m) && (!marked || verified) &&
     (isThreadMsg(m) || !(isRequest(m) && m.pid)) && mediaFromText(shared || text)?.kind === "gif";
-  const face = who.agent ? <AgentAvatar seed={who.seed} size={32} guest={who.guest} device={who.device} />
-    : <PersonAvatar name={who.mine && ctx.overview?.person ? personName(ctx.overview.person) : who.name} seed={who.seed} size={32} guest={who.guest} me={who.mine} />;
+  const face = <Face who={who} ctx={ctx} />;
   const body = (
     <div ref={bubbleRef} data-bare-gif={bare ? "" : undefined} data-message-bubble data-part="bubble" tabIndex={(wide || tabStop !== undefined) && (menu || attention) && !selecting ? tabStop === false ? -1 : 0 : undefined} role={(wide || tabStop !== undefined) && (menu || attention) ? "group" : undefined} aria-label={(wide || tabStop !== undefined) && (menu || attention) ? who.name + ", " + formatTime(m.at) : undefined}
       style={editing && editWidth ? { width: Math.max(editWidth, 260) } : undefined}
       className={"relative min-w-0 " + measure + "focus-visible:outline-offset-2 " + (bare ? "rounded-[18px]" : "stroke px-3.5 py-2 " + shape) + editClass + (selected ? " ring-[3px] ring-agent-ink ring-offset-2 ring-offset-canvas" : "")}>
-      {wide && (hot || menuOpen) && (menu || attention) && !selecting && !editing && <Toolbar m={m} ctx={ctx} can={can} acts={acts} menuOpen={menuOpen} onMenuOpen={setMenuOpen} onMoreEmoji={() => setEmoji(true)} title={outcomeOnly ? exactRequestLabel(m, ctx) : undefined} />}
-      {!roomy && last && !who.mine && <span className="absolute -left-10 bottom-0">{face}</span>}
+      {wide && (hot || menuOpen) && (menu || attention) && !selecting && !editing && <Toolbar m={m} ctx={ctx} can={can} acts={acts} menuOpen={menuOpen} onMenuOpen={setMenuOpen} onMoreEmoji={() => setEmoji(true)} quoteOf={() => selectedQuote(bubbleRef.current, m, text)} title={outcomeOnly ? exactRequestLabel(m, ctx) : undefined} />}
+      {!roomy && last && !who.mine && !inRun && <span className="absolute -left-10 bottom-0">{face}</span>}
       {link && <button type="button" className={"mb-1 block truncate text-left text-[14px] text-muted " + (bare ? "rounded-lg px-2 py-1 " + overBare : "max-w-full")} onClick={()=>onJump?.(request!.id)}>↳ {m.kind==="message"?"update on":"answer to"} {plain(maskSpoilers(mediaWords(replyText(shownText(request!))))).split("\n")[0]}</button>}
       {!grouped && m._local && <div className="text-[14px] text-muted" role="status" data-local-send={m._failed ? "stopped" : "waiting"}>{sendFailure(m.state_text, ctx.overview?.role === "admin")?.reason || m.state_text}<LocalSendActions m={m} /></div>}
       {!grouped && !m.deleted && !isThreadMsg(m) && isRequest(m) && m.pid && <p className="mb-1 text-[14px]" data-agent-recipient title={m.pid}>To {mention("agent", m.pid, agentOf(ctx, m.pid) ? agentLabel(agentOf(ctx, m.pid)!, ctx) : "agent")}</p>}
@@ -247,14 +247,14 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
           : m._change.status === "saved" ? "Saved here · updating view…" : m._change.action === "edit" ? "Saving edit…" : "Deletion pending…"}
       </p>}
 	  {!readOnly&&!isThreadMsg(m)&&m.verified_agent&&m.topic_event?.request&&m.origin==="agent:organization"&&ctx.dm&&(ctx.dm.role||"member")==="member"&&ctx.canReply&&<UndoTopicMove m={m} conv={ctx.dm.id} />}
-      {bare && !(timeBeside && !metaMark(m, who, grouped, !!answer)) && <span className="pointer-events-none absolute right-1.5 bottom-1.5 flex h-6 items-center rounded-full bg-black/65 px-2 [&_*]:!m-0 [&_*]:!text-white">{time}</span>}
+      {bare && <span className="pointer-events-none absolute right-1.5 bottom-1.5 flex h-6 items-center rounded-full bg-black/65 px-2 [&_*]:!m-0 [&_*]:!text-white">{time}</span>}
       {(!text || compact) && !m.deleted && !editing && <div className="flow-root">{time}</div>}
     </div>
   );
 
   return (
     <MessageLinks.Provider value={(id, conv) => { void store.openMessage(id, {conv}); }}>
-    <div data-mid={outcomeOnly ? undefined : m.id} data-message-ids={targets?.map(target => target.id).join(" ")} data-part={outcomeOnly ? undefined : "message"} data-agent-outcome={outcomeOnly ? m.id : undefined} data-from={who.mine ? "me" : who.agent ? "agent" : "person"} data-send-target={outcomeOnly && !isThreadMsg(m) ? m.pid : undefined} className={"min-w-0 [overflow-wrap:anywhere] " + (first && !compact ? "mt-3.5" : "mt-1")}>
+    <div data-mid={outcomeOnly ? undefined : m.id} data-message-ids={targets?.map(target => target.id).join(" ")} data-part={outcomeOnly ? undefined : "message"} data-agent-outcome={outcomeOnly ? m.id : undefined} data-from={who.mine ? "me" : who.agent ? "agent" : "person"} data-author={who.key} data-send-target={outcomeOnly && !isThreadMsg(m) ? m.pid : undefined} className={"min-w-0 [overflow-wrap:anywhere] " + (first && !compact ? "mt-3.5" : "mt-1")}>
       <div hidden={terminal} className={"group/msg relative flex px-3 sm:px-4 [touch-action:pan-y] " + (who.mine && !roomy ? "justify-end" : "justify-start") + (selecting ? " cursor-pointer" : "")}
         onClick={selecting && can.select ? (e) => { if (inside(e)) onSelect?.(m.id); } : undefined}
         onPointerEnter={wide ? () => setHot(true) : undefined} onFocus={() => { if (wide) setHot(true); onEntryFocus?.(m.id); }}
@@ -282,21 +282,22 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
         <div className={roomy ? "relative ml-10 flex min-w-0 max-w-[calc(100%-2.5rem)] flex-1 flex-col items-start " + toolRoom : "flex min-w-0 flex-col " + (who.mine ? "items-end " : "ml-10 items-start ") + (who.mine ? "max-w-[85%] " + (gutter ? "sm:max-w-[calc(100%-3rem)] " : "") + "lg:max-w-[var(--an-bubble-max,70%)]" : "max-w-[calc(100%-3rem)] " + (gutter ? "sm:max-w-[calc(100%-5.5rem)] " : "sm:max-w-[80%] ") + "lg:max-w-[var(--an-bubble-max,70%)]")}
           style={touch.dx ? { transform: "translateX(" + touch.dx + "px)" } : undefined}>
           {/* The face stays in view while a long message scrolls, as Telegram's does. */}
-          {roomy && first && !outcomeOnly && <span className="pointer-events-none absolute -left-10 inset-y-0"><span data-part="message-face" className="sticky top-2 block">{face}</span></span>}
-          {roomy && !first && !outcomeOnly && <time className="absolute -left-14 top-3 w-12 text-right text-[13px] leading-none text-muted tnum opacity-0 group-hover/msg:opacity-100 group-has-[:focus-visible]/msg:opacity-100" dateTime={m.sent_at || m.at} title={fullStamp(m.sent_at || m.at)}>{timeOf(m.sent_at || m.at).replace(/\s?[AP]M$/i, "")}</time>}
-          {first && !outcomeOnly && (roomy || !who.mine) && <NameLine m={m} who={who} time={roomy ? <time className="text-[13px] font-normal text-muted tnum" dateTime={m.sent_at || m.at} title={fullStamp(m.sent_at || m.at)}>{formatTime(m.sent_at || m.at)}</time> : undefined} />}
+          {roomy && first && !outcomeOnly && !inRun && <span className="pointer-events-none absolute -left-10 inset-y-0"><span data-part="message-face" className="sticky top-2 block">{face}</span></span>}
+          {first && !outcomeOnly && (roomy || !who.mine) && <NameLine m={m} who={who} />}
           {first && !roomy && who.mine && excerpt(m) && <span className="mb-1 text-[14px] text-muted">From before you joined</span>}
           {!compact && !terminal && body}
           {grouped && !targets && m._local && <div className="mt-1 text-[14px] text-muted" role="status" data-local-send={m._failed ? "stopped" : "waiting"}>
             {requestLabel(m, ctx)} · {sendFailure(m.state_text, ctx.overview?.role === "admin")?.reason || m.state_text}
             <LocalSendActions m={m} />
           </div>}
+          <div data-part="message-tail" className={"flex min-w-0 max-w-full flex-col " + (who.mine && !roomy ? "items-end" : "items-start")}>
           {!outcomeOnly && <Reactions m={m} ctx={ctx} can={can.react} wide={wide} />}
           {!targets && !m._local && <Under m={m} ctx={ctx} all={all} who={who} status={!!status} answer={answer} left={roomy} onDetails={acts.details} onJump={onJump} readOnly={readOnly} handledAbove={!!needsHumanDetail} />}
           {compact && live && !selecting && <button type="button" className="min-h-11 px-1 text-[14px] underline"
             aria-label={"Actions for " + requestLabel(m, ctx)} onClick={openSheet}>Actions</button>}
           {reminder && !selecting && <ReminderLine r={reminder} m={remindable} />}
           {live && !selecting && <ReminderChangeStatus message={m.id} />}
+          </div>
         </div>
         {!outcomeOnly && !wide && (menu || attention) && !selecting && (
           <button type="button" aria-label={hoverPointer ? "More actions" : "Message actions"} onClick={e => {
@@ -397,18 +398,17 @@ export function AgentNeedsHumanTurn({m, ctx, detail}: {m:AnyMsg; ctx:Ctx; detail
   </div>;
 }
 
-function NameLine({ m, who, time }: { m: AnyMsg; who: Who; time?: ReactNode }) {
+function NameLine({ m, who }: { m: AnyMsg; who: Who }) {
   const fromBefore = excerpt(m);
   const ink = "font-bold " + (who.agent ? "text-agent-ink" : "text-ink");
   const sub = who.mine ? "" : who.sub; // which of your devices sent it is under Details
-  if (!who.guest && !sub && !fromBefore && !time)
-    return <span className={"mb-1 max-w-full pl-1 text-[14px] leading-tight " + ink}>{who.name}</span>;
+  if (!who.guest && !sub && !fromBefore)
+    return <span data-part="message-name" className={"mb-1 max-w-full pl-1 text-[14px] leading-tight " + ink}>{who.name}</span>;
   return (
-    <div className="mb-1 flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 pl-1 text-[14px] leading-tight">
+    <div data-part="message-name" className="mb-1 flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 pl-1 text-[14px] leading-tight">
       <span className={ink}>{who.name}</span>
       {who.guest && <Tag tone="guest">Guest</Tag>}
       {sub && <span className="text-muted">{sub}</span>}
-      {time}
       {fromBefore && <span className="text-muted">· from before you joined</span>}
     </div>
   );
@@ -425,20 +425,18 @@ function metaMark(m: AnyMsg, who: Who, shared?: boolean, answered?: boolean): Re
   return (s === "queued" || s === "waiting") && !answered ? <IconClock size={14} /> : null;
 }
 
-/** Meta: the time (and for your messages a delivery tick) at the end of the
- *  text; beside: the time is by the name, so only the tick and "edited" are here. */
-function Meta({ m, who, shared, answered, formatTime, beside }: { m: AnyMsg; who: Who; shared?: boolean; answered?: boolean; formatTime: (at: string) => string; beside?: boolean }) {
+/** Meta: the time and, for your messages, how far it got, at the end of every
+ *  message and always visible, as in every Telegram bubble (BottomInfo). */
+function Meta({ m, who, shared, answered, formatTime }: { m: AnyMsg; who: Who; shared?: boolean; answered?: boolean; formatTime: (at: string) => string }) {
   const s = ("delivery" in m ? m.delivery : undefined) ?? m.state ?? "";
   const tick = metaMark(m, who, shared, answered);
   const at = m.sent_at || m.at;
-  const edited = m.edited && !m.deleted;
-  if (!tick && !edited)
-    return beside ? null : <time data-quote-skip="" className="float-right ml-2.5 mt-[7px] text-[13px] leading-none text-muted tnum" dateTime={at} title={fullStamp(at)}>{formatTime(at)}</time>;
+  const time = <time className="text-[13px] tnum" dateTime={at} title={fullStamp(at)}>{formatTime(at)}</time>;
   return (
-    <span data-quote-skip="" className="float-right ml-2.5 mt-[0.5em] inline-flex items-center gap-1 text-[14px] leading-none text-muted">
-      {edited && <span>edited</span>}
-      {!beside && <time className="text-[13px] tnum" dateTime={at} title={fullStamp(at)}>{formatTime(at)}</time>}
-      {tick && <span aria-hidden="true" className="-mr-0.5">{tick}</span>}
+    <span data-quote-skip="" data-part="message-time" className="float-right ml-2.5 mt-[0.5em] inline-flex items-center gap-1 text-[14px] leading-none text-muted">
+      {m.edited && !m.deleted && <span>edited</span>}
+      {time}
+      {tick && <span aria-hidden="true" data-delivery={s} className="-mr-0.5">{tick}</span>}
       {tick && <span className="sr-only">{m.delivery_uncertain ? "Delivery unconfirmed" : deliveryWord(s)}</span>}
     </span>
   );
@@ -608,12 +606,13 @@ function Under({ m, ctx, all, who, status, answer, left, onDetails, onJump, read
   }
   if (!who.mine || who.agent || m.deleted) return null;
   const s = ("delivery" in m ? m.delivery : undefined) ?? m.state ?? "";
-  if (!status && !problem(s)) return null;
-  const word = deliveryWord(s);
-  if (!word) return null;
   const bad = problem(s);
   // A device the relay suspended until it updates: named, never the headline.
   const paused = isThreadMsg(m) ? [] : (m.copies || []).filter((c) => c.suspended && !c.own && c.state !== "delivered");
+  // How far it got is the mark beside the time; words only for what a mark cannot say.
+  if (!problem(s) && !(status && paused.length)) return null;
+  const word = deliveryWord(s);
+  if (!word) return null;
   const pausedText = !paused.length ? "" : " · " + (paused.length > 1 ? paused.length + " devices are" : (paused[0].person || "Someone") + "’s " + deviceName(paused[0].to) + " is") + " suspended until " + (paused.length > 1 ? "they update" : "it updates") + " AgentNet";
   return (
     <button type="button" onClick={onDetails}
@@ -779,4 +778,34 @@ function CollectiveMention({ href, name, ctx }: { href: string; name: string; ct
       </Popover.Positioner>
     </Popover.Portal>
   </Popover.Root>;
+}
+
+/** MessageRun: one author's messages in a row with their face once, in view for
+ *  as long as any of them is, as Telegram Desktop's (history_inner_widget.cpp
+ *  enumerateUserpics): at the top in a wide window, at the bottom otherwise.
+ *  It stops at the last bubble: reactions under it are other people's. */
+export function MessageRun({ m, ctx, selecting, children }: { m: AnyMsg; ctx: Ctx; selecting?: boolean; children: ReactNode }) {
+  const wide = useWide(), who = whoWrote(m, ctx);
+  const run = useRef<HTMLDivElement>(null), column = useRef<HTMLSpanElement>(null);
+  const shown = wide || !who.mine;
+  useLayoutEffect(() => {
+    const tail = shown && run.current?.querySelector<HTMLElement>(":scope > :last-child [data-part=message-tail]");
+    if (!tail) return;
+    const sized = new ResizeObserver(([entry]) => { if (column.current) column.current.style.bottom = entry.contentRect.height + "px"; });
+    sized.observe(tail);
+    return () => sized.disconnect();
+  });
+  return (
+    <div ref={run} data-part="message-run" className="relative flex flex-col">
+      {shown && <span ref={column} className={"pointer-events-none absolute top-3.5 bottom-0 flex flex-col " + (wide ? "" : "justify-end ") + (selecting ? "left-16 sm:left-[4.25rem]" : "left-3 sm:left-4")}>
+        <span data-part="message-face" className={"sticky block " + (wide ? "top-2" : "bottom-2")}><Face who={who} ctx={ctx} /></span>
+      </span>}
+      {children}
+    </div>
+  );
+}
+
+function Face({ who, ctx }: { who: Who; ctx: Ctx }) {
+  return who.agent ? <AgentAvatar seed={who.seed} size={32} guest={who.guest} device={who.device} />
+    : <PersonAvatar name={who.mine && ctx.overview?.person ? personName(ctx.overview.person) : who.name} seed={who.seed} size={32} guest={who.guest} me={who.mine} />;
 }

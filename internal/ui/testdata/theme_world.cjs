@@ -2,7 +2,7 @@
 // content: people, agents, tags, tables, topics, requests. No relay, no real
 // data. Used by the theme check (theme_check.cjs) in any browser engine.
 //   node theme_world.cjs            prints its address and serves until stopped
-//   ?skin=office&theme=dark&open=group|dm|agent|empty|visits
+//   ?skin=office&theme=dark&open=group|dm|empty|visits|reading
 // AGENTNET_THEME_ASSETS is the static directory (default ../static);
 // AGENTNET_THEME_SKINS adds packages as id=directory, comma separated.
 const fs = require('node:fs'), path = require('node:path'), http = require('node:http');
@@ -20,7 +20,7 @@ function boot() {
   const claude = agent('5', 'a', me, { host_here: true }), codex = agent('6', 'b', brin);
   let n = 0;
   const id = () => (++n).toString(16).padStart(32, '0');
-  const say = (from, min, body, more) => { const i = id(); return { id: i, lid: i, kind: 'message', body, at: at(min), from: from.address, dir: from === me ? 'out' : 'in', state: from === me ? 'delivered' : 'stored', delivery: from === me ? 'delivered' : undefined, actions: [], can: from === me ? ['react', 'reply', 'edit', 'delete'] : ['react', 'reply'], reactions: [], ...more }; };
+  const say = (from, min, body, more) => { const i = id(); return { id: i, lid: i, kind: 'message', body, at: at(min), from: from.address, dir: from === me ? 'out' : 'in', state: from !== me ? 'stored' : more?.via ? '' : 'delivered', delivery: from === me && !more?.via ? 'delivered' : undefined, actions: [], can: from === me ? ['react', 'reply', 'edit', 'delete'] : ['react', 'reply'], reactions: [], ...more }; };
   const turn = (a, min, body, more) => say(a.host, min, body, { dir: a.host === me ? 'out' : 'in', pid: a.pid, agent_author_pid: a.pid, agent_id: a.agent_id, origin: 'agent:' + a.agent_id, verified_agent: true, can: ['react', 'reply'], ...more });
   const tag = (kind, i, name) => '[@' + name + '](agentnet:' + kind + '/' + i + ')';
   const report = 'Checked all three suppliers against last month. **Two are late, one is fine.**\n\n| Supplier | Ordered | Arrived | Open | Average delay | Next delivery | Note |\n|---|---:|---:|---:|---:|---|---|\n| Harbor Textiles | 1,200 | 960 | 240 | 6 days | Monday, dock 2 | Waiting for the customs paper |\n| Northfield Linen | 800 | 800 | 0 | 0 days | none planned | On time for five months |\n| Quill and Sons | 450 | 180 | 270 | 11 days | not confirmed | Did not answer two emails |\n\nWhat I would do next:\n\n- Move the Friday promotion to towels, because sheets from Harbor Textiles will not be here before Monday and we would oversell by about two hundred sets.\n- Ask Quill and Sons for a written date. If there is none by noon, order the missing 270 from Northfield, who confirmed they can ship this week.\n- Keep the current price until the stock is back.\n\n```\nopen = ordered - arrived\nHarbor 240 | Northfield 0 | Quill 270\n```\n\n' + tag('person', me.person, 'Aster Lindqvist') + ' should I send the email to Quill and Sons, or do you want to call them yourself?';
@@ -51,10 +51,15 @@ function boot() {
     say(cora, 80, 'What is holding the catalogue back?'),
     turn(guests[0], 70, '**Main hurdle: photos that look real and still sell.**\n\n- **Sales:** the drawn pages got no orders in the first week and were taken down on Tuesday. The pictures may not be the only cause: that week was planned for visits, not orders.\n- **Quality:** the December notes mention flat light, weak first pages, and boxes that change size from one picture to the next.\n- **Direction:** mix in real customer photos, about seven drawn pages for every three real ones.\n\n' + tag('person', me.person, 'Aster Lindqvist') + ', correct me if something else is the bigger problem.', { reactions: [{ emoji: '👍', by: [{ id: me.person, label: 'Aster Lindqvist' }], mine: true }, { emoji: '👀', by: [{ id: cora.person, label: 'Cora Valdez' }] }] }),
     record(guests[0], 'dismiss', 'You', 60), record(guests[1], 'dismiss', 'Cora Valdez', 41), record(guests[2], 'accept', 'Cora Valdez', 40), record(guests[2], 'invite', 'Cora Valdez', 39), record(guests[3], 'accept', 'You', 20), record(guests[3], 'invite', 'You', 20)] };
-  const views = { [group.id]: group, [dm.id]: dm, [empty.id]: empty, [visits.id]: visits };
+  // Read from the middle: runs longer than the window, your own sent from the phone.
+  const lines = n => Array.from({ length: n }, (_, i) => long + ' Part ' + (i + 1) + '.');
+  const reading = { ...group, id: conv('f'), title: 'Page review', topics: [], messages: [
+    ...lines(5).map((t, i) => say(brin, 95 - i / 2, 'Brin ' + t)), ...lines(5).map((t, i) => say(me, 60 - i / 2, 'Phone ' + t, { via: 'aster/phone' })),
+    ...lines(5).map((t, i) => say(claude.host, 40 - i / 2, 'Agent ' + t, { dir: 'out', pid: claude.pid, agent_author_pid: claude.pid, agent_id: claude.agent_id, origin: 'agent:' + claude.agent_id, verified_agent: true, can: ['react', 'reply'] })), say(cora, 5, 'Thanks, all clear.')] };
+  const views = { [reading.id]: reading, [group.id]: group, [dm.id]: dm, [empty.id]: empty, [visits.id]: visits };
   const summary = v => ({ id: v.id, kind: v.kind, role: v.role, title: v.title || '', peer: v.peer, members: v.members, created: v.created, count: v.messages.length, last: v.messages.at(-1)?.body || '', last_at: v.messages.at(-1)?.at || v.created, last_dir: v.messages.at(-1)?.dir, unread: v.messages.filter(m => m.unread).length, held: 0, waiting: 0, guests: 0 });
   const ask = { conv: dm.id, id: hex('f'), reason: 'agent_awaiting', peer: brin.address, kind: 'task', excerpt: 'Update the price list for May and send it to the shop', why: 'Not approved', actions: ['accept', 'decline', 'approve'], at: at(30), pid: claude.pid, target: { address: me.address, agent_id: claude.agent_id } };
-  const overview = { version: 'fictional', seq: 1, topic_list: true, me: { address: me.address, fingerprint: 'own' }, person: me, persons: true, agents: true, groups: true, group_invitations: [], files: { max_count: 8, max_file: 1048576, max_message: 2097152 }, controls: true, role: 'admin', people: [brin, cora, dune], review: [], links: [], reminders: [], remind: true, schedules: true, threads: [], dms: [group, dm, empty, visits].map(summary), directory: { current: true, members: [me, brin, cora, dune].map((p, i) => ({ address: p.address, presence: i === 3 ? 'offline' : 'connected' })) }, quarantine: [], needs_you: [ask], held: [], agent_devices: [brin.address, cora.address], unread_total: 1, alert_total: 1 };
+  const overview = { version: 'fictional', seq: 1, topic_list: true, me: { address: me.address, fingerprint: 'own' }, person: me, persons: true, agents: true, groups: true, group_invitations: [], files: { max_count: 8, max_file: 1048576, max_message: 2097152 }, controls: true, role: 'admin', people: [brin, cora, dune], review: [], links: [], reminders: [], remind: true, schedules: true, threads: [], dms: [group, dm, empty, visits, reading].map(summary), directory: { current: true, members: [me, brin, cora, dune].map((p, i) => ({ address: p.address, presence: i === 3 ? 'offline' : 'connected' })) }, quarantine: [], needs_you: [ask], held: [], agent_devices: [brin.address, cora.address], unread_total: 1, alert_total: 1 };
   // Scheduled messages in every place one can be: on the server, on its way there, here only, being cancelled, waiting for a look.
   const later = (i, v, min, body, x) => ({ id: hex(i), conv: v.id, topic: '', body, due: at(-min), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, rev: 1, state: 'pending', sync: 'server', audience: { persons: v.members.map(p => p.person), pids: [] }, files: null, ...x });
   const scheduled = [
@@ -62,7 +67,7 @@ function boot() {
     later('3', dm, 900, 'Happy birthday! I hope the whole day goes the way you want it to, and that the evening is even better.', { sync: 'saving' }),
     later('4', group, 1500, 'The photos for the first page, as promised.', { topic: hex('c'), sync: 'device', files: [{ name: 'photos.zip', size: 120000, sha256: 'a'.repeat(64) }] }), later('5', dm, 2000, 'See you at the station.', { state: 'cancelled', sync: 'cancelling' })];
   let changed, open;
-  window.world = { group, dm, empty, visits, overview, requests: [], open: (...a) => open(...a), change: () => changed?.({ type: 'change', seq: ++overview.seq }) };
+  window.world = { group, dm, empty, visits, reading, overview, requests: [], open: (...a) => open(...a), change: () => changed?.({ type: 'change', seq: ++overview.seq }) };
   const host = { version: 1, platform: 'daemon', workspace: { id: 'fictional', name: 'Fictional workspace', address: me.address, realm: 'fictional' }, workspaces: null, skins: [], skin: { id: skin }, skinURL: '/assets/skins/' + skin + '/',
     listen(fn) { changed = fn; return () => {}; }, onOpen(fn) { open = fn; }, onSkinsChange() { return () => {}; }, selectSkin() {}, file() { throw Error('No fixture files'); }, stage() { throw Error('No fixture files'); },
     api: async (p, body) => {
@@ -83,7 +88,7 @@ function boot() {
       if (body) return { note: 'Fictional.' };
       return {};
     } };
-  return { skin, host, theme: q.get('theme') || 'light', conv: views[{ group: group.id, dm: dm.id, empty: empty.id, visits: visits.id }[q.get('open')]]?.id };
+  return { skin, host, theme: q.get('theme') || 'light', conv: views[{ group: group.id, dm: dm.id, empty: empty.id, visits: visits.id, reading: reading.id }[q.get('open')]]?.id };
 }
 
 async function mount({ skin, host, theme, conv }) {

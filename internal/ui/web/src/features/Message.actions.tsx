@@ -66,38 +66,63 @@ export interface Acts {
 let personInput = -Infinity;
 if (typeof document !== "undefined") for (const type of ["keydown", "pointerdown"]) document.addEventListener(type, () => { personInput = performance.now(); }, true);
 
-// The small bar beside a message, level with its top. Every message leaves room
-// for it (toolRoom), so it never covers words, and it stays in view while a
-// message taller than the window scrolls. Where the chat is narrow only "…"
-// shows: its menu has the reactions and Reply too.
-export const toolRoom = "[--tool:2.75rem] fine-only:[--tool:2rem] [--tools:calc(var(--tool)+14px)] @min-[46rem]/chat:[--tools:calc(3*var(--tool)+14px)]";
-export function Toolbar({ m, ctx, can, acts, menuOpen, onMenuOpen, title, onMoreEmoji }: { m: AnyMsg; ctx: Ctx; can: Can; acts: Acts; menuOpen: boolean; onMenuOpen: (open: boolean) => void; title?: string; onMoreEmoji: () => void }) {
+// One small button on the message's corner, as Telegram Desktop's reaction
+// button (history_view_reactions_button.cpp; chat.style reactionCornerCenter);
+// pointing at it opens Slack's row of a few emoji, all emoji, Reply and "…"
+// (owner, 2026-12-26). It opens over the empty side of the chat, or back over
+// the message where there is none, the button staying under the pointer. In a
+// message taller than the window it stays in view. toolRoom is its overhang.
+export const toolRoom = "[--tool:2.75rem] fine-only:[--tool:2rem] [--tools:var(--tool)]";
+export function Toolbar({ m, ctx, can, acts, menuOpen, onMenuOpen, title, onMoreEmoji, quoteOf }: { m: AnyMsg; ctx: Ctx; can: Can; acts: Acts; menuOpen: boolean; onMenuOpen: (open: boolean) => void; title?: string; onMoreEmoji: () => void; quoteOf: () => ReplyQuote | null }) {
   const portal = usePortal();
   const { root } = useOwned();
-  const btn = "grid size-11 fine-only:size-8 place-items-center rounded-lg text-text-2 hover:bg-sunken hover:text-ink data-[popup-open]:bg-sunken data-[popup-open]:text-ink";
-  const narrowHidden = " @max-[46rem]/chat:hidden";
+  const store = useApp();
+  const react = useReact(m, ctx);
+  const mine = useReactionView(m, ctx).list.filter((r) => r.mine).map((r) => r.emoji);
+  const bar = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const [back, setBack] = useState(false); // no room beside the message: it opens over it
+  const [quote, setQuote] = useState<ReplyQuote | null>(null); // the words selected when "…" was pressed
+  const row = can.react || can.reply; // otherwise "…" alone is the button
+  const show = () => {
+    const el = bar.current, chat = el?.closest("[role=log]")?.parentElement;
+    if (!el || !row || open) return;
+    const at = el.getBoundingClientRect();
+    setBack(!!chat && at.left + at.height * 6.5 > chat.getBoundingClientRect().right - 8);
+    setOpen(true);
+  };
+  const btn = "grid size-11 fine-only:size-8 shrink-0 place-items-center rounded-[inherit] text-text-2 hover:bg-sunken hover:text-ink data-[popup-open]:bg-sunken data-[popup-open]:text-ink";
+  const answer = (quote?: ReplyQuote) => {
+    flushSync(() => { onMenuOpen(false); setOpen(false); });
+    if (quote) { store.setDraft(ctx.conv, { ...store.draft(ctx.conv), replyTo: m.id, quote }); window.getSelection()?.removeAllRanges(); } else acts.reply();
+    focusComposer(root, ctx.conv);
+  };
   return (
-    <div className="pointer-events-none absolute -inset-y-px left-full z-10 pl-1.5">
-      <div data-part="message-tools"
-        className="pointer-events-auto sticky top-2 flex w-max items-center rounded-xl bg-surface p-0.5 stroke opacity-0 shadow-pop-sm transition-opacity duration-150 group-hover/msg:opacity-100 group-has-[:focus-visible]/msg:opacity-100 has-[[data-popup-open]]:opacity-100">
+    <div className="pointer-events-none absolute inset-y-0 -bottom-1 left-[calc(100%-8px)] z-10 flex w-11 flex-col justify-end fine-only:w-8">
+      <div ref={bar} data-part="message-tools" data-open={open || undefined}
+        onPointerEnter={e => { if (e.pointerType !== "touch") show(); }} onFocus={show}
+        onPointerLeave={e => { if (!e.currentTarget.querySelector("[data-popup-open]") && !e.currentTarget.contains(e.currentTarget.ownerDocument.activeElement)) setOpen(false); }}
+        className={"pointer-events-auto sticky bottom-2 flex w-max items-center rounded-full bg-surface stroke opacity-0 shadow-pop-sm transition-opacity duration-150 group-hover/msg:opacity-100 group-has-[:focus-visible]/msg:opacity-100 has-[[data-popup-open]]:opacity-100" + (open && back ? " self-end" : "")}>
         {can.react && (
-          <ReactPopover m={m} ctx={ctx} wide
-            trigger={<button type="button" aria-label="React" title="React" className={btn + narrowHidden}><IconMoodSmile size={18} /></button>} />
+          <ReactPopover m={m} ctx={ctx} wide all onDone={() => setOpen(false)}
+            trigger={<button type="button" aria-label="React" title="All emoji" className={btn + (open && back ? " order-last" : "")}><IconMoodSmile size={18} /></button>} />
         )}
-        {can.reply && <button type="button" aria-label="Reply" title="Reply" onClick={acts.reply} className={btn + narrowHidden}><IconArrowBackUp size={18} /></button>}
-        <Menu.Root modal={false} open={menuOpen} onOpenChange={(open, details) => {
+        {open && can.react && quickReactions().slice(0, 3).map(e => <button key={e} type="button" aria-label={"React " + e} aria-pressed={mine.includes(e)} onClick={() => { react(e, mine.includes(e)); setOpen(false); }}
+          className={btn + (mine.includes(e) ? " [box-shadow:inset_0_0_0_1.5px_var(--an-agent-ink)]" : "")}><span className="text-[18px] leading-none">{e}</span></button>)}
+        {can.reply && (open || !can.react) && <button type="button" aria-label="Reply" title="Reply" onClick={() => answer()} className={btn}><IconArrowBackUp size={18} /></button>}
+        {(open || !row || menuOpen) && <Menu.Root modal={false} open={menuOpen} onOpenChange={(open, details) => {
           // Cancelled, not only ignored: an ignored close still runs the menu's own close.
           if (!open && details.reason === "focus-out" && performance.now() - personInput > 1000) { details.cancel(); return; }
           onMenuOpen(open);
         }}>
-          <Menu.Trigger aria-label="More actions" title="More actions" className={btn}><IconDots size={18} /></Menu.Trigger>
+          <Menu.Trigger aria-label="More actions" title="More actions" onPointerDown={() => setQuote(can.reply ? quoteOf() : null)} className={btn}><IconDots size={18} /></Menu.Trigger>
           <Menu.Portal container={portal}>
             <Menu.Positioner side="bottom" align="end" sideOffset={6} collisionPadding={12} className="z-50">
               <MenuCard can={can} acts={acts} m={m} ctx={ctx} title={title} onMoreEmoji={onMoreEmoji}
-                onReply={() => { flushSync(() => onMenuOpen(false)); acts.reply(); focusComposer(root, ctx.conv); }} />
+                onReply={() => answer()} onQuote={quote ? () => answer(quote) : undefined} />
             </Menu.Positioner>
           </Menu.Portal>
-        </Menu.Root>
+        </Menu.Root>}
       </div>
     </div>
   );
