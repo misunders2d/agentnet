@@ -825,7 +825,10 @@ if(process.env.AGENTNET_REPLY_AGENT_TAG==='1'){
        await actions.focus();await actions.press('Enter');
       }
       else await openTools(row);
-      await (width===390?page.getByRole('dialog'):row).getByRole('button',{name:'Reply',exact:true}).click({timeout:3000});
+      // Where nobody may react, the corner button is the menu, with Reply in it.
+      const menu=width!==390&&!await row.locator('[data-part=message-tools]').getByRole('button',{name:'React',exact:true}).count();
+      if(menu)await row.getByRole('button',{name:'More actions',exact:true}).click({timeout:3000});
+      await (width===390?page.getByRole('dialog'):menu?page.locator('[data-message-menu]'):row).getByRole(menu?'menuitem':'button',{name:'Reply',exact:true}).click({timeout:3000});
       return;
      }catch(e){
       if(attempt>=3)throw e;
