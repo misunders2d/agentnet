@@ -144,7 +144,7 @@ function AddReaction({ m, ctx, wide }: { m: AnyMsg; ctx: Ctx; wide: boolean }) {
 
 /** ReactPopover: the quick reactions, then the whole picker (or, with all, the
  *  picker at once), anchored to its trigger. */
-export function ReactPopover({ m, ctx, trigger, wide, all = false, onDone }: { m: AnyMsg; ctx: Ctx; trigger: ReactElement; wide: boolean; all?: boolean; onDone?: () => void }) {
+export function ReactPopover({ m, ctx, trigger, wide, all = false, onDone, onClosed }: { m: AnyMsg; ctx: Ctx; trigger: ReactElement; wide: boolean; all?: boolean; onDone?: () => void; onClosed?: (open: boolean) => void }) {
   const portal = usePortal();
   const [open, setOpen] = useState(false);
   const [more, setMore] = useState(all);
@@ -152,7 +152,7 @@ export function ReactPopover({ m, ctx, trigger, wide, all = false, onDone }: { m
   const mine = useReactionView(m, ctx).list.filter((r) => r.mine).map((r) => r.emoji);
   const pick = (e: string) => { react(e, mine.includes(e)); setOpen(false); onDone?.(); };
   return (
-    <Popover.Root open={open} onOpenChange={(o) => { setOpen(o); if (!o) setMore(all); }}>
+    <Popover.Root open={open} onOpenChange={(o) => { setOpen(o); if (!o) setMore(all); }} onOpenChangeComplete={onClosed}>
       <Popover.Trigger render={trigger} />
       <Popover.Portal container={portal}>
         {/* The whole picker takes the height it needs, over the message when there is no room beside it. */}
