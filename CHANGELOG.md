@@ -17,6 +17,8 @@ This record starts with v0.8.1; earlier releases remain on the
 - Opening the app and refreshing long chats read about half as much stored
   history as before.
 - Telling your other devices what you have read takes one request less.
+- Going back to your chats from a very long one is quick again on phones.
+  0.11.44 could take over a second to do it.
 
 ## 0.9.3 to 0.11.44 — 2026-10-23 to 2026-12-26
 

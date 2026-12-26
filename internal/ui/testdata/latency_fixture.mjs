@@ -1742,6 +1742,15 @@ try {
  if(above)above.style.minHeight='400px';await frame();await frame();reports.bottomResizeGap=Math.abs(scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop);assert(reports.bottomResizeGap<2,'late height change lost bottom pin');
  // Reopen resets the local window. An exact notification expands before
  // scrolling, and Reply still resolves an older unmounted parent.
+ // A phone's long card must drop out of layout the moment it starts to
+ // leave: the list restores its own scroll, which measures the whole page.
+ // Read the rule itself, on the real rows, so a change of their structure
+ // fails here on any machine and not only by time on a slow one.
+ const phoneCard=retained.closest('[data-card]');
+ if(phoneCard&&rowGrid.childElementCount>500){
+  phoneCard.inert=true;const style=getComputedStyle(phoneCard),skipped=style.display==='none'||style.contentVisibility==='hidden';phoneCard.inert=false;
+  assert(skipped,'a long phone chat still takes part in layout while it leaves');
+ }
  const closeStart=performance.now();
  openTarget('','channel');
  await until(()=>initialChat()&&(!retained.isConnected||retained.closest('[inert]')),'chat list after long history');

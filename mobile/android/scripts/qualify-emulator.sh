@@ -64,7 +64,16 @@ capture_hang() {
   ' android-hang "$serial" "$package" "$app_uid" > "$output" 2>&1 || status=$?
   printf 'HANG_DIAGNOSTIC exit=%s mode=%s suite=%s\n' "$status" "$mode" "${suite:-none}" >> "$output"
 }
-adb -s "$serial" root
+# The emulator can report its boot done and then drop the connection once
+# ("unable to connect for root: closed"). Wait for root itself; no test has
+# started yet, and without root none can.
+export serial
+timeout --signal=KILL 60s bash -c '
+  until [[ $(timeout 10s adb -s "$serial" shell id -u 2>/dev/null | tr -d "\r") == 0 ]]; do
+    timeout 10s adb -s "$serial" root || true
+    sleep 1
+  done
+'
 adb -s "$serial" wait-for-device
 adb -s "$serial" install -r "$RUNNER_TEMP/previous-android/AgentNet-android.apk"
 adb -s "$serial" install -r -t mobile/android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk

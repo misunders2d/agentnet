@@ -74,7 +74,7 @@ const server=http.createServer((req,res)=>{
    await field.fill('Ordinary composer send');await composer.getByRole('button',{name:/^Send/}).click();await page.waitForFunction(()=>posts.length===1);
    assert.equal(await page.evaluate(()=>posts[0].body.quote||''),'','ordinary composer send has no quote');
    const parent=row('1');await parent.scrollIntoViewIfNeeded();
-   if(width>=1024){await openTools(parent);await parent.getByRole('button',{name:'Reply',exact:true}).click();}
+   if(width>=1024){await openTools(parent);await parent.getByRole('button',{name:'More actions',exact:true}).click();await app.getByRole('menuitem',{name:'Reply',exact:true}).click();} // no reactions here: Reply is in the menu
    else{const actions=parent.getByRole('button',{name:'Message actions',exact:true});await actions.focus();await actions.press('Enter');await app.getByRole('button',{name:'Reply',exact:true}).click();}
    await composer.getByRole('button',{name:'Cancel reply',exact:true}).waitFor();await field.fill('Chosen quoted send');await composer.getByRole('button',{name:/^Send/}).click();await page.waitForFunction(()=>posts.length===2);
    assert.deepEqual(await page.evaluate(()=>({quote:posts[1].body.quote,reply:posts[1].body.reply_to})),{quote:'1'.repeat(32),reply:'1'.repeat(32)},'explicit Reply preserves one quote and exact correlation');

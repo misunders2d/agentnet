@@ -812,10 +812,11 @@ function CollectiveMention({ href, name, ctx }: { href: string; name: string; ct
  *  spans those messages' rows in the timeline's grid (rows) and holds none of
  *  them, so one arriving between two others never draws either anew. It stops at
  *  the last bubble: reactions under it are other people's. The face lies in a
- *  layer of its column, so its place never changes a row's height. */
+ *  layer of its column, so its place never changes a row's height. Unchanged
+ *  faces are not drawn again: a long chat has thousands of them. */
 const tails = new WeakMap<Element, HTMLElement>(); // the last message's tail -> its run's face layer
 let tailSizes: ResizeObserver | undefined; // one for every run: a long chat has hundreds
-export function RunFace({ m, lastID, rows, ctx, selecting }: { m: AnyMsg; lastID: string; rows: string; ctx: Ctx; selecting?: boolean }) {
+export const RunFace = memo(function RunFace({ m, lastID, rows, ctx, selecting }: { m: AnyMsg; lastID: string; rows: string; ctx: Ctx; selecting?: boolean }) {
   const wide = useWide(), who = whoWrote(m, ctx);
   const layer = useRef<HTMLDivElement>(null);
   const shown = wide || !who.mine;
@@ -835,7 +836,7 @@ export function RunFace({ m, lastID, rows, ctx, selecting }: { m: AnyMsg; lastID
       </div>
     </div>
   );
-}
+});
 
 function Face({ who, ctx }: { who: Who; ctx: Ctx }) {
   return who.agent ? <AgentAvatar seed={who.seed} size={32} guest={who.guest} device={who.device} />
