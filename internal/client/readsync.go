@@ -297,6 +297,13 @@ func (a *Agent) admitReadSync(ctx context.Context, env envelope.Envelope, in env
 		tx.Rollback()
 		return hold(reasonInvalid, err.Error())
 	}
+	if err = saveDeliveryMarks(tx, r, env.From, sender.Fingerprint()); err != nil {
+		tx.Rollback()
+		if errors.Is(err, errDeliveryWriter) {
+			return hold(reasonInvalid, err.Error())
+		}
+		return err
+	}
 	var received []int64
 	for _, ref := range r.Refs {
 		res, err := tx.Exec(`INSERT OR IGNORE INTO read_marks(owner,conv,fingerprint,lid) VALUES(?,?,?,?)`, r.Person, ref.Conv, ref.Fingerprint, ref.LID)

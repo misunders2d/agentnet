@@ -795,6 +795,7 @@ export interface Me {
 }
 
 export interface Message {
+  delivery?: string;
   history?: boolean;
   synced_from?: string;
   from_key?: string;

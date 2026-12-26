@@ -1253,6 +1253,7 @@ type Presence struct {
 
 // Message is one row of a thread.
 type Message struct {
+	Delivery          string                        `json:"delivery,omitempty"`
 	History           bool                          `json:"history,omitempty"`
 	SyncedFrom        string                        `json:"synced_from,omitempty"`
 	FromKey           string                        `json:"from_key,omitempty"`

@@ -18,6 +18,7 @@ import (
 // as stored locally. Summary and Detail are local notes about the message,
 // never part of what the peer wrote.
 type ConversationMessage struct {
+	Delivery          string                        `json:"delivery,omitempty"`
 	Unread            bool                          `json:"unread,omitempty"`
 	Attention         *protocol.AttentionGeneration `json:"attention,omitempty"`
 	ID                string                        `json:"id"`
@@ -386,7 +387,7 @@ func (s *store) peerMessages(peer string, ids []string, own ...identity.Public) 
 		}
 		rows, err := s.db.Query(`SELECT i.id, kind, coalesce(status, ''), body, coalesce(i.reply_to, ''), ts, received_at, read_at IS NOT NULL,
 			state, coalesce(responder, ''), coalesce(detail, ''),
-			CASE WHEN kind IN ('question', 'task') THEN '' ELSE coalesce(agent_id, '') END, coalesce(target, ''),coalesce(quote,''),l.direction,i.sender,l.recipient,l.author_fp,i.replica,coalesce(i.via,''),EXISTS(SELECT 1 FROM device_history_rows h WHERE h.storage='in' AND h.id=i.id),coalesce(i.sub,'') FROM inbox i JOIN device_thread_links l ON l.id=i.id AND l.storage='in' WHERE l.peer=? AND i.conv IS NULL AND ref_id IS NULL AND i.id IN (`+marks+`)`, args...)
+			CASE WHEN kind IN ('question', 'task') THEN '' ELSE coalesce(agent_id, '') END, coalesce(target, ''),coalesce(quote,''),l.direction,i.sender,l.recipient,l.author_fp,i.replica,coalesce(i.via,''),EXISTS(SELECT 1 FROM device_history_rows h WHERE h.storage='in' AND h.id=i.id),coalesce(i.sub,''),`+inboxDelivery+` FROM inbox i JOIN device_thread_links l ON l.id=i.id AND l.storage='in' WHERE l.peer=? AND i.conv IS NULL AND ref_id IS NULL AND i.id IN (`+marks+`)`, args...)
 		if err != nil {
 			return nil, err
 		}
@@ -395,7 +396,7 @@ func (s *store) peerMessages(peer string, ids []string, own ...identity.Public) 
 			var ts, recv int64
 			var read, deviceHistory bool
 			var detail, target string
-			if err := rows.Scan(&m.ID, &m.Kind, &m.Status, &m.Body, &m.ReplyTo, &ts, &recv, &read, &m.State, &m.Responder, &detail, &m.AgentID, &target, &m.Quote, &m.Dir, &m.From, &m.To, &m.FromKey, &m.History, &m.SyncedFrom, &deviceHistory, &m.attentionSub); err != nil {
+			if err := rows.Scan(&m.ID, &m.Kind, &m.Status, &m.Body, &m.ReplyTo, &ts, &recv, &read, &m.State, &m.Responder, &detail, &m.AgentID, &target, &m.Quote, &m.Dir, &m.From, &m.To, &m.FromKey, &m.History, &m.SyncedFrom, &deviceHistory, &m.attentionSub, &m.Delivery); err != nil {
 				rows.Close()
 				return nil, err
 			}
@@ -409,6 +410,9 @@ func (s *store) peerMessages(peer string, ids []string, own ...identity.Public) 
 			// Older copies inherited a parent answer's direction for follow-ups.
 			if deviceHistory && (m.Kind == envelope.KindQuestion || m.Kind == envelope.KindTask) {
 				m.Dir = deviceHistoryRequestDirection(m.From, m.To, peer)
+			}
+			if !deviceHistory || m.Dir != "out" {
+				m.Delivery = ""
 			}
 			m.SentAt, m.At, m.Read = time.Unix(ts, 0), time.Unix(recv, 0), &read
 			if m.State == stateSummary {

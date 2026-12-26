@@ -2700,11 +2700,33 @@ export class Engine {
     await this.readSyncAuthority(r,this.address,this.fp,rec.to,rec.recipient_fp);
     return {why:"",pin};
   }
+  deliveryKey(owner,d) { return "delivery/"+owner+"/"+d.fingerprint+"/"+d.conv+"/"+d.lid; }
+
+  // Only a signed mark authenticates the original in a forwarded history row.
+  async siblingDelivery(m) {
+    const own=this.me,fp=m.claimed_key||m.author_fp||m.fp;
+    if(own?.state!=="self"||!fp||m.from===this.address||!own.devices.some(d=>d.address===m.from&&d.fingerprint===fp))return "";
+    const key=this.deliveryKey(own.person,{fingerprint:fp,conv:m.conv||"",lid:m.conv?m.lid:m.id});
+    const mark=await this.store.get("kv",key);
+    if(!mark||mark.sender!==m.from||!await this.recipientAvailable({address:m.from,fingerprint:fp}))return "";
+    const hash=m.conv?await wire.groupHistoryContentHash(m.conv,m):m.device_history?.hash;
+    return hash===mark.hash?mark.state:"";
+  }
+
   async admitReadSync(n,env,pin, admission = null) {
     const r=wire.parseReadSync(n.body),checks=[],ops=[];
     if(!this.me || this.me.person!==r.person)throw new Hold("invalid","Read sync belongs to another person.");
     await this.refreshPerson(this.me, admission ? {...admission,roster:r.roster} : null);
     try{await this.readSyncAuthority(r,env.from,pin.fingerprint,this.address,this.fp,checks);}catch(e){throw new Hold("invalid",e.message);}
+    if(r.v===3){
+      if(!await this.recipientAvailable({address:env.from,fingerprint:pin.fingerprint},checks)||!await this.recipientAvailable({address:this.address,fingerprint:this.fp},checks))throw new Hold("invalid","Revoked delivery endpoint.");
+      for(const d of r.deliveries){
+        if(d.fingerprint!==pin.fingerprint)throw new Hold("invalid","Wrong delivery signer.");
+        const k=this.deliveryKey(r.person,d),old=await this.groupRead(checks,"kv",k);
+        if(!old||old.hash===d.hash&&old.state==="custody"&&d.state==="delivered")ops.push({s:"kv",k,v:{sender:env.from,hash:d.hash,state:d.state}});
+      }
+      ops.checks=checks;ops.syncCarrier=true;return ops;
+    }
     const byRef=new Map();
     if(r.refs.length)for(const m of await this.store.all("inbox")){
       const ref=this.readRef(m);if(!ref||m.read)continue;const k=this.readMarkKey(r.person,ref),rows=byRef.get(k)||[];rows.push(m);byRef.set(k,rows);
@@ -9653,7 +9675,7 @@ export class Engine {
       const result = [...ops, { s: "inbox", k: item.id, v: ctl }, { s: "lids", k: key, v: { id: item.id, hash: "", history: true } }, ...extra];
       result.checks = checks; return result;
     }
-    const rec = { id: item.id, from: item.from, kind: item.kind, body: item.body, quote:item.quote||"",topic:item.topic||"",topic_event:item.topic_event||null,topic_done:!!item.topic_done,reply_to: item.reply_to,ts:item.ts, at: item.at || item.ts * 1000, fp: item.from_key,
+    const rec = { id: item.id, from: item.from, kind: item.kind, body: item.body, status:item.status, followup:item.followup, quote:item.quote||"",topic:item.topic||"",topic_event:item.topic_event||null,topic_done:!!item.topic_done,reply_to: item.reply_to,ts:item.ts, at: item.at || item.ts * 1000, fp: item.from_key,
       read: true, v: 2, conv: n.conv, lid: item.lid, sub: item.sub, pid: item.pid, origin: item.origin, emotion: item.emotion, replica: true,
       target: item.target, ...(item.agent_id ? { agent_id: item.agent_id } : {}), ...(item.receiver_route ? { receiver_route: item.receiver_route } : {}), ...(item.human ? { human: item.human } : {}), own: mine, history: true, synced_from: env.from, ...(pin ? { synced_key: pin.fingerprint } : {}), state: "",
       attachments: item.attachments.length ? item.attachments.map((a) => ({ blob: null, name: a.name, size: a.size, sha256: a.sha256 })) : undefined };
@@ -10651,6 +10673,9 @@ export class Engine {
       return { ...m, ...h, id: m.id, at: h.ts * 1000, sub: "", fp: "", excerpt_pid: m.pid, claimed_key: h.from_key,
         attachments: m.attachments, history: true, synced_from: m.from, replica: true, state: "" };
     });
+    await Promise.all(received.map(async (m,i)=>{
+      if(m.own&&!m.excerpt_pid)received[i]={...m,delivery:await this.siblingDelivery(m)};
+    }));
     const rows = sortChatDisplay([...received, ...sent].filter(m=>!wire.topicRename(m.topic_event)&&!wire.conversationResources(m.topic_event)));
     view?.canonicalRows?.set(convId, rows);
     return rows;
@@ -15544,7 +15569,7 @@ export class Engine {
         const inbound = m.dir === "in";
         const ctl = ctlView(m);
         return { id: m.id, dir: m.dir, from: m.stored_in ? m.from : this.address, to:m.device_history?.recipient||(m.stored_in?this.address:m.to), kind: m.kind, body: m.body,
-          ...(m.history?{history:true,synced_from:m.synced_from,from_key:m.author_fp}:{}),
+          ...(m.history?{history:true,synced_from:m.synced_from,from_key:m.author_fp,...(!inbound?{delivery:await this.siblingDelivery(m)}:{})}:{}),
           ...(m.agent_id ? { agent_id: m.agent_id } : {}), ...(m.target ? { target: m.target } : {}),
           reply_to: m.reply_to || "",quote:m.quote||"",sent_at:sentAt(m), at: iso(m.at), state: m.state, status: m.status || "", detail: m.detail || "", ...this.cancellationView(m), ...m.personal_attention,
           files: await this.formatAttachments(ctl.files, !m.stored_in, false),
