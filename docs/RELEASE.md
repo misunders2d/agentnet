@@ -22,9 +22,10 @@ relay people cannot use, or a heavy drain on their machines. Never for polish.
    `_darwin`, `desktop/`): that system's jobs too.
 
 **The candidate**
-1. Freeze a commit on main and run everything once:
-   `gh workflow run go.yml --ref main`. Add `-f interaction_qualification=true`
-   when the interface changed.
+1. Freeze a commit on main and run everything once, then the timed jobs with
+   ten times the history:
+   `gh workflow run go.yml --ref main`
+   `gh workflow run go.yml --ref main -f platform_only=true -f tenfold_history=true`
 2. Something failed: let the run finish, fix all of it together, freeze a new
    commit. A job is run again unchanged only if it never got a machine or the
    cause is proven to be outside the product; DECISIONS.md says which. A failing
@@ -36,9 +37,11 @@ relay people cannot use, or a heavy drain on their machines. Never for polish.
 5. Verify the draft's files, then install them on the Zenbook and after that
    on the ThinkPad, without closing Sergey's session. On each: it opens on the
    existing chats, a message and its marks go both ways, the changed screens
-   look right, `scripts/idle-check.sh` passes. Use it for two hours first.
-6. A draft that fails here is deleted, not published. The fix gets the next
-   number.
+   look right, and `scripts/idle-check.sh` passes with the app and a coding
+   session open and idle. Use it for two hours first.
+6. It fails here: put the published version back on the laptop, delete the
+   draft and its tag, here and on GitHub (nobody else has them, and the next
+   run upgrades from the newest tag). The fix gets the next number.
 
 **Publish**
 1. Publish the draft, update the relay (backup first), the skins gallery and

@@ -1942,18 +1942,13 @@ injection, and three Mac jobs that never got a machine). Its message row was
 not the one he had approved, and nobody told him. An idle Pi session kept both
 his laptops reading their whole database, which no check looked for.
 
-Decided with Codex (GPT-6.3 Astra) and Antigravity, who were asked separately:
+The speed checks AGENTS.md requires had not run on it either: the last such run
+was for v0.11.38, on December 23.
 
-- [RELEASE.md](RELEASE.md) is the one procedure. It replaces the release rules
-  spread over AGENTS.md; the gates themselves are unchanged.
-- The release job refuses a commit unless one full run on it passed
-  (`scripts/release-ready.sh`). Until now nothing but the agent's care did that.
-- A pull request runs every Linux job, race suite included. Windows, macOS,
-  the three desktop builds and Android run once for the candidate, and on the
-  branch when the change is theirs. Each merge to main used to repeat all of
-  it: about 56 jobs, twice per change, with five Macs for the whole account.
-- Own laptops get the candidate before anyone else, and
-  `scripts/idle-check.sh` must find it quiet there. On v0.11.44 it fails on
-  both (146 and 51 MiB/s).
-- Not adopted: Antigravity's Linux checks of at most 15 jobs, which would have
-  dropped the race suite from pull requests, and its overnight wait.
+From now on [RELEASE.md](RELEASE.md) is the procedure, and the release job
+itself refuses a commit without a passed full run (`scripts/release-ready.sh`).
+A pull request runs all Linux jobs, race suite included; Windows, macOS and
+Android run once for the candidate, or on the branch when the change is theirs.
+Merging used to repeat all of it: about 56 jobs, twice per change, with five
+Macs for the whole account. On v0.11.44 `scripts/idle-check.sh` fails on both
+laptops (146 and 51 MiB/s).

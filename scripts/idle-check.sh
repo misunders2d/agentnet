@@ -14,13 +14,15 @@ for pid in $(pgrep -u "$(id -u)" -x agentnet || true); do
 done
 ((${#start[@]})) || { echo 'agentnet is not running' >&2; exit 1; }
 sleep "${minutes}m"
-bad=0
+bad=0 measured=0
 for pid in "${!start[@]}"; do
 	# One that ended is a short command or a restart, not an idle process.
 	end=$(moved "$pid") || { echo "$pid ended"; continue; }
 	kib=$(((end - start[$pid]) / 1024 / (minutes * 60)))
 	verdict=ok
+	measured=1
 	if ((kib > 1024)); then verdict='TOO MUCH' bad=1; fi
 	echo "$pid $(tr '\0' ' ' <"/proc/$pid/cmdline" | cut -c1-60): $kib KiB/s $verdict"
 done
+((measured)) || { echo "agentnet did not stay running" >&2; exit 1; }
 exit "$bad"

@@ -1,11 +1,12 @@
 name: go
 # A pull request runs every Linux job. A release candidate runs everything,
-# once, on its commit on main: `gh workflow run go.yml --ref main` with no
-# other input. scripts/release-ready.sh reads that run by the name below, so
-# only a run of every job with every test may be called "full".
+# once, on its commit on main (docs/RELEASE.md). scripts/release-ready.sh reads
+# those runs by the names below: "full" is every job with every test, "whole
+# jobs" some jobs with every test, "10x history" the timed ones at that size.
 run-name: >-
   ${{ github.event_name != 'workflow_dispatch' && github.event.pull_request.title
-  || (inputs.test_packages || inputs.test_run || inputs.test_count != '1' || inputs.interaction_suites || inputs.android_suites || inputs.native_profile || inputs.paint_diagnostic || inputs.tenfold_history || inputs.windows_task_probe) && 'selected tests'
+  || (inputs.test_packages || inputs.test_run || inputs.test_count != '1' || inputs.interaction_suites || inputs.android_suites || !inputs.interaction_qualification || inputs.native_profile || inputs.paint_diagnostic || inputs.windows_task_probe) && 'selected tests'
+  || inputs.tenfold_history && '10x history'
   || (inputs.race_shards || inputs.native_os || inputs.windows_client_partitions || inputs.desktop_os || inputs.platform_only) && 'whole jobs'
   || 'full' }}
 on:
@@ -74,9 +75,9 @@ on:
         type: string
         default: ''
       interaction_qualification:
-        description: 'Also measure all shared GUI workloads in the desktop builds'
+        description: 'Also measure all shared GUI workloads in the desktop builds; a release needs it'
         type: boolean
-        default: false
+        default: true
       tenfold_history:
         description: 'Measure the shared desktop and Android workloads with ten times the history'
         type: boolean
@@ -461,7 +462,7 @@ jobs:
   # shards, all in race, each client shard compiling its own binary, and
   # retains passing evidence of the rest.
   race-build:
-    if: ${{ !inputs.windows_task_probe && !inputs.platform_only && !inputs.windows_client_partitions && !inputs.race_shards && !inputs.test_packages && !inputs.test_run }}
+    if: ${{ !inputs.native_os && !inputs.desktop_os && !inputs.windows_task_probe && !inputs.platform_only && !inputs.windows_client_partitions && !inputs.race_shards && !inputs.test_packages && !inputs.test_run }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -512,7 +513,7 @@ jobs:
   # ["others"] still reaches ui-1's IndexedDB step and ["others","ui-1"] runs
   # ui-1 once.
   race-plan:
-    if: ${{ !inputs.windows_task_probe && !inputs.platform_only && !inputs.windows_client_partitions && (inputs.race_shards || (!inputs.test_packages && !inputs.test_run)) }}
+    if: ${{ !inputs.native_os && !inputs.desktop_os && !inputs.windows_task_probe && !inputs.platform_only && !inputs.windows_client_partitions && (inputs.race_shards || (!inputs.test_packages && !inputs.test_run)) }}
     runs-on: ubuntu-latest
     outputs:
       shards: ${{ steps.plan.outputs.shards }}
@@ -573,7 +574,7 @@ jobs:
           go test -count=1 -timeout 600s -run '^TestBrowser(DeviceHistoryRealIndexedDB|GroupCarrierRealIndexedDB|ParticipationTopicsRealIndexedDB|ConvIndexRealIndexedDB|CatchupFeedbackRealIndexedDB|EarlierHistoryRetryFeedbackRealIndexedDB|ReceivePendingRealIndexedDB)$' -v ./internal/ui
   # The AgentNet app's installers for the three systems (desktop.yml).
   desktop:
-    if: ${{ !inputs.windows_task_probe && !inputs.test_packages && !inputs.test_run && !inputs.race_shards && !inputs.windows_client_partitions }}
+    if: ${{ (!inputs.native_os || inputs.desktop_os) && !inputs.windows_task_probe && !inputs.test_packages && !inputs.test_run && !inputs.race_shards && !inputs.windows_client_partitions }}
     uses: ./.github/workflows/desktop.yml
     with:
       version: ${{ inputs.candidate_version || '' }}
@@ -584,7 +585,7 @@ jobs:
       paint_diagnostic: ${{ inputs.paint_diagnostic || false }}
       interaction_qualification: ${{ inputs.interaction_qualification || false }}
   container:
-    if: ${{ !inputs.windows_task_probe && !inputs.platform_only && !inputs.test_packages && !inputs.test_run && !inputs.race_shards && !inputs.windows_client_partitions }}
+    if: ${{ !inputs.native_os && !inputs.desktop_os && !inputs.windows_task_probe && !inputs.platform_only && !inputs.test_packages && !inputs.test_run && !inputs.race_shards && !inputs.windows_client_partitions }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

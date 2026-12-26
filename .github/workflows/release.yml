@@ -21,13 +21,19 @@ jobs:
     permissions:
       contents: read
       actions: read
+    outputs:
+      commit: ${{ steps.ready.outputs.commit }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: refs/tags/${{ inputs.release_tag || github.ref_name }}
-      - env:
+      - id: ready
+        env:
           GH_TOKEN: ${{ github.token }}
-        run: scripts/release-ready.sh "$(git rev-parse HEAD)"
+        run: |
+          commit=$(git rev-parse HEAD)
+          scripts/release-ready.sh "$commit"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
   app:
     needs: ready
     uses: ./.github/workflows/desktop.yml
@@ -101,11 +107,22 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   draft:
-    needs: [app, program, android]
+    needs: [ready, app, program, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write # this job only: it creates the draft release
+      actions: read
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.release_tag || github.ref_name }}
+      - name: still the same commit, still ready
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ needs.ready.outputs.commit }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$COMMIT"
+          scripts/release-ready.sh "$COMMIT"
       - uses: actions/download-artifact@v4
         with:
           path: files
