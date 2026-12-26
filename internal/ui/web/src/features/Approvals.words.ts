@@ -30,16 +30,18 @@ export const inSentence = (name: string) => name.replace(/^Your /, "your ");
 export const participationOf = (m: Req, dm?: T.DMThread | null) =>
   !isThreadMsg(m) && m.pid ? (dm?.agents || []).find((a) => a.pid === m.pid) : undefined;
 
-/** Which of your agents a request is for, as model.agentName calls it
- *  everywhere: its own name, else "Your agent". named says which. */
+/** Which agent a request is for, as model.agentName calls it everywhere, with
+ *  its real owner: "Your Codex", "Vitalii’s Claude". named says it has a name. */
 export function myAgent(m: Req, names: Record<string, string>, o: T.Overview | null, dm?: T.DMThread | null) {
   const a = participationOf(m, dm);
   const id = a?.agent_id || m.target?.agent_id;
   const named = !!id && !!names[id];
   const me = o?.person;
-  const name = me ? agentName(id, names, me, me) : (id && names[id]) || "Your agent";
   const address = a?.host.address || m.target?.address || m.continuation?.host || m.exec?.host || o?.me.address || "";
-  return { name, named, address, where: me ? agentWhere(me, address, me) : niceDevice(address) };
+  // A request you sent can be for someone else's agent: name that person, never "your".
+  const host = personOf(address, o) || a?.host || me;
+  const name = me ? agentName(id, names, host, me) : (id && names[id]) || "Your agent";
+  return { name, named, address, where: me ? agentWhere(host, address, me) : niceDevice(address) };
 }
 
 /** myAgentName: the same, in a sentence ("your agent", "Ledger"). */

@@ -19,6 +19,8 @@ This record starts with v0.8.1; earlier releases remain on the
   own new devices again. Its record of agents had outgrown one message, which
   also kept the groups listed after it from catching up and made that computer
   try again every few seconds.
+- A question or task of yours that another person's agent could not finish names
+  that person's agent, not "your" agent. The schedule form lists agents by name.
 - A scheduled message shows on all your devices, where you can change, cancel
   or send it now. The server sends it on time even when all of them are off.
   It holds the message encrypted and cannot read it. Files can be scheduled on

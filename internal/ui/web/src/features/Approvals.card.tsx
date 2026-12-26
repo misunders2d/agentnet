@@ -230,7 +230,7 @@ function OwnerCard({ m, dm, thread, o, names, phase, revealPending }: Props) {
         </Details>}
 
         {phase === "stopped" && said ? (
-          <div role="region" aria-label="Your agent says" tabIndex={-1} className="mx-4 mt-3 rounded-xl bg-agent px-3.5 py-2.5 text-agent-ink">
+          <div role="region" aria-label={capital(agent) + " says"} tabIndex={-1} className="mx-4 mt-3 rounded-xl bg-agent px-3.5 py-2.5 text-agent-ink">
             <p className="text-[14px] font-bold">{capital(agent) + " says"}</p>
             <Markdown className="pt-0.5 text-ink" text={said} />
           </div>

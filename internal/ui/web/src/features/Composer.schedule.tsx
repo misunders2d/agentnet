@@ -98,7 +98,7 @@ export function ScheduleDialogs({pane,onPane:setPane,conv,dm,capture,reason,page
   }
   function audienceText(a: T.ScheduledAudience) {
     const persons = (a.persons || []).map(id=>people.find(p=>p.person===id)?.label || "Verified participant ("+id.slice(0,8)+")");
-    const pids = (a.pids || []).map(id=>{const guest=selectedDM?.guests?.find(g=>g.pid===id), agent=selectedDM?.agents?.find(g=>g.pid===id);return guest?.host.label || (agent ? (agent.host.label || "Verified host")+" · invited agent" : "Invited participant ("+id.slice(0,8)+")");});
+    const pids = (a.pids || []).map(id=>{const guest=selectedDM?.guests?.find(g=>g.pid===id), agent=selectedDM?.agents?.some(g=>g.pid===id);return guest?.host.label || (agent ? agentText(id,selectedDM?.id) : "Invited participant ("+id.slice(0,8)+")");});
     return [...persons,...pids].join(", ") || "No recipients";
   }
   const names = useAgentNames();
