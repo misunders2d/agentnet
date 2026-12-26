@@ -96,9 +96,9 @@ func TestReadSyncDeliveryVectors(t *testing.T) {
 		t.Fatal(err)
 	}
 	var cases []struct {
-		Name, State                                         string
+		Name, State                                          string
 		Direct, Valid, Duplicate, Legacy, InvalidHash, Mixed bool
-		Count                                               int
+		Count                                                int
 	}
 	if err = json.Unmarshal(raw, &cases); err != nil {
 		t.Fatal(err)

@@ -122,7 +122,7 @@ func TestDeliverySyncBoundedResume(t *testing.T) {
 	for i := range 66 {
 		ts := now - int64(i)
 		if i == 65 {
-			ts -= 31*86400
+			ts -= 31 * 86400
 		}
 		if _, err := a.store.db.Exec(`INSERT INTO outbox(id,recipient,body,envelope,state,created_at) VALUES(?,?,'old','{}','queued',?)`, fmt.Sprintf("%032x", i+1), w.bob.Address, ts); err != nil {
 			t.Fatal(err)
