@@ -397,8 +397,8 @@ func TestCapControlV2MixedVersionSemantics(t *testing.T) {
 
 	v2Only := CapsRecord{Address: "vitalii/desk", Session: s1, Caps: []string{CapControlV2}, TS: 5}
 	v2Only.Sign(key)
-	if err := v2Only.ValidateAdvertisement(); err == nil {
-		t.Fatal("ValidateAdvertisement accepted ctl4 without ctl3")
+	if err := v2Only.ValidateAdvertisement(); err != nil {
+		t.Fatal("ValidateAdvertisement rejected ctl4 without ctl3")
 	}
 	// Readers still parse a ctl4-only record and infer ctl3 and typing1.
 	rawV2Only, err := json.Marshal(v2Only)

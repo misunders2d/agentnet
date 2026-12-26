@@ -61,8 +61,8 @@ func TestBrowserReceiverWireMatchesGo(t *testing.T) {
 		t.Fatalf("normal Engine advertisement invalid: %v (%v)", err, caps.Caps)
 	}
 	// Exact v0.11.30 (47f14172) reader semantics: old senders do not know ctl4,
-	// so the browser advertisement must keep explicit ctl3, typing1, agi1, and
-	// satisfy every v0.11.30 capability within MaxAdvertisedCaps / MaxCapsRecord.
+	// they are suspended after upgrade grace. Keep typing1, agi1, and
+	// all other v0.11.30 capabilities within MaxAdvertisedCaps / MaxCapsRecord.
 	v01130Reads := func(c protocol.CapsRecord, name string) bool {
 		return c.Has(name) ||
 			name == protocol.CapConversationResources && c.Has(protocol.CapTopicResources) ||
@@ -82,12 +82,12 @@ func TestBrowserReceiverWireMatchesGo(t *testing.T) {
 	if caps.Has(protocol.CapAgent) {
 		t.Fatal("browser must never advertise agent1")
 	}
-	if !caps.Has(protocol.CapControl) || !caps.Has(protocol.CapControlV2) || !caps.Has(protocol.CapTyping) || !caps.Has(protocol.CapAgentIdentity) {
-		t.Fatalf("browser must advertise ctl3, ctl4, typing1, and agi1: %v", caps.Caps)
+	if caps.Has(protocol.CapControl) || !caps.Has(protocol.CapReadSyncV3) || !caps.Reads(protocol.CapControl) || !caps.Has(protocol.CapControlV2) || !caps.Has(protocol.CapTyping) || !caps.Has(protocol.CapAgentIdentity) {
+		t.Fatalf("browser must advertise rd3, ctl4, typing1, and agi1: %v", caps.Caps)
 	}
 	for _, want := range []string{
 		protocol.CapMentionReaction, protocol.CapProactiveAgent, protocol.CapAgentOrganization,
-		protocol.CapConversationAudience, protocol.CapRootSync, protocol.CapControl,
+		protocol.CapConversationAudience, protocol.CapRootSync,
 		protocol.CapDriveSpace, protocol.CapDirectTopicSync, protocol.CapEnv2,
 		protocol.CapRequestFollowup, protocol.CapRequestSteer, protocol.CapGroupInvitationControl,
 		protocol.CapGroupInvitationManage, protocol.CapTopicContext, protocol.CapGuestAgent,

@@ -297,6 +297,13 @@ func (a *Agent) admitReadSync(ctx context.Context, env envelope.Envelope, in env
 		tx.Rollback()
 		return hold(reasonInvalid, err.Error())
 	}
+	if err = saveDeliveryMarks(tx, r, env.From, sender.Fingerprint()); err != nil {
+		tx.Rollback()
+		if errors.Is(err, errDeliveryWriter) {
+			return hold(reasonInvalid, err.Error())
+		}
+		return err
+	}
 	var received []int64
 	for _, ref := range r.Refs {
 		res, err := tx.Exec(`INSERT OR IGNORE INTO read_marks(owner,conv,fingerprint,lid) VALUES(?,?,?,?)`, r.Person, ref.Conv, ref.Fingerprint, ref.LID)
@@ -366,7 +373,9 @@ func (a *Agent) mayDeliverReadSync(env envelope.Envelope) (bool, bool, error) {
 		return true, false, a.store.setOutboxState(env.ID, stateNotDelivered, "read sync owner or device authority changed", "")
 	}
 	required := protocol.CapReadSync
-	if len(r.Marks) > 0 {
+	if r.V == 3 {
+		required = protocol.CapReadSyncV3
+	} else if len(r.Marks) > 0 {
 		required = protocol.CapReadSyncV2
 	}
 	if err = a.requireParticipationCaps(context.Background(), key, required); err != nil {

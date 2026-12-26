@@ -18,7 +18,7 @@ import (
 // hint (advertisedCaps) it is at most protocol.MaxAdvertisedCaps long;
 // rm1 (protocol.CapRoom) says this program enforces every room reader rule
 // (ROOM_V1 §2.1), so what rm1 implies (rcv1 among them) is not listed.
-var ownCaps = []string{protocol.CapMentionReaction, protocol.CapProactiveAgent, protocol.CapAgentOrganization, protocol.CapConversationAudience, protocol.CapContinuation, protocol.CapRootSync, protocol.CapControl, protocol.CapControlV2, protocol.CapDriveSpace, protocol.CapDirectTopicSync, protocol.CapEnv2, protocol.CapRequestSteer, protocol.CapGroupInvitationManage, protocol.CapGuestAgent, protocol.CapHistoryArchive, protocol.CapHeadless, protocol.CapGroupHumanParticipation, protocol.CapModelSyncV2, protocol.CapNotify, protocol.CapTopicOrganization, protocol.CapOwnSyncV2, protocol.CapOwnSyncV3, protocol.CapPerson, protocol.CapReadSyncV2, protocol.CapReminderSyncV3, protocol.CapTopicResources, protocol.CapRoom, protocol.CapSendGroup, protocol.CapTopicParticipation, protocol.CapTopicStateSyncV2, protocol.CapSharedTopicTitle} // apx1 and aid1 are implied by rm1; res2 implies res1; ctl3 stays explicit for older senders; ctl4 implies typing1 for new readers while non-agent devices still list typing1 explicitly in advertisedCaps.
+var ownCaps = []string{protocol.CapMentionReaction, protocol.CapProactiveAgent, protocol.CapAgentOrganization, protocol.CapConversationAudience, protocol.CapContinuation, protocol.CapRootSync, protocol.CapControlV2, protocol.CapDriveSpace, protocol.CapDirectTopicSync, protocol.CapEnv2, protocol.CapRequestSteer, protocol.CapGroupInvitationManage, protocol.CapGuestAgent, protocol.CapHistoryArchive, protocol.CapHeadless, protocol.CapGroupHumanParticipation, protocol.CapModelSyncV2, protocol.CapNotify, protocol.CapTopicOrganization, protocol.CapOwnSyncV2, protocol.CapOwnSyncV3, protocol.CapPerson, protocol.CapReadSyncV2, protocol.CapReadSyncV3, protocol.CapReminderSyncV3, protocol.CapTopicResources, protocol.CapRoom, protocol.CapSendGroup, protocol.CapTopicParticipation, protocol.CapTopicStateSyncV2, protocol.CapSharedTopicTitle} // apx1 and aid1 are implied by rm1; res2 implies res1; ctl4 implies typing1 for new readers while non-agent devices still list typing1 explicitly in advertisedCaps.
 
 // capsPublisher is the one publisher of this run's capability records:
 // the daemon's and link.go's waiting session share the session id, and the
@@ -32,10 +32,8 @@ type capsPublisher struct {
 }
 
 // advertisedCaps is ownCaps plus protocol.CapAgent while this device runs an
-// agent, or explicit protocol.CapTyping otherwise, sorted. Keeping explicit
-// ctl3 preserves all older (<= v0.11.30) durable controls; non-agent devices
-// keep explicit typing1 too, while agent-bearing hosts rely on ctl4 implying
-// typing1 for new senders to fit within protocol.MaxAdvertisedCaps with agent1.
+// agent, or explicit protocol.CapTyping otherwise, sorted. Only senders through v0.11.30 needed explicit ctl3;
+// the latest-only relay suspends them after its upgrade grace period.
 func (a *Agent) advertisedCaps() (caps []string, agent bool) {
 	caps = slices.Clone(ownCaps)
 	if agent = a.AdvertisesAgent(); agent {

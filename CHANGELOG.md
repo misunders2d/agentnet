@@ -13,6 +13,11 @@ This record starts with v0.8.1; earlier releases remain on the
 - Pictures fill their message edge to edge. A picture without words has no
   bubble, only its time on the corner.
 - "…" offers Quote for the words you selected, as right-click did.
+- Delivery checks now follow your messages between your phone, browser and
+  computer. One check means the server has the message. Two mean everyone
+  counted for delivery has it. Updated devices also catch up on up to 2,000
+  messages from the last 30 days.
+
 - Messages that tag an agent or open a new topic can be scheduled too, in
   every chat. The agent gets the message at its time and answers even when all
   your devices are off. A message to several agents is scheduled for each of

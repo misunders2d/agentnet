@@ -55,17 +55,14 @@ func v01130Reads(c protocol.CapsRecord, name string) bool {
 		c.Has(protocol.CapRoom) && slices.Contains(protocol.RoomImplies, name)
 }
 
-// TestAdvertisedCapsV01130Compatibility proves both native non-agent devices
-// (phone/desktop) and agent-bearing daemons produce valid <=32-name <=1024-byte
-// records that preserve every v0.11.30 durable capability (including ctl3) and
-// the agent1 hint, with only the documented ephemeral typing1 trade-off for
-// old->new agent-bearing hosts.
+// Only senders through v0.11.30 needed explicit ctl3. They are suspended
+// after upgrade grace. Keep checking all other capabilities against that reader.
 func TestAdvertisedCapsV01130Compatibility(t *testing.T) {
 	w := newWorld(t, "")
 	durableV01130 := []string{
 		protocol.CapMentionReaction, protocol.CapProactiveAgent, protocol.CapAgentOrganization,
 		protocol.CapConversationAudience, protocol.CapContinuation, protocol.CapRootSync,
-		protocol.CapControl, protocol.CapDriveSpace, protocol.CapDirectTopicSync,
+		protocol.CapDriveSpace, protocol.CapDirectTopicSync,
 		protocol.CapEnv2, protocol.CapRequestFollowup, protocol.CapRequestSteer,
 		protocol.CapGroupInvitationControl, protocol.CapGroupInvitationManage,
 		protocol.CapTopicContext, protocol.CapGuestAgent, protocol.CapHistoryArchive,
@@ -112,7 +109,7 @@ func TestAdvertisedCapsV01130Compatibility(t *testing.T) {
 				t.Fatalf("v0.11.30 reader would treat device as missing durable cap %s: %v", c, parsed.Caps)
 			}
 		}
-		if !parsed.Reads(protocol.CapControlV2) || !parsed.Reads(protocol.CapControl) || !parsed.Reads(protocol.CapTyping) {
+		if parsed.Has(protocol.CapControl) || !parsed.Has(protocol.CapReadSyncV3) || !parsed.Reads(protocol.CapControlV2) || !parsed.Reads(protocol.CapControl) || !parsed.Reads(protocol.CapTyping) {
 			t.Fatalf("new reader must read ctl4, ctl3 and typing1: %v", parsed.Caps)
 		}
 		return parsed

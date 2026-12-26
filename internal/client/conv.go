@@ -1283,7 +1283,7 @@ func (a *Agent) releaseConv(ctx context.Context, feats []string) {
 			// reactions, version 1 progress, deletions) have no person gate:
 			// only what the reader's signed capabilities read.
 			case w.conv == "",
-				w.required == protocol.CapModelSync || w.required == protocol.CapModelSyncV2 || w.required == protocol.CapReadSync || w.required == protocol.CapReadSyncV2 || w.required == protocol.CapOwnSyncV2 || w.required == protocol.CapOwnSyncV3 || w.required == protocol.CapDirectTopicSync || w.required == protocol.CapTopicStateSync || w.required == protocol.CapTopicStateSyncV2 || w.required == protocol.CapReminderSync || w.required == protocol.CapReminderSyncV2 || w.required == protocol.CapReminderSyncV3,
+				w.required == protocol.CapModelSync || w.required == protocol.CapModelSyncV2 || w.required == protocol.CapReadSync || w.required == protocol.CapReadSyncV2 || w.required == protocol.CapReadSyncV3 || w.required == protocol.CapOwnSyncV2 || w.required == protocol.CapOwnSyncV3 || w.required == protocol.CapDirectTopicSync || w.required == protocol.CapTopicStateSync || w.required == protocol.CapTopicStateSyncV2 || w.required == protocol.CapReminderSync || w.required == protocol.CapReminderSyncV2 || w.required == protocol.CapReminderSyncV3,
 				w.required == protocol.CapProgress:
 				ok = a.readerCheck(ctx, to, key, n) == nil
 			default:
@@ -2239,10 +2239,11 @@ func (a *Agent) historyTurn(ctx context.Context) {
 	}
 	more := a.historyStep(ctx) // live arrivals first, before the independent state sweeps
 	upkeepMore := a.runHistoryUpkeep()
+	deliveries := a.syncDeliveries(ctx)
 	direct := a.runDirectHistoryUpkeep()
 	// Pace consecutive background pages. Once caught up, the next push
 	// is new work and must not wait out the previous turn's disk latency.
-	again := upkeepMore || more || direct
+	again := deliveries || upkeepMore || more || direct
 	rest := w.historyRest(time.Since(started), again && a.pacedSync())
 	if again {
 		a.convWork.due(convHistory) // one page per sync; the next follows after its rest

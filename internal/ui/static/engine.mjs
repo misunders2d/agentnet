@@ -171,7 +171,7 @@ export async function openIDB(name = "agentnet", lock, onUpgrade) {
       reject(Object.assign(new Error("storage is blocked by another tab"), { upgradeBlocked: true }));
     };
   });
-  const opening = openDB(name, 16, { // 16: global reply aliases; 15: older history by chat and state; 14: pending receive signed send order; 13: pending receive arrival order; 12: controls by exact target; 11: unpacked archive children by destination; 10: exact transfer originals and source metadata; 9: direct-thread peer projection; 5: continuous direct-thread source journal; 6: rows by conversation; 7: pending outbox state indexes; 8: unstarted inbox state and active report status indexes
+  const opening = openDB(name, 17, { // 17: bounded outgoing delivery history; 16: global reply aliases; 15: older history by chat and state; 14: pending receive signed send order; 13: pending receive arrival order; 12: controls by exact target; 11: unpacked archive children by destination; 10: exact transfer originals and source metadata; 9: direct-thread peer projection; 5: continuous direct-thread source journal; 6: rows by conversation; 7: pending outbox state indexes; 8: unstarted inbox state and active report status indexes
     async upgrade(d,oldVersion,newVersion,tx) {
       if (oldVersion && !refused) onUpgrade?.();
       for (const s of stores) if (!d.objectStoreNames.contains(s)) d.createObjectStore(s);
@@ -201,6 +201,7 @@ export async function openIDB(name = "agentnet", lock, onUpgrade) {
       if(oldVersion<14){const kv=tx.objectStore("kv");kv.createIndex("receive_sent",["address","fingerprint","ts","at"]);for(let c=await kv.openCursor(IDBKeyRange.bound(receivePendingPrefix,receivePendingPrefix+"\uffff"));c;c=await c.continue())if(c.value&&typeof c.value==="object"&&!Number.isFinite(c.value.ts))await c.update({...c.value,ts:pendingSent(c.value.envelope)});}
       if(oldVersion<15)tx.objectStore("kv").createIndex("older_history",["conv","state","last"]);
       if(oldVersion<16)for(const s of ["inbox","outbox"])tx.objectStore(s).createIndex("lid","lid");
+      if(oldVersion<17)tx.objectStore("outbox").createIndex("delivery_at",["at","id"]);
 
     },
     blocked: onBlocked,
@@ -310,6 +311,14 @@ export async function openIDB(name = "agentnet", lock, onUpgrade) {
     outboxControls:()=>db.getAllFromIndex("outbox","control_ref"),
     demotionRows:()=>db.getAllFromIndex("outbox","lane_demote","sync"),
     // byConv returns the inbox or outbox rows of one conversation, in key order.
+    deliveryCopies: lid => db.getAllFromIndex("outbox","lid",lid),
+    async deliveryPage(before,cut,n) {
+      const rows=[],tx=db.transaction("outbox");
+      const range=IDBKeyRange.bound([cut],before,false,true);
+      for(let c=await tx.store.index("delivery_at").openCursor(range,"prev");c&&rows.length<n;c=await c.continue())rows.push(c.value);
+      await tx.done;
+      return rows;
+    },
     byConv: (s, conv) => db.getAllFromIndex(s, "conv", conv),
     // Physical IDs are the primary keys. Read both namespaces in one
     // snapshot, including other chats so an ambiguous parent stays invalid.
@@ -433,6 +442,9 @@ export function memoryStore() {
     outboxControls:async()=>[...data.outbox.values()].filter(r=>r.control_ref).map(r=>structuredClone(r)),
     demotionRows:async()=>[...data.outbox.values()].filter(r=>r.lane_demote==="sync").map(r=>structuredClone(r)),
     transferTopic:async(s,conv,topic)=>[...data[s].values()].filter(r=>r.transfer_topic?.[0]===conv&&r.transfer_topic?.[1]===topic).map(r=>structuredClone(r)),
+    deliveryCopies:async lid=>[...data.outbox.values()].filter(r=>r.lid===lid).map(r=>structuredClone(r)),
+    deliveryPage:async ([at,id],cut,n)=>[...data.outbox.values()].filter(r=>r.at>=cut&&(r.at<at||r.at===at&&r.id<id))
+      .sort((a,b)=>b.at-a.at||(a.id<b.id?1:-1)).slice(0,n).map(r=>structuredClone(r)),
     replyRows:async ref=>[...data.inbox.values(),...data.outbox.values()].filter(r=>r.id===ref||r.lid===ref).map(r=>structuredClone(r)),
     transferOriginal:async(s,conv,lid)=>[...data[s].values()].filter(r=>r.transfer_lid?.[0]===conv&&r.transfer_lid?.[1]===lid).map(r=>structuredClone(r)),
     transferMeta:async(s,scope)=>[...data[s].values()].filter(r=>r.transfer_meta===scope).map(r=>structuredClone(r)),
@@ -912,6 +924,8 @@ export function deliveryFor(copies, target = "") {
   return deliveryOf(copies.filter(c => c.to === target || !c.own && !(asked.person && c.person === asked.person))
     .map(c => c.to === target ? { ...c, own: false, suspended: false } : c));
 }
+const deliveryOriginal = r => !!r && !r.sub && !r.aside && !r.control && !r.ref && !r.forwarded && !r.history &&
+  (r.conv ? wire.validHash(r.conv)&&wire.validID(r.lid) : directHistoryRow(r));
 const sentAt = m => {const claim=m.to?iso(m.at):isoClaim(m.ts);return claim&&Date.parse(claim)<=m.at?claim:iso(m.at);};
 const copyOrder = (recs) => recs.reduce((a, b) => ((copyRank[b.state] ?? 2) < (copyRank[a.state] ?? 2) ? b : a));
 // sentLeast is a sent message's least advanced copy once the devices it was
@@ -2601,7 +2615,131 @@ export class Engine {
     }
     return own;
   }
+  // A registered reader gets one dirty key per logical message. The key
+  // changes atomically with the outbox copy, including the receipt cursor.
+  async deliveryChange(row,ops,checks) {
+    if(row.required_cap===wire.CapReadSyncV3&&row.state==="expired"){
+      for(const d of wire.parseReadSync(row.body).deliveries){
+        const suffix=row.recipient_fp+"/"+d.conv+"/"+d.lid;
+        const copy=await this.groupRead(checks,"kv","delivery-copy/"+suffix);
+        if(copy?.carrier===row.id)ops.push({s:"kv",k:"delivery-dirty/"+suffix,v:{conv:d.conv,lid:d.lid,id:row.id}});
+      }
+      return true;
+    }
+    if(!deliveryOriginal(row)||!["custody","delivered"].includes(row.state))return false;
+    const own=this.me;
+    if(!own?.human_keys?.includes(this.fp))return false;
+    const conv=row.conv||"",lid=conv?row.lid:row.id;
+    for(const dev of own.devices){
+      if(dev.address===this.address||!own.human_keys.includes(dev.fingerprint))continue;
+      if(!await this.groupRead(checks,"kv","delivery-reader/"+dev.fingerprint))continue;
+      ops.push({s:"kv",k:"delivery-dirty/"+dev.fingerprint+"/"+conv+"/"+lid,v:{conv,lid,id:row.id,state:row.state}});
+    }
+    return true;
+  }
+
+  // One-shot coalescing only. A full window resumes on a carrier receipt.
+  wakeDeliveries() {
+    if(this.closing||this.deliveryWake)return;
+    this.deliveryWake=setTimeout(()=>{
+      this.deliveryWake=null;
+      this.syncDeliveries().catch(()=>{});
+    },50);
+  }
+  syncDeliveries() {
+    if(this.deliveryRun){this.deliveryAgain=true;return this.deliveryRun;}
+    this.deliveryRun=this.withHistoryProduction(async()=>{
+      const own=await this.store.get("kv","person");
+      if(own?.state!=="self"||!own.human_keys?.includes(this.fp))return;
+      for(const dev of own.devices){
+        if(dev.address===this.address||!own.human_keys.includes(dev.fingerprint))continue;
+        try{if(await this.deliveryStep(own,dev))this.deliveryAgain=true;}
+        catch(e){if(e instanceof StoreConflict)this.deliveryAgain=true;}
+      }
+    }).finally(()=>{
+      this.deliveryRun=null;
+      if(this.deliveryAgain){this.deliveryAgain=false;this.wakeDeliveries();}
+    });
+    return this.deliveryRun;
+  }
+
+  async deliveryStep(own,dev) {
+    const fp=dev.fingerprint,key="delivery-reader/"+fp,prefix="delivery-dirty/"+fp+"/",checks=[],ops=[];
+    const cursor=await this.groupRead(checks,"kv",key)||{before:[this.now()+1,""],left:2000};
+    const keys=(await this.store.keysAfter("kv",prefix,64)).filter(k=>k.startsWith(prefix));
+    if(!keys.length&&!cursor.left)return false;
+    const batch={v:3,person:own.person,roster:own.hash,refs:[],deliveries:[]};
+    await this.readSyncAuthority(batch,this.address,this.fp,dev.address,fp,checks);
+    if(!await this.recipientAvailable(dev,checks)||!await this.recipientAvailable({address:this.address,fingerprint:this.fp},checks)||!await stateWindow(this.store,dev))return false;
+    const pin=await this.groupRead(checks,"pins",dev.address);
+    if(!await wire.profileSupports(await this.profile(dev.address),dev.address,(await this.pubOf(pin)).sign_key,wire.CapReadSyncV3))return false;
+    const work=new Map(),next=structuredClone(cursor);
+    if(keys.length){
+      for(const k of keys){
+        const entry=await this.groupRead(checks,"kv",k);
+        if(entry){work.set(entry.conv+"/"+entry.lid,entry);ops.push({s:"kv",k,v:undefined});}
+      }
+    }else{
+      const cut=this.now()-30*86400000;
+      const page=cursor.before[0]<cut?[]:await this.store.deliveryPage(cursor.before,cut,64);
+      for(const row of page){
+        next.before=[row.at,row.id];
+        if(!deliveryOriginal(row))continue;
+        const conv=row.conv||"",lid=conv?row.lid:row.id;
+        work.set(conv+"/"+lid,{conv,lid});
+      }
+      if(page.length<64)next.before=null;
+    }
+    const persons=[own,...await this.store.all("persons")];
+    for(const [ref,{conv,lid}] of work){
+      const copyKey="delivery-copy/"+fp+"/"+ref,old=await this.groupRead(checks,"kv",copyKey);
+      if(!keys.length){
+        if(old)continue;
+        if(!next.left)break;
+        next.left--;
+      }
+      const previous=old?.carrier?await this.store.get("outbox",old.carrier):null;
+      if(previous?.state!=="expired"&&old?.state==="delivered")continue;
+      const rows=conv?(await this.store.deliveryCopies(lid)).filter(r=>r.conv===conv&&deliveryOriginal(r)):[await this.store.get("outbox",lid)];
+      const row=rows[0];
+      if(!row||!deliveryOriginal(row)||this.erasedRow(row))continue;
+      for(const v of rows)checks.push({s:"outbox",k:v.id,v});
+      const copies=[...rows,...skippedOf(rows)].map((r,i)=>({state:r.state,to:r.to,person:r.person||persons.find(p=>p.devices?.some(d=>d.address===r.to))?.person||"",
+        own:!!r.own||own.devices.some(d=>d.address===r.to),suspended:i<rows.length&&this.peerSuspended(r.to)}));
+      const state=conv?deliveryFor(copies,row.target?.address||""):row.state;
+      if(!["custody","delivered"].includes(state)){
+        if(!old)ops.push({s:"kv",k:copyKey,v:{state:""}});
+        continue;
+      }
+      if(old?.state===state&&previous?.state!=="expired")continue;
+      let hash;
+      if(conv)hash=await wire.groupHistoryContentHash(conv,row);
+      else {
+        // Private receiver setup or unavailable legacy proof is not a
+        // visible direct message. It cannot block the rest of the page.
+        try{hash=(await this.directHistory().source(row,true))?.hash;}
+        catch(e){if(e instanceof Hold)continue;throw e;}
+      }
+      if(hash)batch.deliveries.push({conv,lid,fingerprint:this.fp,state,hash});
+    }
+    if(!keys.length){
+      if(!next.before)next.left=0;
+      ops.push({s:"kv",k:key,v:next});
+    }
+    if(batch.deliveries.length){
+      const body=JSON.stringify(batch);
+      wire.parseReadSync(body);
+      const row=await this.readCarrier(dev,body,wire.CapReadSyncV3,{read_owner:own.person});
+      ops.push({s:"outbox",k:row.id,v:row});
+      for(const d of batch.deliveries)ops.push({s:"kv",k:"delivery-copy/"+fp+"/"+d.conv+"/"+d.lid,v:{state:d.state,carrier:row.id}});
+    }
+    if(ops.length)await this.store.write(ops,checks);
+    if(batch.deliveries.length&&this.connected)this.queueOutbox();
+    return keys.length>0||next.left>0;
+  }
+
   syncReadMarks() {
+    this.wakeDeliveries();
     this.readSyncAgain=true;
     if(!this.readSyncRun)this.readSyncRun=(async()=>{let conflicts=0;do{this.readSyncAgain=false;await this.freshReadRun;try{await this.syncReadPages();conflicts=0;}catch(e){if(e instanceof StoreConflict&&conflicts++<3)this.readSyncAgain=true;else throw e;}}while(this.readSyncAgain);})().finally(()=>{this.readSyncRun=null;});
     return this.readSyncRun;
@@ -2695,16 +2833,38 @@ export class Engine {
     const checks=[],r=wire.parseReadSync(rec.body);
     await this.readSyncAuthority(r,this.address,this.fp,rec.to,rec.recipient_fp,checks);
     const pin=await this.store.get("pins",rec.to),features=await this.features(),profile=await this.profile(rec.to);
-    if(!features.includes("env2") || !features.includes("caps") || !await wire.profileSupports(profile,rec.to,(await this.pubOf(pin)).sign_key,r.v===2?wire.CapReadSyncV2:wire.CapReadSync))throw Object.assign(Error("This device needs to update AgentNet to synchronize read state."),{code:"read_sync_unsupported"});
+    if(!features.includes("env2") || !features.includes("caps") || !await wire.profileSupports(profile,rec.to,(await this.pubOf(pin)).sign_key,r.v===3?wire.CapReadSyncV3:r.v===2?wire.CapReadSyncV2:wire.CapReadSync))throw Object.assign(Error("This device needs to update AgentNet to synchronize read state."),{code:"read_sync_unsupported"});
     // Recheck current admission after the asynchronous profile lookup.
     await this.readSyncAuthority(r,this.address,this.fp,rec.to,rec.recipient_fp);
     return {why:"",pin};
   }
+  deliveryKey(owner,d) { return "delivery/"+owner+"/"+d.fingerprint+"/"+d.conv+"/"+d.lid; }
+
+  // Only a signed mark authenticates the original in a forwarded history row.
+  async siblingDelivery(m) {
+    const own=this.me,fp=m.claimed_key||m.author_fp||m.fp;
+    if(own?.state!=="self"||!fp||m.from===this.address||!own.devices.some(d=>d.address===m.from&&d.fingerprint===fp))return "";
+    const key=this.deliveryKey(own.person,{fingerprint:fp,conv:m.conv||"",lid:m.conv?m.lid:m.id});
+    const mark=await this.store.get("kv",key);
+    if(!mark||mark.sender!==m.from||!await this.recipientAvailable({address:m.from,fingerprint:fp}))return "";
+    const hash=m.conv?await wire.groupHistoryContentHash(m.conv,m):m.device_history?.hash;
+    return hash===mark.hash?mark.state:"";
+  }
+
   async admitReadSync(n,env,pin, admission = null) {
     const r=wire.parseReadSync(n.body),checks=[],ops=[];
     if(!this.me || this.me.person!==r.person)throw new Hold("invalid","Read sync belongs to another person.");
     await this.refreshPerson(this.me, admission ? {...admission,roster:r.roster} : null);
     try{await this.readSyncAuthority(r,env.from,pin.fingerprint,this.address,this.fp,checks);}catch(e){throw new Hold("invalid",e.message);}
+    if(r.v===3){
+      if(!await this.recipientAvailable({address:env.from,fingerprint:pin.fingerprint},checks)||!await this.recipientAvailable({address:this.address,fingerprint:this.fp},checks))throw new Hold("invalid","Revoked delivery endpoint.");
+      for(const d of r.deliveries){
+        if(d.fingerprint!==pin.fingerprint)throw new Hold("invalid","Wrong delivery signer.");
+        const k=this.deliveryKey(r.person,d),old=await this.groupRead(checks,"kv",k);
+        if(!old||old.hash===d.hash&&old.state==="custody"&&d.state==="delivered")ops.push({s:"kv",k,v:{sender:env.from,hash:d.hash,state:d.state}});
+      }
+      ops.checks=checks;ops.syncCarrier=true;return ops;
+    }
     const byRef=new Map();
     if(r.refs.length)for(const m of await this.store.all("inbox")){
       const ref=this.readRef(m);if(!ref||m.read)continue;const k=this.readMarkKey(r.person,ref),rows=byRef.get(k)||[];rows.push(m);byRef.set(k,rows);
@@ -5808,7 +5968,12 @@ export class Engine {
     let next = missingHistoryProof ? { ...current, state: "failed", detail: "History copy lacks its durable capability proof; encrypted copy kept, not sent." }
       : current.receiver_redacted || current.delivery_cancelled ? { ...current, state: rec.state, detail: custody ? "" : current.detail } : outboxProgress(current, rec);
     if (protectedState) next = {...next,state:current.state,detail:current.detail};
-    try { await this.store.write([{ s: "outbox", k: rec.id, v: next }], [{ s: "outbox", k: rec.id, v: current }]); }
+    try {
+      const ops=[{s:"outbox",k:rec.id,v:next}],checks=[{s:"outbox",k:rec.id,v:current}];
+      const wake=current.state!==next.state&&await this.deliveryChange(next,ops,checks);
+      await this.store.write(ops,checks);
+      if(wake)this.wakeDeliveries();
+    }
     catch (e) {
       if (e instanceof StoreConflict) return custody || !rec.required_receiver_cap && !wire.receiverRequirement(rec) ? this.receiverOutboxProgress(rec, custody) : false; // record proven custody against the new redacted row
       throw e;
@@ -9653,7 +9818,7 @@ export class Engine {
       const result = [...ops, { s: "inbox", k: item.id, v: ctl }, { s: "lids", k: key, v: { id: item.id, hash: "", history: true } }, ...extra];
       result.checks = checks; return result;
     }
-    const rec = { id: item.id, from: item.from, kind: item.kind, body: item.body, quote:item.quote||"",topic:item.topic||"",topic_event:item.topic_event||null,topic_done:!!item.topic_done,reply_to: item.reply_to,ts:item.ts, at: item.at || item.ts * 1000, fp: item.from_key,
+    const rec = { id: item.id, from: item.from, kind: item.kind, body: item.body, status:item.status, followup:item.followup, quote:item.quote||"",topic:item.topic||"",topic_event:item.topic_event||null,topic_done:!!item.topic_done,reply_to: item.reply_to,ts:item.ts, at: item.at || item.ts * 1000, fp: item.from_key,
       read: true, v: 2, conv: n.conv, lid: item.lid, sub: item.sub, pid: item.pid, origin: item.origin, emotion: item.emotion, replica: true,
       target: item.target, ...(item.agent_id ? { agent_id: item.agent_id } : {}), ...(item.receiver_route ? { receiver_route: item.receiver_route } : {}), ...(item.human ? { human: item.human } : {}), own: mine, history: true, synced_from: env.from, ...(pin ? { synced_key: pin.fingerprint } : {}), state: "",
       attachments: item.attachments.length ? item.attachments.map((a) => ({ blob: null, name: a.name, size: a.size, sha256: a.sha256 })) : undefined };
@@ -10111,7 +10276,7 @@ export class Engine {
   async close() {
     this.closing = true;
     this.stop();
-    const settled = Promise.allSettled([this.heldModule?.settled(), this.outboxPass, this.sendCommit, this.receiveRetryRun, ...[...this.receiving.values()].map(x=>x.work), ...this.posting?.values() || [], ...this.sendRequests || []].filter(Boolean));
+    const settled = Promise.allSettled([this.heldModule?.settled(), this.deliveryRun, this.outboxPass, this.sendCommit, this.receiveRetryRun, ...[...this.receiving.values()].map(x=>x.work), ...this.posting?.values() || [], ...this.sendRequests || []].filter(Boolean));
     let timer;
     try {
       await Promise.race([settled, new Promise(resolve => { timer = setTimeout(() => { this.sendAbort.abort(); resolve(); }, 5000); })]);
@@ -10120,6 +10285,7 @@ export class Engine {
   }
 
   stop() {
+    clearTimeout(this.deliveryWake);this.deliveryWake=null;
     this.takePreparedList();
     if(this.reminderTimer!=null)this.scheduleClearTimeout(this.reminderTimer);this.reminderTimer=null;
     this.scheduledEpoch++;if(this.scheduledTimer!=null)this.scheduleClearTimeout(this.scheduledTimer);this.scheduledTimer=null;
@@ -10345,7 +10511,7 @@ export class Engine {
       if (teams) teams.connected(f.includes("teams1"));
       // This device reads conversations and the attention hint (it never
       // alerts from the stream: its service worker shows the relay's pushes).
-      if (f.includes("caps")) await this.call("PUT", "/v1/caps", wire.capsJSON(await wire.newCaps(this.keys, this.address, this.session, [wire.CapTopicResources, wire.CapSharedTopicTitle, wire.CapConversationAudience, wire.CapEnv2, "notify1", wire.CapPerson, wire.CapControl, wire.CapControlV2, wire.CapHeadless, wire.CapDrive, wire.CapAgentIdentity, wire.CapGroupHumanParticipation, wire.CapSendGroup, wire.CapRootSync, wire.CapGroupInvitationManage, wire.CapReadSyncV2, wire.CapOwnSyncV2, wire.CapOwnSyncV3, ...(archiveCompression() ? [wire.CapHistoryArchive] : []), wire.CapGuestAgent, wire.CapTopicParticipation, wire.CapRoom, wire.CapProactiveAgent, wire.CapMentionReaction, wire.CapAgentOrganization, wire.CapRequestSteer, wire.CapTopicOrganization, wire.CapModelSyncV2, wire.CapDirectTopicSync, wire.CapTopicStateSyncV2, wire.CapReminderSyncV3, ...(f.includes("signals1") ? [wire.CapTyping] : [])])));
+      if (f.includes("caps")) await this.call("PUT", "/v1/caps", wire.capsJSON(await wire.newCaps(this.keys, this.address, this.session, [wire.CapTopicResources, wire.CapSharedTopicTitle, wire.CapConversationAudience, wire.CapEnv2, "notify1", wire.CapPerson, wire.CapReadSyncV3, wire.CapControlV2, wire.CapHeadless, wire.CapDrive, wire.CapAgentIdentity, wire.CapGroupHumanParticipation, wire.CapSendGroup, wire.CapRootSync, wire.CapGroupInvitationManage, wire.CapReadSyncV2, wire.CapOwnSyncV2, wire.CapOwnSyncV3, ...(archiveCompression() ? [wire.CapHistoryArchive] : []), wire.CapGuestAgent, wire.CapTopicParticipation, wire.CapRoom, wire.CapProactiveAgent, wire.CapMentionReaction, wire.CapAgentOrganization, wire.CapRequestSteer, wire.CapTopicOrganization, wire.CapModelSyncV2, wire.CapDirectTopicSync, wire.CapTopicStateSyncV2, wire.CapReminderSyncV3, ...(f.includes("signals1") ? [wire.CapTyping] : [])])));
       await this.publishPerson().catch(() => {});
       // These existing, coalesced recovery jobs can wait for old proofs or
       // network replies. They must not delay the current user's durable send.
@@ -10399,7 +10565,9 @@ export class Engine {
       const cancelledUnknown = row?.delivery_cancelled && row.handover_started!==false && !["delivered","expired","quarantined"].includes(row.state);
       const lifecycleUnknown = row?.state === "not_delivered" && ["That device was removed from the server.","That exact device is no longer one of your devices."].includes(row.detail) && (!["question","task"].includes(row.kind) || row.control || row.handover_started !== false);
       const ops=[{s:"kv",k:"receipt-cursor",v:r.seq}];if(row&&(["queued","custody"].includes(row.state)||lifecycleUnknown||cancelledUnknown||row.state==="quarantined"&&r.state==="delivered"))ops.push({s:"outbox",k:r.id,v:{...row,state:r.state,detail:""}});
-      try { await this.store.write(ops,[{s:"outbox",k:r.id,v:row},{s:"kv",k:"receipt-cursor",v:cursor}]); } catch(e) { if(e instanceof StoreConflict)return this.dispatch(event,data);throw e; }this.changed(true,row?.conv);
+      const checks=[{s:"outbox",k:r.id,v:row},{s:"kv",k:"receipt-cursor",v:cursor}];
+      const wake=ops.length>1&&await this.deliveryChange(ops[1].v,ops,checks);
+      try { await this.store.write(ops,checks);if(wake)this.wakeDeliveries(); } catch(e) { if(e instanceof StoreConflict)return this.dispatch(event,data);throw e; }this.changed(true,row?.conv);
       if(row?.sub===wire.SubHistoryArchive&&ops.length>1){this.archiveReceiptRun=this.archives().receipt({...row,state:r.state});this.archiveReceiptRun.catch(()=>{});}
       if(row&&backgroundCopy(row)&&ops.length>1){
         this.runHistory().catch(()=>{});this.syncRoots().catch(()=>{});this.syncReadMarks().catch(()=>{});this.syncTopicTitles().catch(()=>{});this.syncInvitations().catch(()=>{});
@@ -10434,6 +10602,7 @@ export class Engine {
       const evidence = true;
       this.members = { listed: "listed", current: true, at: this.now(), list: m.members, truncated: !!m.truncated, discovery_generation: Number.isSafeInteger(m.discovery_generation) && m.discovery_generation >= 0 ? m.discovery_generation : 0 };
       this.resetProfileCache(!m.truncated);
+      this.wakeDeliveries();
       await this.keepMemberFacts(m);
       this.reconcileRevokedRecipients().catch(() => {});
       this.finishGroupAdminAsks().catch(() => {});
@@ -10651,6 +10820,9 @@ export class Engine {
       return { ...m, ...h, id: m.id, at: h.ts * 1000, sub: "", fp: "", excerpt_pid: m.pid, claimed_key: h.from_key,
         attachments: m.attachments, history: true, synced_from: m.from, replica: true, state: "" };
     });
+    await Promise.all(received.map(async (m,i)=>{
+      if(m.own&&!m.excerpt_pid)received[i]={...m,delivery:await this.siblingDelivery(m)};
+    }));
     const rows = sortChatDisplay([...received, ...sent].filter(m=>!wire.topicRename(m.topic_event)&&!wire.conversationResources(m.topic_event)));
     view?.canonicalRows?.set(convId, rows);
     return rows;
@@ -15544,7 +15716,7 @@ export class Engine {
         const inbound = m.dir === "in";
         const ctl = ctlView(m);
         return { id: m.id, dir: m.dir, from: m.stored_in ? m.from : this.address, to:m.device_history?.recipient||(m.stored_in?this.address:m.to), kind: m.kind, body: m.body,
-          ...(m.history?{history:true,synced_from:m.synced_from,from_key:m.author_fp}:{}),
+          ...(m.history?{history:true,synced_from:m.synced_from,from_key:m.author_fp,...(!inbound?{delivery:await this.siblingDelivery(m)}:{})}:{}),
           ...(m.agent_id ? { agent_id: m.agent_id } : {}), ...(m.target ? { target: m.target } : {}),
           reply_to: m.reply_to || "",quote:m.quote||"",sent_at:sentAt(m), at: iso(m.at), state: m.state, status: m.status || "", detail: m.detail || "", ...this.cancellationView(m), ...m.personal_attention,
           files: await this.formatAttachments(ctl.files, !m.stored_in, false),

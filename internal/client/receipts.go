@@ -25,7 +25,7 @@ func (s *store) applyReceiptPage(page []protocol.ReceiptEvent) (resumes bool, er
 	defer tx.Rollback()
 	for _, receipt := range page {
 		if !resumes {
-			if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM outbox WHERE id=? AND sub IN `+syncSubs+` AND state IN ('queued','custody'))`, receipt.ID).Scan(&resumes); err != nil {
+			if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM outbox WHERE id=? AND (sub IN `+syncSubs+` AND state IN ('queued','custody') OR coalesce(sub,'')='' AND ref_id IS NULL))`, receipt.ID).Scan(&resumes); err != nil {
 				return false, err
 			}
 		}

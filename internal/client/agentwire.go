@@ -24,6 +24,9 @@ var errAgentIdentityUnsupported = fmt.Errorf("%w: named agent capability unavail
 func agentRequirement(in envelope.Inner) string {
 	if in.Sub == envelope.SubReadSync {
 		r, err := protocol.ParseReadSync([]byte(in.Body))
+		if err == nil && r.V == 3 {
+			return protocol.CapReadSyncV3
+		}
 		if err == nil && len(r.Marks) > 0 {
 			return protocol.CapReadSyncV2
 		}
@@ -183,7 +186,7 @@ func (a *Agent) requireParticipationCapsSnapshot(ctx context.Context, key identi
 		protocol.CapModelSyncV2, protocol.CapDirectTopicSync, protocol.CapTopicStateSync, protocol.CapTopicStateSyncV2, protocol.CapReminderSync, protocol.CapReminderSyncV2, protocol.CapTopicOrganization,
 		protocol.CapRequestFollowup, protocol.CapRequestSteer, protocol.CapTopicParticipation,
 		protocol.CapOwnSyncV3, protocol.CapOwnSyncV2, protocol.CapContinuation,
-		protocol.CapSendGroup, protocol.CapReadSync, protocol.CapReadSyncV2,
+		protocol.CapSendGroup, protocol.CapReadSync, protocol.CapReadSyncV2, protocol.CapReadSyncV3,
 		protocol.CapGroupInvitationManage, protocol.CapGroupInvitationControl,
 		protocol.CapGroupHumanParticipation, protocol.CapRootSync, protocol.CapHumanParticipation,
 		protocol.CapAgentIdentity, protocol.CapExternalParticipation, protocol.CapGroup,
@@ -433,7 +436,7 @@ func (e *NeedsUpdateError) Error() string {
 		message = "cannot synchronize direct-agent history or resolve own requests yet; update all its active AgentNet sessions"
 	case protocol.CapOwnSyncV2:
 		message = "cannot synchronize newer own-device history and invitation views yet; update all its active AgentNet sessions"
-	case protocol.CapReadSync, protocol.CapReadSyncV2:
+	case protocol.CapReadSync, protocol.CapReadSyncV2, protocol.CapReadSyncV3:
 		message = "cannot synchronize read state yet; update all its active AgentNet sessions"
 	case protocol.CapDirectTopicSync:
 		message = "cannot synchronize direct-agent topic organization yet; update all its active AgentNet sessions"
