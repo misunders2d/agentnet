@@ -88,7 +88,7 @@ and fix reproducible failures. Every required test still gates publication.
   5, each on its own Windows runner, separately from other packages, at the
   existing 1800-second bound; native macOS uses `bash
   scripts/native-client-shard.sh K 2` for K=0 and 1 the same way. Those
-  matrices start only for the `windows-latest` and `macos-latest` labels; a
+  matrices start only for the `windows-latest`, `macos-latest` and `macos-26` labels; a
   native job on any other label (a pinned `macos-15`) keeps internal/client
   in its own run. Native Linux (`ubuntu-latest`, full qualification) runs only
   the internal/client tests listed in `scripts/native-linux-client-tests.txt`,

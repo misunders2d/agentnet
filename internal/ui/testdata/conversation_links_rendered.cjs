@@ -26,6 +26,7 @@ const link=(r,t)=>'agentnet://open#realm='+r+'&conv='+conv+'&topic='+t;
    await page.getByText('draft.txt',{exact:true}).waitFor();
    const bad=[link('9'.repeat(32),'main'),link(realm,'8'.repeat(32)),link(realm,'main')+'&realm='+realm,link(realm,'main').replace('realm','%72ealm')];
    const open=async(value)=>page.evaluate(async value=>{try{await window.agentnet.openLink(value);return true}catch{return false}},value);
+   await page.waitForFunction(()=>(localStorage.getItem('agentnet.messenger.drafts.default')||'').includes('unsent draft stays here')); // typing is saved a moment later
    const draftBefore=await page.evaluate(()=>localStorage.getItem('agentnet.messenger.drafts.default'));
    for(const value of bad){
     assert.equal(await open(value),false);assert.equal(await page.evaluate(()=>window.agentnet.workspace.id),'default');

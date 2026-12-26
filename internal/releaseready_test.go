@@ -107,9 +107,10 @@ func TestReleaseReady(t *testing.T) {
 		{"the rest of that run is skipped", []run{full(done("race (client-3)", "cancelled")), later("whole jobs", done("race (client-3)", "success"), done(android, "skipped"), done(mac, "skipped"))}, ""},
 		{"selected tests are not the job", []run{full(done("race (client-3)", "failure")), later("selected tests", done("race (client-3)", "success"))}, "race (client-3): failure"},
 		{"a newer failure counts", []run{later("whole jobs", done("race (client-3)", "failure")), full()}, "race (client-3): failure"},
-		{"macos-26 for a Mac that never came", []run{noMac, later("whole jobs", done("native (macos-26)", "success"), done("desktop / app (macos-26)", "success"))}, ""},
+		{"macos-26 for a Mac that never came", []run{noMac, later("whole jobs", done("native (macos-26)", "success"), done("macos-client (0)", "success"), done("desktop / app (macos-26)", "success"))}, ""},
 		{"a timed job slow at ten times the history", []run{full(), slow}, desktop + " with ten times the history: failure"},
-		{"macos-26 failed", []run{noMac, later("whole jobs", done("native (macos-26)", "failure"), done("desktop / app (macos-26)", "success"))}, "macos-client (0): failure"},
+		{"macos-26 failed", []run{noMac, later("whole jobs", done("native (macos-26)", "failure"), done("macos-client (0)", "success"), done("desktop / app (macos-26)", "success"))}, mac + ": failure"},
+		{"macos-26 without the client half", []run{noMac, later("whole jobs", done("native (macos-26)", "success"), done("desktop / app (macos-26)", "success"))}, "macos-client (0): cancelled"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			raw, err := json.Marshal(append([]run{ten}, c.runs...))

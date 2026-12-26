@@ -1,6 +1,6 @@
 // Inert captured-host fixture: bundled skins and native DTO-shaped synthetic data.
 // No static rebuild, Hub, credentials or harness.
-const { openTools } = require('./message_tools.cjs');
+const { openTools, reply } = require('./message_tools.cjs');
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),assert=require('node:assert/strict');
 const {chromium}=require(process.env.AGENTNET_PLAYWRIGHT||'playwright-core');
 const settle=async page=>{await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));await page.evaluate(async()=>{
@@ -2010,7 +2010,7 @@ if(process.env.AGENTNET_COMPOSER_FOLLOWUP_REGRESSION==='1'){
    assert.equal(await page.evaluate(()=>fixture.requests.filter(r=>['/api/request/followup','/api/dm/agent/ask'].includes(r.path)).length),0,'ambiguous work never guesses or starts another run');
    const request=page.locator('[data-mid="'+('1'.repeat(32))+'"]');await request.waitFor();
    if(width===390){const actions=request.getByRole('button',{name:'Message actions',exact:true});await actions.focus();await actions.press('Enter');await page.getByRole('dialog').getByRole('button',{name:'Reply',exact:true}).click();}
-   else{await openTools(request);await request.getByRole('button',{name:'Reply',exact:true}).click();}
+   else{await reply(request);}
    assert.match(await field.inputValue(),/@.*Analyst/,'exact reply keeps the existing agent tag');
    await form.locator('[data-part="send"]').click();await page.waitForFunction(()=>fixture.requests.filter(r=>r.path==='/api/request/followup').length===1);
    const call=await page.evaluate(()=>fixture.requests.find(r=>r.path==='/api/request/followup').body);assert.equal(call.ref.id,'1'.repeat(32));assert.equal(call.attempt,1);
@@ -2149,7 +2149,7 @@ if(process.env.AGENTNET_CONTINUATION_REGRESSION==='1'){
    const request=page.locator('[data-mid="needs-answer-exact"]');await request.waitFor();
    const continuationReply=request.getByRole('button',{name:'Reply',exact:true});
    const note=page.locator('[data-mid="ordinary-quote"]');await note.waitFor();
-   if(width===390){const actions=note.getByRole('button',{name:/^(Message actions|More actions)$/});await actions.focus();await actions.press('Enter');await page.getByRole('dialog').getByRole('button',{name:'Reply',exact:true}).click();}else{await openTools(note);await note.getByRole('button',{name:'Reply',exact:true}).click();}
+   if(width===390){const actions=note.getByRole('button',{name:/^(Message actions|More actions)$/});await actions.focus();await actions.press('Enter');await page.getByRole('dialog').getByRole('button',{name:'Reply',exact:true}).click();}else{await reply(note);}
    assert.equal(await page.getByRole('dialog',{name:'Answer your agent',exact:true}).count(),0,'Ordinary Reply only quotes a message');
    assert.equal(await page.evaluate(()=>fixture.requests.filter(r=>(r.path==='/api/operator/decide'||r.path==='/api/act'&&r.body?.do!=='read')).length),0,'Ordinary initial quote never submits a continuation');
    assert(!await page.evaluate(()=>fixture.requests.some(r=>['/api/dm/send','/api/dm/agent/ask','/api/send'].includes(r.path))),'Clarification and quote never create another request/manual answer');
