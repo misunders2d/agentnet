@@ -144,7 +144,7 @@ export const fileIndexes = (m: AnyMsg) => filesOf(m).map(f => f.index);
  *  things; "flush", edge to edge in the bubble, which clips them; "bare", no
  *  bubble at all (a hairline keeps a white picture's edge on a white chat). */
 export type PictureHold = "card" | "flush" | "bare";
-const bareLook = "rounded-[18px] ring-1 ring-ink/10";
+const bareLook = "rounded-[var(--an-bubble-radius,18px)] ring-1 ring-ink/10";
 // Playback sits on the left: the other corner may have the message's time.
 const playCorner = "left-1.5 bottom-1.5";
 
@@ -691,7 +691,7 @@ function Picture({ m, f, hold, time, onFailed, onOpen }: { m: AnyMsg; f: FileIte
       <div className="min-w-0 space-y-1">
         <div className={"relative max-w-full " + (hold === "flush" ? "" : "w-fit")}>
         <AnimatedImage
-          className={hold === "flush" ? "!flex min-w-full !rounded-none !border-0" : hold === "bare" ? "!flex min-w-48 !rounded-[18px] !border-0 ring-1 ring-ink/10" : ""}
+          className={hold === "flush" ? "!flex min-w-full !rounded-none !border-0" : hold === "bare" ? "!flex min-w-48 !rounded-[var(--an-bubble-radius,18px)] !border-0 ring-1 ring-ink/10" : ""}
           controlClassName={playCorner}
           src={url}
           alt={f.name}

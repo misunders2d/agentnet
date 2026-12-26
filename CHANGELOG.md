@@ -11,8 +11,10 @@ This record starts with v0.8.1; earlier releases remain on the
 - Point at a message and one small button shows on its corner. It opens a few
   emoji, all emoji, Reply and More, beside the message and never over its time.
 - Pictures fill their message edge to edge. A picture without words has no
-  bubble, only its time on the corner.
-- "…" offers Quote for the words you selected, as right-click did.
+  bubble, only its time on the corner, and the same corners as a bubble.
+- "…" offers Quote for the words you selected, as right-click did. In the
+  desktop app on Linux and Mac, Quote now appears at all: it never saw the
+  selected words there.
 - Delivery checks now follow your messages between your phone, browser and
   computer. One check means the server has the message. Two mean everyone
   counted for delivery has it. Updated devices also catch up on up to 2,000

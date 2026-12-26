@@ -233,7 +233,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
   const body = (
     <div ref={bubbleRef} data-bare-gif={bare ? "" : undefined} data-message-bubble data-part="bubble" tabIndex={(wide || tabStop !== undefined) && (menu || attention) && !selecting ? tabStop === false ? -1 : 0 : undefined} role={(wide || tabStop !== undefined) && (menu || attention) ? "group" : undefined} aria-label={(wide || tabStop !== undefined) && (menu || attention) ? who.name + ", " + formatTime(m.at) : undefined}
       style={editing && editWidth ? { width: Math.max(editWidth, 260) } : undefined}
-      className={"relative min-w-0 " + (pictures ? pictureMeasure + (bare ? "" : "min-w-[min(100%,200px)] ") : measure) + "focus-visible:outline-offset-2 " + (bare ? "rounded-[18px]" : "stroke px-3.5 py-2 " + shape) + editClass + (selected ? " ring-[3px] ring-agent-ink ring-offset-2 ring-offset-canvas" : "")}>
+      className={"relative min-w-0 " + (pictures ? pictureMeasure + (bare ? "" : "min-w-[min(100%,200px)] ") : measure) + "focus-visible:outline-offset-2 " + (bare ? "rounded-[var(--an-bubble-radius,18px)]" : "stroke px-3.5 py-2 " + shape) + editClass + (selected ? " ring-[3px] ring-agent-ink ring-offset-2 ring-offset-canvas" : "")}>
       {tools && (hot || menuOpen) && (menu || attention) && !selecting && !editing && <Toolbar m={m} ctx={ctx} can={can} acts={acts} left={who.mine && !roomy} menuOpen={menuOpen} onMenuOpen={setMenuOpen} onMoreEmoji={() => setEmoji(true)} quoteOf={() => selectedQuote(bubbleRef.current, m, text)} title={outcomeOnly ? exactRequestLabel(m, ctx) : undefined} />}
       {!roomy && last && !who.mine && !inRun && <span className="absolute -left-10 bottom-0">{face}</span>}
       {link && <button type="button" className={"mb-1 block truncate text-left text-[14px] text-muted " + (bare ? "rounded-lg px-2 py-1 " + overBare : "max-w-full")} onClick={()=>onJump?.(request!.id)}>↳ {m.kind==="message"?"update on":"answer to"} {plain(maskSpoilers(mediaWords(replyText(shownText(request!))))).split("\n")[0]}</button>}
@@ -483,9 +483,10 @@ function selectedQuote(bubble: HTMLElement | null, m: AnyMsg, rendered: string):
   const inside = (a: Node | null, b: Node | null) => !!a && !!b && host.contains(a) && host.contains(b);
   let range: Range | undefined;
   for (const sel of [root.getSelection?.(), window.getSelection()]) {
-    if (!sel || sel.isCollapsed || !sel.rangeCount) continue;
-    const r0 = sel.getRangeAt(0);
-    if (inside(r0.startContainer, r0.endContainer)) { range = r0; break; }
+    if (!sel) continue;
+    // To the page a selection in here looks empty in WebKit, so only a range in this message is judged by it.
+    const r0 = sel.rangeCount ? sel.getRangeAt(0) : null;
+    if (r0 && !r0.collapsed && inside(r0.startContainer, r0.endContainer)) { range = r0; break; }
     const composed = (sel as Selection & { getComposedRanges?: (...a: unknown[]) => StaticRange[] }).getComposedRanges;
     if (typeof composed !== "function" || !(root instanceof ShadowRoot)) continue;
     let r: StaticRange | undefined;

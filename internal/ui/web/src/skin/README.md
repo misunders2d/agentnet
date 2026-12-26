@@ -130,6 +130,8 @@ out keeps Comic's look:
   background (Office draws it a shade darker than the conversation).
 - `--an-timeline-max` (default `880px`): the widest the message column
   grows before it is centred with space on both sides.
+- `--an-bubble-radius` (default `18px`): the corners of a picture or GIF sent
+  without words, which has no bubble. Set it to your bubble's radius.
 - `--an-bubble-max` (default `40rem`, from `lg`): the widest a message's
   text is. Keep a readable line (at most about 80 characters at 16px). A
   message with a table or code uses the whole column; its text still stops

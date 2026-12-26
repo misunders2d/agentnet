@@ -1,7 +1,7 @@
 // The message layout, tags and one message menu (owner, 2026-12-25;
 // docs/INTERACTION_COVERAGE.md, "Message layout, tags and the message menu").
 const assert = require('node:assert/strict'), path = require('node:path');
-const { chromium } = require(process.env.AGENTNET_PLAYWRIGHT);
+const { chromium, webkit } = require(process.env.AGENTNET_PLAYWRIGHT);
 const { start } = require('./theme_world.cjs');
 
 // A message asked of several agents got only as far as the copy that got least far.
@@ -157,6 +157,21 @@ assert.equal(sentState({ state: 'custody', delivery: 'delivered' }).s, 'delivere
     for (const skin of ['comic', 'office']) for (const width of [1280, 1024, 800, 390]) for (const open of ['group', 'dm']) cases.push([skin, width, open]);
     const done = [];
     for (let i = 0; i < cases.length; i += 4) done.push(...await Promise.all(cases.slice(i, i + 4).map(c => run(...c))));
+    // The desktop app's own engine keeps a selection to itself: words marked with the mouse are quoted there too.
+    if (require('node:fs').existsSync(webkit.executablePath())) {
+      const app = await webkit.launch();
+      try {
+        const page = await app.newPage({ viewport: { width: 1280, height: 860 } }); page.setDefaultTimeout(8000);
+        await page.goto(world.origin + '/?skin=office&theme=light&open=dm'); await page.waitForFunction(() => window.ready);
+        const said = page.locator('[data-part=bubble]', { hasText: 'Great, thank you' }).first(), menu = page.locator('[data-message-menu]');
+        await said.locator('[data-quote-root]').dblclick({ position: { x: 12, y: 12 } });
+        await said.locator('[data-part=message-tools]').hover(); await said.getByRole('button', { name: 'More actions', exact: true }).click();
+        await menu.getByRole('menuitem', { name: 'Quote', exact: true }).click();
+        await page.getByRole('button', { name: 'Cancel reply', exact: true }).waitFor();
+        assert.match(await page.locator('[data-part=composer]').innerText(), /Great/, 'the marked word is quoted in WebKit');
+        done.push('webkit quote');
+      } finally { await app.close(); }
+    } else { assert.notEqual(process.env.AGENTNET_THEME_DESKTOP, 'webkit', 'WebKit is asked for but not installed'); console.log('SKIP the quote in WebKit: not installed here'); }
     console.log('PASS ' + done.join('; '));
   } finally { await browser.close(); world.server.close(); }
 })().catch(e => { console.error(e.stack || e); process.exitCode = 1; });
