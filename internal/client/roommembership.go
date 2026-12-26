@@ -28,7 +28,7 @@ func roomMembershipProof(source dbq, packet GroupContext) ([]protocol.Participat
 		return nil, err
 	}
 	m.group = &packet
-	rows, err := q.Query(`SELECT DISTINCT pid FROM participation_events WHERE conv=?`, packet.State.Conv)
+	rows, err := q.Query(`SELECT DISTINCT pid FROM participation_events WHERE conv=? ORDER BY pid`, packet.State.Conv)
 	if err != nil {
 		return nil, err
 	}

@@ -6,6 +6,10 @@ This record starts with v0.8.1; earlier releases remain on the
 
 ## Unreleased
 
+- A chat that had very many agents over time, such as My agents, reaches your
+  own new devices again. Its record of agents had outgrown one message, which
+  also kept the groups listed after it from catching up and made that computer
+  try again every few seconds.
 - A scheduled message shows on all your devices, where you can change, cancel
   or send it now. The server sends it on time even when all of them are off.
   It holds the message encrypted and cannot read it. Files can be scheduled on

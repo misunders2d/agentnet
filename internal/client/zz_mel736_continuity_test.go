@@ -777,6 +777,18 @@ func TestMEL736OneGroupContinuesAfterRecovery(t *testing.T) {
 		}
 		return false
 	})
+
+	// A group that cannot be read, listed first, never holds up the next one.
+	if _, e = peer.store.db.Exec(`INSERT INTO group_context(conv,payload) VALUES('0',x'00')`); e != nil {
+		t.Fatal(e)
+	}
+	peer.groupsSynced.Delete(root.ID())
+	if e = peer.syncContinuityGroups(w.ctx, ""); e == nil {
+		t.Fatal("the unreadable group was not reported")
+	}
+	if _, done := peer.groupsSynced.Load(root.ID()); !done {
+		t.Fatal("an unreadable group held up the next one")
+	}
 }
 
 func mel736OneJoin(t *testing.T, w *googleReviewWorld, name string) *Agent {
