@@ -103,6 +103,11 @@
   @supports (-webkit-nbsp-mode: space) {
     .an-swap-gone, [data-card][inert]:has([data-part=message-rows] > :nth-child(501)) { display: none !important; }
   }
+  /* Firefox builds the whole leaving side anew when it leaves the flow. The
+     timeline puts its own scrolling back on a quick return. */
+  @supports (-moz-appearance: none) {
+    .an-swap-gone { display: none !important; }
+  }
   .an-pane-in { animation: an-nudge-in 220ms var(--ease-out-soft) both; }
   /* What leaves is gone quickly (90-100 ms) so the two never sit muddled
      over each other; what arrives keeps moving a little longer. */

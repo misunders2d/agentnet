@@ -42,6 +42,8 @@ type PrependAnchor =
   | { row: HTMLElement; top: number; focus: boolean }
   | { pending: number; threshold: number; frame?: number };
 
+const ROW_ROOM = 1000; // free grid rows above, once older messages arrive
+
 export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, selected, onSelect, onMove, empty, footer, start, end }: {
   ctx: Ctx; messages: AnyMsg[]; focus?: string; focusSeq?: number; selected: string[] | null; onSelect: (id: string) => void; empty: ReactNode;
   onMove?: (id: string) => void; // one message's "Move to topic…"; absent where moving is not allowed
@@ -156,6 +158,7 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
   };
   const begin = boundary(from);
   const visible = items.slice(begin, boundary(to));
+  const rowAnchor = useRef<{ key: string; row: number } | null>(null);
   const ranges = useMemo(() => {
     if (!gaps.length) return [];
     const positions = new Map(groups.map((g, i) => [g.key, i]));
@@ -609,6 +612,17 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
     jump(id);
   }, [jump]);
 
+  // A face keeps its place in the grid while older messages arrive above:
+  // renumbering every face redraws a long chat for each page. One empty item
+  // takes the free rows above; the messages follow it without numbers of
+  // their own, which would make thousands of styles to compute.
+  const held = rowAnchor.current, at = held ? visible.findIndex(it => it.key === held.key) : -1;
+  let above = at < 0 ? 0 : held!.row - at;
+  if (above < 0 || above > 2 * ROW_ROOM) above = ROW_ROOM;
+  const anchored = visible.findIndex(it => it.type === "msg");
+  rowAnchor.current = anchored < 0 ? null : { key: visible[anchored].key, row: above + anchored };
+  const faces = runs(visible, above);
+
   return (
     <div className="relative min-h-0 flex-1">
       <MessageRail items={railItems} ctx={ctx} box={box} log={inner} onSelect={railJump} />
@@ -624,6 +638,7 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
           {/* One column of rows, and beside it each run's face over the rows it is for. */}
           <div data-part="message-rows" className="grid shrink-0 grid-cols-[0_minmax(0,1fr)]">
           {/* A row is its own layer: the one whose controls are open lies over the next. */}
+          {above > 0 && <div key="above" aria-hidden="true" className="col-start-2" style={{ gridRow: "span " + above }} />}
           {visible.map(it => <div key={it.key} className="col-start-2 min-w-0 has-[[data-part=message-tools][data-open]]:z-20">{
             it.type === "day" ? <DayChip label={it.label} />
               : it.type === "new" ? <NewLine />
@@ -636,7 +651,7 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
                 : <MessageView m={it.m} inRun={inRun(it)} targets={it.events} ctx={ctx} all={messages} first={it.first} last={it.last} status={it.status} compact={it.compact} onJump={jump} tabStop={it.key === keyboardID} onEntryFocus={entryFocus} formatTime={formatTime}
                     selecting={!!selected} selected={!!selected?.includes(it.m.id)} onSelect={onSelect} onMove={onMove} />
           }</div>)}
-          {runs(visible).map(run => <RunFace key={"face:" + run.first.key} m={run.first.m} lastID={run.last.m.id} rows={run.rows} ctx={ctx} selecting={!!selected} />)}
+          {faces.map(run => <RunFace key={"face:" + run.first.key} m={run.first.m} lastID={run.last.m.id} rows={run.rows} ctx={ctx} selecting={!!selected} />)}
           </div>
           </PictureLayout.Provider>
           {hasLater && <button type="button" onClick={later} className="mx-auto min-h-11 px-4 text-sm font-semibold underline">Later messages</button>}
@@ -813,14 +828,14 @@ function build(messages: AnyMsg[], ctx: Ctx, firstUnread?: string): Item[] {
 type Row = Item & { type: "msg" };
 const inRun = (it: Item): it is Row => it.type === "msg" && !it.targets && !it.events && !ev(it.m);
 /** runs: each author's messages in a row, and the grid rows they take. */
-function runs(items: Item[]): { first: Row; last: Row; rows: string }[] {
+function runs(items: Item[], above: number): { first: Row; last: Row; rows: string }[] {
   const out: { first: Row; last: Row; rows: string }[] = [];
   let from = 0;
   items.forEach((it, i) => {
     if (!inRun(it)) { from = 0; return; }
-    if (!from || it.first) { from = i + 1; out.push({ first: it, last: it, rows: "" }); }
+    if (!from || it.first) { from = above + i + 1; out.push({ first: it, last: it, rows: "" }); }
     const run = out[out.length - 1];
-    run.last = it; run.rows = from + " / " + (i + 2);
+    run.last = it; run.rows = from + " / " + (above + i + 2);
   });
   return out;
 }

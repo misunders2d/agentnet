@@ -9219,3 +9219,17 @@ one, so every theme check opens it.
 Rendered: `TestServiceRowsRendered`, `TestMessageLayoutRendered`,
 `TestSkinGalleryRendered`; order and boundaries: `TestTimelineProjection`;
 latency: `inlinechoices.joined-details`.
+
+## Long chats and quick returns (December 26, 2026)
+
+Found by the desktop checks for v0.11.45 at normal and 10x history.
+
+| Interaction | Local result |
+|---|---|
+| Back to a chat before its old side is gone (a refused delete, a quick switch) | The latest message, or the same lines when reading further up. WebKit and Firefox hide the leaving side with `display:none`, which resets its scrolling; the timeline puts it back |
+| "Earlier messages" with thousands open | Faces keep their grid rows, so a page redraws only what arrived. 4,000 messages at 1440 px on one laptop: 49 pages took 8.0 s in Firefox and 9.6 s in WebKit, now 4.6 s and 5.1 s |
+| Leaving a chat with 4,000 messages open, Firefox at 1440 px | 530 ms, now 150 ms |
+| A message's menu | 32 px rows with a mouse, 44 px on touch and hybrid devices |
+
+Checked by `latency_fixture.mjs`: `chat.delete-refused` and the return after
+it (at the end and further up), `history` at 10x, and `topics`.
