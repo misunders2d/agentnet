@@ -132,7 +132,7 @@ func TestInterruptedDirectTransferFallsBackWithoutDuplicates(t *testing.T) {
 	path, data := writeFile(t, t.TempDir(), "half.bin", 3<<20)
 	f := &faults{}
 	f.addAfter("PUT", "/v1/direct/blobs/", 2, 1, false)
-	wrapTransport = func(rt http.RoundTripper) http.RoundTripper { return faultRT{rt, f} }
+	wrapTransport = func(rt http.RoundTripper) http.RoundTripper { return &faultRT{base: rt, all: []*faults{f}} }
 	defer func() { wrapTransport = nil }()
 	res, err := w.alice.Send(tctx(t), w.bob.Address, "half then hub", "", path)
 	if err != nil || res.Path != protocol.PathRelay || res.State != protocol.StateCustody {
@@ -160,7 +160,7 @@ func TestDirectReceiptLossThenRelay(t *testing.T) {
 	path, data := writeFile(t, t.TempDir(), "lost.bin", 1<<20)
 	f := &faults{}
 	f.add("POST", "/v1/direct/messages", 1, true)
-	wrapTransport = func(rt http.RoundTripper) http.RoundTripper { return faultRT{rt, f} }
+	wrapTransport = func(rt http.RoundTripper) http.RoundTripper { return &faultRT{base: rt, all: []*faults{f}} }
 	defer func() { wrapTransport = nil }()
 	res, err := w.alice.Send(tctx(t), w.bob.Address, "receipt lost", "", path)
 	if err != nil || res.Path != protocol.PathRelay {
