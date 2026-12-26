@@ -98,10 +98,22 @@ func notificationReport(body, host, key string) (Report, bool) {
 	return r, true
 }
 
+// Both run on every worker pass (each Hub ping, each change), so both start
+// from inbox_direct_peer, the messages outside chats. settledReviewsQuery takes
+// the statuses first (CROSS JOIN fixes the order), each to its one decision by
+// id; left to itself SQLite may start from the outbox.
+const (
+	reviewNoticesQuery = `SELECT id, sender, coalesce(verified_by, ''), body, notified, state
+  FROM inbox INDEXED BY inbox_direct_peer WHERE conv IS NULL AND local = 0 AND replica = 0 AND (` + receivedNotice + `) AND NOT ` + revokedInboxSender + ` ORDER BY rowid`
+	settledReviewsQuery = `SELECT s.sender, coalesce(s.verified_by,''), s.ref_id, s.ref_fp, s.body, d.id, d.body
+  FROM inbox s INDEXED BY inbox_direct_peer CROSS JOIN outbox d ON d.id = CASE WHEN json_valid(s.body) THEN json_extract(s.body,'$.decision') END
+  WHERE s.sub = ? AND d.sub = ? AND s.conv IS NULL AND d.conv IS NULL
+   AND s.sender = d.recipient AND s.ref_id = d.ref_id AND s.ref_fp = d.ref_fp`
+)
+
 func (a *Agent) remoteReviewAlerts() (remoteReviewAlerts, error) {
 	out := remoteReviewAlerts{Counts: map[string]int{}}
-	rows, err := a.store.db.Query(`SELECT id, sender, coalesce(verified_by, ''), body, notified, state
-  FROM inbox WHERE conv IS NULL AND local = 0 AND replica = 0 AND (`+receivedNotice+`) AND NOT `+revokedInboxSender+` ORDER BY rowid`, envelope.KindMessage, envelope.StatusReviewNotice)
+	rows, err := a.store.db.Query(reviewNoticesQuery, envelope.KindMessage, envelope.StatusReviewNotice)
 	if err != nil {
 		return out, err
 	}
@@ -183,10 +195,7 @@ func (a *Agent) settledReviewTransitions(reports map[string]storedReviewReport) 
 			}
 		}
 	}
-	rows, err := a.store.db.Query(`SELECT s.sender, coalesce(s.verified_by,''), s.ref_id, s.ref_fp, s.body, d.id, d.body
-  FROM inbox s JOIN outbox d ON d.id = CASE WHEN json_valid(s.body) THEN json_extract(s.body,'$.decision') END
-  WHERE s.sub = ? AND d.sub = ? AND s.conv IS NULL AND d.conv IS NULL
-   AND s.sender = d.recipient AND s.ref_id = d.ref_id AND s.ref_fp = d.ref_fp`, envelope.SubStatus, envelope.SubDecision)
+	rows, err := a.store.db.Query(settledReviewsQuery, envelope.SubStatus, envelope.SubDecision)
 	if err != nil {
 		return out, err
 	}
