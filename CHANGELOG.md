@@ -6,6 +6,8 @@ This record starts with v0.8.1; earlier releases remain on the
 
 ## Unreleased
 
+## [0.11.45] — 2026-12-27
+
 - The background service does far less work while idle. Its regular check for
   waiting work reread much of a long message history each time; now it reads
   only what is waiting.
@@ -14,6 +16,13 @@ This record starts with v0.8.1; earlier releases remain on the
   the app reread its chats each time.
 - Opening the app and refreshing long chats read about half as much stored
   history as before.
+- Telling your other devices what you have read takes one request less.
+
+## 0.9.3 to 0.11.44 — 2026-10-23 to 2026-12-26
+
+These releases were not listed one by one; the
+[releases page](https://github.com/misunders2d/agentnet/releases) has each.
+
 - Every message shows its time, and yours their checkmark, all the time. The
   sender's picture stays in view while you read through their messages.
 - Point at a message and one small button shows on its corner. It opens a few
@@ -1397,6 +1406,7 @@ guide and test/rollout evidence in the handoff.
 
 </details>
 
+[0.11.45]: https://github.com/misunders2d/agentnet/releases/tag/v0.11.45
 [0.9.0]: https://github.com/misunders2d/agentnet/releases/tag/v0.9.0
 [0.8.34]: https://github.com/misunders2d/agentnet/releases/tag/v0.8.34
 [0.8.22]: https://github.com/misunders2d/agentnet/releases/tag/v0.8.22
