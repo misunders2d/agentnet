@@ -5,7 +5,7 @@ name: go
 # only a run of every job with every test may be called "full".
 run-name: >-
   ${{ github.event_name != 'workflow_dispatch' && github.event.pull_request.title
-  || (inputs.test_packages || inputs.test_run || inputs.interaction_suites || inputs.android_suites || inputs.native_profile || inputs.paint_diagnostic || inputs.tenfold_history || inputs.windows_task_probe) && 'selected tests'
+  || (inputs.test_packages || inputs.test_run || inputs.test_count != '1' || inputs.interaction_suites || inputs.android_suites || inputs.native_profile || inputs.paint_diagnostic || inputs.tenfold_history || inputs.windows_task_probe) && 'selected tests'
   || (inputs.race_shards || inputs.native_os || inputs.windows_client_partitions || inputs.desktop_os || inputs.platform_only) && 'whole jobs'
   || 'full' }}
 on:

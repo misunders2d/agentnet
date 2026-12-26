@@ -66,6 +66,7 @@ func TestReleaseReady(t *testing.T) {
 		{"skipped", []run{full(done(android, "skipped"))}, android + ": skipped"},
 		{"no Android job", []run{noAndroid}, "android-qualification: not in the full run"},
 		{"job run again whole", []run{full(done("race (client-3)", "cancelled")), later("whole jobs", done("race (client-3)", "success"))}, ""},
+		{"the rest of that run is skipped", []run{full(done("race (client-3)", "cancelled")), later("whole jobs", done("race (client-3)", "success"), done(android, "skipped"), done(mac, "skipped"))}, ""},
 		{"selected tests are not the job", []run{full(done("race (client-3)", "failure")), later("selected tests", done("race (client-3)", "success"))}, "race (client-3): failure"},
 		{"a newer failure counts", []run{later("whole jobs", done("race (client-3)", "failure")), full()}, "race (client-3): failure"},
 		{"macos-26 for a Mac that never came", []run{noMac, later("whole jobs", done("native (macos-26)", "success"), done("desktop / app (macos-26)", "success"))}, ""},

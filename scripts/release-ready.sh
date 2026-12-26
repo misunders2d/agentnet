@@ -38,7 +38,8 @@ problems=$(jq -r '
 	map(select(.title == "full" or .title == "whole jobs")) | sort_by(.id)
 	| (map(select(.title == "full")) | last) as $full
 	| if $full == null then "no full run of go.yml on this commit" else
-		(reduce (.[] | .jobs[] | {name: (.name | stands_for), result: (.conclusion // .status)}) as $j ({}; .[$j.name] = $j.result)) as $now
+		# What a run of chosen jobs leaves out, it skips: that says nothing.
+		(reduce (.[] | .title as $t | .jobs[] | select($t == "full" or .conclusion != "skipped") | {name: (.name | stands_for), result: (.conclusion // .status)}) as $j ({}; .[$j.name] = $j.result)) as $now
 		| ($full.jobs | map(.name) | if any(startswith("android-qualification")) then empty else "android-qualification: not in the full run" end),
 		  ($full.jobs[].name | select(. != "windows-task-probe") | select($now[.] != "success") | "\(.): \($now[.])")
 	  end' <<<"$all")
