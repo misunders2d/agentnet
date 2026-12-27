@@ -3,7 +3,7 @@ on: {push: {branches: ['probe/**']}}
 permissions: {contents: read}
 jobs:
   probe:
-    strategy: {fail-fast: false, matrix: {os: [macos-26-intel, macos-15-intel]}}
+    strategy: {fail-fast: false, matrix: {os: [macos-26-intel, macos-15, macos-26]}}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
@@ -12,7 +12,6 @@ jobs:
         with: {go-version-file: go.mod}
       - run: |
           npm install --prefix "$RUNNER_TEMP/pw" --ignore-scripts --no-audit --no-fund playwright@1.63.0
-          "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install webkit chromium
+          "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install webkit
           echo "AGENTNET_PLAYWRIGHT=$RUNNER_TEMP/pw/node_modules/playwright" >> "$GITHUB_ENV"
-      - run: node probe/plain.cjs
-      - run: bash probe/app.sh
+      - run: bash probe/stack.sh
