@@ -3327,6 +3327,18 @@ try {
   }
   if(suite==='storage'){
    await settings('Storage');await until(()=>control('Free up space…'),'storage loaded');
+   // A section opened while the tab before it is still leaving starts at its
+   // title, also when a slow frame holds back the list's last scroll event.
+   if(innerWidth<1024){const hold=e=>e.stopImmediatePropagation();let met=false;for(let tries=0;tries<20&&!met;tries++){
+    button('Chats').click();await until(()=>!control(/^Your devices/),'settings left');await retire();await pause(300);
+    button('Settings').click();const open=()=>control(/^Your devices/)||active('[data-settings-back]');await until(open,'settings again');
+    if(active('[data-settings-back]')){active('[data-settings-back]').click();await until(()=>control(/^Your devices/),'settings list again');}
+    let box=control(/^Your devices/);while(box&&!(box.scrollHeight>box.clientHeight&&/auto|scroll/.test(getComputedStyle(box).overflowY)))box=box.parentElement;
+    assert(box,'settings list scrolls');box.scrollTop=box.scrollHeight;await frame();await frame();assert(box.scrollTop>0,'settings list scrolled');
+    const leaving=()=>!!root.querySelector('[data-swap="tab"] > [data-swap-side="leaving"]');shadow.addEventListener('scroll',hold,true);
+    try{control(/^Storage/).click();met=leaving();await until(()=>visibleText('Storage'),'section opens at its title');await until(()=>!leaving(),'tab before it is gone');await pause(60);
+     assert(visibleText('Storage')&&box.scrollTop===0,'an opened section went to the place of the list before it: '+box.scrollTop);}finally{shadow.removeEventListener('scroll',hold,true);}
+   }assert(met,'no section was opened while the tab before it was leaving');await until(()=>control('Free up space…'),'storage loaded again');}
    await until(()=>control('Move existing attachments…'),'typed relay attachment controls loaded');
    await tap('storage.drive-move-review',control('Move existing attachments…'),()=>!!sheet('Move existing relay attachments?'),'encrypted relay move requires concrete review');
    await closeSheet('storage.drive-move-cancel','Move existing relay attachments?');
