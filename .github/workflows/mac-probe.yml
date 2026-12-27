@@ -15,4 +15,4 @@ jobs:
           "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install webkit
           echo "AGENTNET_PLAYWRIGHT=$RUNNER_TEMP/pw/node_modules/playwright" >> "$GITHUB_ENV"
       - run: bash probe/plainstack.sh
-      - run: ROUNDSX=1 bash probe/stack.sh
+      - run: bash probe/ab.sh
