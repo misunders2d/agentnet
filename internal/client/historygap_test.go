@@ -1,6 +1,8 @@
 package client
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -115,5 +117,90 @@ func TestDeferredHistoryRestartNeedsEvidence(t *testing.T) {
 	exec(`INSERT INTO person_devices(address,person,fingerprint,added) VALUES('someone/new','p','f',1)`)
 	if !a.historyEvidence(now) {
 		t.Fatal("a changed person is evidence")
+	}
+	a.convWork.bits.Store(0)
+	if err := a.receiveReceiptPage([]protocol.ReceiptEvent{{Seq: 1, ID: protocol.NewID(), State: protocol.StateExpired}}); err != nil {
+		t.Fatal(err)
+	}
+	if a.convWork.bits.Load()&convRetry == 0 || !a.historyEvidence(now) || a.historyEvidence(now) {
+		t.Fatal("an expired copy restarts it once, without waiting for another event")
+	}
+	// What a connecting device sets off asks first.
+	restarted := func() bool {
+		t.Helper()
+		before := time.Now().Add(-2 * deferredSweepWait)
+		a.convWork.mu.Lock()
+		a.convWork.sweepRestarted, a.convWork.sweepPending = before, false
+		a.convWork.mu.Unlock()
+		a.convWork.due(convRetry)
+		a.convSync(t.Context())
+		a.convWork.mu.Lock()
+		defer a.convWork.mu.Unlock()
+		return a.convWork.sweepRestarted != before
+	}
+	restarted() // takes what the lines above stored
+	if restarted() {
+		t.Fatal("a connecting device alone restarted the sweep")
+	}
+	exec(`INSERT INTO group_known_heads(conv,bootstrap,seq,hash) VALUES('other-chat','b',1,'h')`)
+	if !restarted() {
+		t.Fatal("a connecting device after a changed chat did not restart it")
+	}
+}
+
+// A copy whose carrier could not be prepared (a full disk) has no proof gap:
+// the next sweep tries it again although nothing about its chat changed.
+func TestHistoryCatchupUnpreparedCopyIsNoGap(t *testing.T) {
+	w, _, packet, stops := groupTurnsFixture(t)
+	a, conv := w.alice, packet.State.Conv
+	sent, err := a.SendConv(tctx(t), conv, ConvOutgoing{Body: "for the phone", Topic: "new"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	phone, await, _ := linkPhone(t, a, "unprepared-phone")
+	link := pendingLink(t, a)
+	stops[a]()
+	staging := filepath.Join(a.home, "staging")
+	if err = os.RemoveAll(staging); err == nil {
+		err = os.WriteFile(staging, nil, 0o600) // no carrier can be staged
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = a.DecideLink(tctx(t), link.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if result := <-await; result.err != nil {
+		t.Fatal(result.err)
+	}
+	copied := func() bool {
+		t.Helper()
+		a.restartDeferredHistory(time.Now())
+		for page := 0; page < 10; page++ {
+			more, err := a.pageByHand(tctx(t), phone.Self())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !more {
+				break
+			}
+		}
+		var n int
+		if err := a.store.db.QueryRow(`SELECT count(*) FROM history_copies WHERE recipient_fp=? AND lid=?`, phone.Self().Fingerprint(), sent.LID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n != 0
+	}
+	if copied() {
+		t.Fatal("copied without its carrier")
+	}
+	if gaps := a.convWork.historyGaps[phone.Self().Fingerprint()]; len(gaps) != 0 || !a.convWork.resweepDue {
+		t.Fatalf("a failed preparation was kept as a gap: %+v", gaps)
+	}
+	if err = os.Remove(staging); err != nil {
+		t.Fatal(err)
+	}
+	if !copied() {
+		t.Fatal("the next sweep passed over it")
 	}
 }

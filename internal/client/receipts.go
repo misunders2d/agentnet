@@ -85,10 +85,15 @@ func (a *Agent) receiveReceiptPage(page []protocol.ReceiptEvent) error {
 		return err
 	}
 	for _, receipt := range page {
-		if receipt.State == protocol.StateDelivered {
+		switch receipt.State {
+		case protocol.StateDelivered:
 			if err := a.releaseAcceptedArchiveSpool(receipt.ID); err != nil {
 				return err
 			}
+		case protocol.StateExpired: // perhaps a history copy: a quiet connection asks for no sweep
+			a.convWork.resweep()
+			a.convWork.due(convRetry)
+			resumes = true
 		}
 	}
 	if resumes {

@@ -885,6 +885,7 @@ func (a *Agent) deliver(ctx context.Context, env envelope.Envelope, route *proto
 				return SendResult{ID: env.ID, State: stateQueued, Detail: err.Error()}, a.store.setOutboxState(env.ID, stateQueued, err.Error(), "")
 			}
 			a.store.setOutboxState(env.ID, stateFailed, err.Error(), "")
+			a.convWork.resweep()
 			return SendResult{ID: env.ID, State: stateFailed}, err
 		}
 	}
@@ -966,6 +967,7 @@ func (a *Agent) deliver(ctx context.Context, env envelope.Envelope, route *proto
 		}
 		detail := sendErrorDetail(err)
 		a.store.setOutboxState(env.ID, stateFailed, detail, "")
+		a.convWork.resweep()
 		return SendResult{ID: env.ID, State: stateFailed, Detail: detail}, err
 	}
 }

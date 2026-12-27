@@ -48,16 +48,32 @@ func (a *Agent) historyGapStands(fp, ref string) (bool, error) {
 	return err == nil && !moved, err
 }
 
+// historyUnpreparedErr is a copy that could not be prepared: its carrier's
+// files or the recipient's key, not its proof. Nothing stored tells when that
+// passes, so it is no gap.
+type historyUnpreparedErr struct{ err error }
+
+func (e historyUnpreparedErr) Error() string { return e.err.Error() }
+func (e historyUnpreparedErr) Unwrap() error { return e.err }
+
+// resweep has the next request for a deferred sweep start one, whatever was
+// stored: a copy could not be prepared, or its carrier failed or expired.
+func (w *convWork) resweep() {
+	w.mu.Lock()
+	w.resweepDue = true
+	w.mu.Unlock()
+}
+
 // evidenceFreeSweep is how often a deferred sweep restarts with nothing new
-// stored: a copy whose carrier failed or expired is queued again by a restart.
+// stored: another process may have failed to send a copy.
 const evidenceFreeSweep = time.Hour
 
 // historyEvidence reports whether a deferred sweep could end otherwise than the
 // last one: a chat, a person or a device changed since this was last asked
-// (what a gap's check reads), or an hour passed. Every device that connects and
-// every assistant's session asks; most of them stored nothing. Copying's own
-// progress and state no proof reads ("h", "vh", "v*": a session, a mute) is no
-// evidence.
+// (what a gap's check reads), a copy failed, or an hour passed. Every device
+// that connects and every assistant's session asks; most of them stored
+// nothing. Copying's own progress and state no proof reads ("h", "vh", "v*": a
+// session, a mute) is no evidence.
 func (a *Agent) historyEvidence(now time.Time) bool {
 	w := &a.convWork
 	w.mu.Lock()
@@ -66,7 +82,8 @@ func (a *Agent) historyEvidence(now time.Time) bool {
 	if err != nil || !a.pacedSync() {
 		return true
 	}
-	w.evidenceMark = next
-	return now.Sub(w.sweepRestarted) >= evidenceFreeSweep ||
+	again := w.resweepDue
+	w.evidenceMark, w.resweepDue = next, false
+	return again || now.Sub(w.sweepRestarted) >= evidenceFreeSweep ||
 		slices.ContainsFunc(keys, func(k string) bool { return k != "h" && k != "vh" && k != "v*" })
 }

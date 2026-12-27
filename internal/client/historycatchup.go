@@ -66,6 +66,7 @@ type historyCatchupWork struct {
 	// chat or a person's record changes (historyGap).
 	historyGaps   map[string]map[string]historyGap
 	evidenceMark  int64 // view_dirty's mark when evidence was last asked for (historyEvidence)
+	resweepDue    bool  // a copy failed for no missing proof: the next ask restarts (resweep)
 	grants        grantLook
 	historySeeds  atomic.Int64
 	historyChecks atomic.Int64
@@ -965,7 +966,7 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 		}
 		batch, e := a.prepareGroupHistoryCarriers(ctx, dev, conv)
 		if e != nil {
-			return e
+			return historyUnpreparedErr{e}
 		}
 		batches[conv] = batch
 		for _, b := range batch {
@@ -1302,7 +1303,10 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 			}
 			deferred = append(deferred, it) // a proof gap waits for evidence
 			var limited historyTransientLimitErr
-			if it.in.SendGroup == "" && !errors.As(e, &limited) { // as sweepMemo keeps them
+			var unprepared historyUnpreparedErr
+			if errors.As(e, &unprepared) {
+				a.convWork.resweep()
+			} else if it.in.SendGroup == "" && !errors.As(e, &limited) { // as sweepMemo keeps them
 				a.convWork.noteHistoryGap(dev.Fingerprint(), key, &historyGap{conv: it.conv, mark: gapMark})
 			}
 		} else {
