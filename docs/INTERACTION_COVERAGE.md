@@ -9230,10 +9230,12 @@ Found by the desktop checks for v0.11.45 at normal and 10x history.
 | Back to the chat list the same way (Settings and at once Chats) | The list where it was; it jumped to the top in Chromium |
 | Settings and at once a section, on a phone | The section at its title. While that put-back also ran when the old tab was removed, a late frame sent the section down to where the settings list had been |
 | "Earlier messages" with thousands open | Faces keep their grid rows, so a page redraws only what arrived. 4,000 messages at 1440 px on one laptop: 49 pages took 8.0 s in Firefox and 9.6 s in WebKit, now 4.6 s and 5.1 s |
+| The senders' faces in such a chat | Past 300 of them only those some screens around the view are drawn; each was an item of the grid and cost as much as its message. The 50th page at 1440 px, WebKit: 227 ms, now 143 ms; Firefox 176 to 90 ms, Chromium 140 to 76 ms |
 | Leaving a chat with 4,000 messages open, Firefox at 1440 px | 530 ms, now 150 ms |
 | Clearing such a chat away, WebKit | One pause of 590 ms, now 115 ms (two processors): a style rule that asked for the 501st row counted all rows again for each one that went |
 | A message's menu | 32 px rows with a mouse, 44 px on touch and hybrid devices |
 
 Checked by `latency_fixture.mjs`: `chat.delete-refused`, a quick return
 to a chat and to the chat list, a section opened while the tab before it
-leaves (`storage`), `history` at 10x, and `topics`.
+leaves (`storage`), `history` at 10x (also that every message in view has its
+sender's face, at six places of the chat), and `topics`.

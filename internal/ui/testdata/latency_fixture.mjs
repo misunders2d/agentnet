@@ -1750,6 +1750,18 @@ try {
  reports.returnToLatestMs=performance.now()-bottomStart;
  assert(jumpButton.isConnected&&jumpButton.hidden&&!jumpButton.getClientRects().length,'jump button removed or still visible at the bottom');
  assert(reports.returnToLatestMs<1100,'return to latest took '+reports.returnToLatestMs+'ms');
+ // Only the faces some screens around the view are drawn: each message in view
+ // still has its own, wherever the reader goes, at the first frame there.
+ const faceless=()=>{const kids=[...rowGrid.children],hasRoom=kids[0]?.getAttribute('aria-hidden')==='true',room=hasRoom?Number(/span (\d+)/.exec(kids[0].style.gridRow)?.[1]||0):0;
+  const drawn=kids.filter(k=>k.dataset.part==='message-run'),spans=drawn.map(k=>k.style.gridRow.split('/').map(Number)),box=scroller.getBoundingClientRect(),byID=new Map(view.messages.map(m=>[m.id,m]));let inView=0;
+  const without=kids.slice(hasRoom?1:0,kids.length-drawn.length).flatMap((row,i)=>{const own=row.querySelector(':scope > [data-part="message"]'),r=own?.getBoundingClientRect();
+   if(!r||r.bottom<=box.top+1||r.top>=box.bottom-1||innerWidth<1024&&byID.get(own.dataset.mid)?.dir==='out')return [];
+   inView++;const line=room+i+1;return spans.some(([from,to])=>from<=line&&line<to)?[]:[own.dataset.mid];});
+  return {without,inView,drawn:drawn.length};};
+ reports.faces=[];const place=scroller.scrollTop;for(const part of [.5,.1,0,.03,.8,1]){scroller.scrollTop=(scroller.scrollHeight-scroller.clientHeight)*part;await frame();await frame();
+  const seen=faceless();reports.faces.push([part,seen.inView,seen.drawn]);assert(seen.inView>0&&!seen.without.length,'at '+part+' of a long chat '+seen.without.length+' of '+seen.inView+' messages in view have no face');
+  assert(seen.drawn<=400,'a long chat draws '+seen.drawn+' faces');}
+ scroller.scrollTop=place;await frame();await frame();
  if(above)above.style.minHeight='400px';await frame();await frame();reports.bottomResizeGap=Math.abs(scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop);assert(reports.bottomResizeGap<2,'late height change lost bottom pin');
  // Reopen resets the local window. An exact notification expands before
  // scrolling, and Reply still resolves an older unmounted parent.
@@ -1758,7 +1770,7 @@ try {
  // Read the rule itself, on the real rows, so a change of their structure
  // fails here on any machine and not only by time on a slow one.
  const phoneCard=retained.closest('[data-card]');
- if(phoneCard&&rowGrid.childElementCount>500){
+ if(phoneCard&&(rowGrid.childElementCount>500||rowGrid.hasAttribute('data-long'))){
   phoneCard.inert=true;const style=getComputedStyle(phoneCard),skipped=style.display==='none'||style.contentVisibility==='hidden';phoneCard.inert=false;
   assert(skipped,'a long phone chat still takes part in layout while it leaves');
  }
