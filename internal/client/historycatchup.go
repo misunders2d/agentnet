@@ -59,8 +59,13 @@ type historyCatchupWork struct {
 	// until its source row or ledger entry changes, or an evidence restart
 	// (restartSweeps) asks for one more try. historySeeds counts seeds and
 	// historyChecks the held source/ledger checks.
-	historyHeld   map[string]map[string]*historyLedgerConflict
-	sweepMemo     map[string]*historySweepMemo
+	historyHeld map[string]map[string]*historyLedgerConflict
+	sweepMemo   map[string]*historySweepMemo
+	// historyGaps: deferred refs whose proof was missing, by device
+	// fingerprint, then "dir/id". A restarted sweep passes over one until its
+	// chat or a person's record changes (historyGap).
+	historyGaps   map[string]map[string]historyGap
+	evidenceMark  int64 // view_dirty's mark at the last wake from another process (storedEvidence)
 	historySeeds  atomic.Int64
 	historyChecks atomic.Int64
 }
@@ -679,6 +684,10 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 		a.convWork.historyDeferred[dev.Fingerprint()] = sweep
 		a.convWork.mu.Unlock()
 	}
+	gapMark, err := a.ViewMark() // before anything this page checks is read
+	if err != nil {
+		return false, err
+	}
 	before := p
 	if p.phase == "older" {
 		// A saved ascending cursor cannot bound a descending scan. The
@@ -903,6 +912,12 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 			fromSweep[key] = true
 			if held[key] != nil && !retryHeld[key] {
 				sweep = ref // held unchanged: not prepared, staged or copied
+				continue
+			}
+			if stands, e := a.historyGapStands(dev.Fingerprint(), key); e != nil {
+				return false, e
+			} else if stands {
+				sweep = ref
 				continue
 			}
 			source, e := a.ownHistorySourceRows(a.store.db, dev, "dir=? AND id=?", "conv,ms,id", 1, ref.dir, ref.id)
@@ -1285,8 +1300,13 @@ func (a *Agent) historyCatchupPage(ctx context.Context, dev identity.Public) (mo
 				return false, e // a commit race retries; a store error propagates
 			}
 			deferred = append(deferred, it) // a proof gap waits for evidence
+			var limited historyTransientLimitErr
+			if it.in.SendGroup == "" && !errors.As(e, &limited) { // as sweepMemo keeps them
+				a.convWork.noteHistoryGap(dev.Fingerprint(), key, &historyGap{conv: it.conv, mark: gapMark})
+			}
 		} else {
 			delete(held, key)
+			a.convWork.noteHistoryGap(dev.Fingerprint(), key, nil)
 		}
 		if live {
 			liveConvs[it.conv] = true

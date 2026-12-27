@@ -73,7 +73,8 @@ func (a *Agent) holdOpened(ctx context.Context, what string, env envelope.Envelo
 // any other reason shows it again. It reports whether the hold state
 // changed (a new row, another reason or code) and the row this one is a
 // copy of. Only a change is signalled to the UI: an unchanged recheck
-// changes nothing shown.
+// changes nothing shown, and writes nothing: a rewritten row marks every chat
+// changed (viewdirty.go), and the page then reads them all again.
 func (s *store) holdCopy(env envelope.Envelope, key, logical, reason, why string, relay ...bool) (of string, changed bool, err error) {
 	return s.holdCopyWithEntry(context.Background(), env, key, logical, reason, why, len(relay) > 0 && relay[0])
 }
@@ -105,7 +106,12 @@ func (s *store) holdCopyWithEntry(ctx context.Context, env envelope.Envelope, ke
 		relay_ingress = CASE WHEN quarantine.envelope=excluded.envelope THEN max(quarantine.relay_ingress,excluded.relay_ingress) ELSE quarantine.relay_ingress END,
 		copy_key = CASE WHEN excluded.copy_key<>'' THEN excluded.copy_key ELSE quarantine.copy_key END,
 		logical = CASE WHEN excluded.logical<>'' THEN excluded.logical ELSE quarantine.logical END,
-		notice_archived = CASE WHEN excluded.notice_archived=1 THEN 1 WHEN quarantine.reason=excluded.reason AND (excluded.reason='proof_pending' OR quarantine.detail_code=excluded.detail_code) THEN quarantine.notice_archived ELSE 0 END`,
+		notice_archived = CASE WHEN excluded.notice_archived=1 THEN 1 WHEN quarantine.reason=excluded.reason AND (excluded.reason='proof_pending' OR quarantine.detail_code=excluded.detail_code) THEN quarantine.notice_archived ELSE 0 END
+		WHERE quarantine.reason<>excluded.reason OR quarantine.detail_code<>excluded.detail_code
+		OR quarantine.envelope=excluded.envelope AND quarantine.relay_ingress<excluded.relay_ingress
+		OR excluded.copy_key<>'' AND quarantine.copy_key<>excluded.copy_key
+		OR excluded.logical<>'' AND quarantine.logical<>excluded.logical
+		OR quarantine.notice_archived<excluded.notice_archived`,
 		env.ID, env.From, reason, string(raw), time.Now().Unix(), code, key, logical, marked, quiet); err != nil {
 		return "", false, err
 	}
@@ -137,7 +143,7 @@ func (s *store) settleHeld(id, sender, key string) (string, error) {
 	} else if err != nil {
 		return "", err
 	}
-	if _, err = tx.Exec(`UPDATE quarantine SET copy_key=? WHERE id=?`, key, id); err != nil {
+	if _, err = tx.Exec(`UPDATE quarantine SET copy_key=?1 WHERE id=?2 AND copy_key<>?1`, key, id); err != nil {
 		return "", err
 	}
 	of, moved, err := settleHeldCopy(tx, id, sender, key, reason, code)

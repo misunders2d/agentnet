@@ -1957,3 +1957,23 @@ Android run once for the candidate, or on the branch when the change is theirs.
 Merging used to repeat all of it: about 56 jobs, twice per change, with five
 Macs for the whole account. On v0.11.44 `scripts/idle-check.sh` fails on both
 laptops (146 and 51 MiB/s).
+
+## December 27, 2026 — v0.11.45 was not published
+
+It passed every check on GitHub, and on Sergey's laptop `scripts/idle-check.sh`
+still failed (19 to 38 MiB/s). Every hook of an assistant wakes the background
+service, and each wake did two things again. It checked 50 held messages and
+rewrote each unchanged, and every rewrite made the page read all chats again: one
+empty wake read 3.5 GB. It also checked about 2,600 old messages of ended group
+chats whose proof can never come (40 s, 0.9 GB). A held message is now written
+only when something about it changed, and a deferred one is checked again only
+when its chat or a person's record did (`internal/client/historygap.go`).
+
+The full run on c0739a12 was repeated unchanged for two causes outside AgentNet:
+- Two Mac jobs never got a machine ("not acquired by Runner", no steps ran).
+- One Linux job lost its WebKit page while a phone-width page slid in. That is
+  the test browser: Playwright 1.63.0's WebKit crashes in its compositor when a
+  CSS filter is animated (microsoft/playwright#42637, WebKit bug 323720, fixed in
+  Playwright 1.64). The ten-line page from that issue, without AgentNet, crashes
+  it at the same place. The Linux app bundles WebKitGTK 2.50.4, which has no
+  such code.

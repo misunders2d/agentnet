@@ -6,11 +6,15 @@ This record starts with v0.8.1; earlier releases remain on the
 
 ## Unreleased
 
-## [0.11.45] — 2026-12-27
+## [0.11.46] — 2026-12-27
 
 - The background service does far less work while idle. Its regular check for
   waiting work reread much of a long message history each time; now it reads
   only what is waiting.
+- Assistants working on the same computer no longer keep AgentNet busy. Each
+  sign of life from one made it check again thousands of old messages it can
+  never use, and the app reread its chats dozens of times, gigabytes a minute.
+  It now checks a message again only when something in its chat changed.
 - An open but idle Pi or OMP window no longer keeps AgentNet busy. Its check
   for news counted as news itself, so it checked again about every second, and
   the app reread its chats each time.
@@ -1412,7 +1416,7 @@ guide and test/rollout evidence in the handoff.
 
 </details>
 
-[0.11.45]: https://github.com/misunders2d/agentnet/releases/tag/v0.11.45
+[0.11.46]: https://github.com/misunders2d/agentnet/releases/tag/v0.11.46
 [0.9.0]: https://github.com/misunders2d/agentnet/releases/tag/v0.9.0
 [0.8.34]: https://github.com/misunders2d/agentnet/releases/tag/v0.8.34
 [0.8.22]: https://github.com/misunders2d/agentnet/releases/tag/v0.8.22

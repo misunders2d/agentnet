@@ -3,6 +3,7 @@ package client
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -114,9 +115,18 @@ func TestHeldResentRecordSettlesIntoOneNotice(t *testing.T) {
 	if held, err = a.Quarantine(); err != nil || len(held) != 1 || held[0].ID != copies[0] || held[0].Copies != 4 {
 		t.Fatalf("legacy rows after one look: %+v %v", held, err)
 	}
+	_, mark, err := a.ViewDirtySince(0)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for range 3 {
 		a.convWork.due(convRetry)
 		a.convSyncByHand(tctx(t))
+	}
+	// Each mark makes the page read every chat again: 50 held messages,
+	// rewritten as they were on each wake, read gigabytes (v0.11.45).
+	if keys, _, e := a.ViewDirtySince(mark); e != nil || slices.Contains(keys, "v*") {
+		t.Fatalf("an unchanged recheck marked every chat changed: %v %v", keys, e)
 	}
 	if n := holdLines(); n != 5 {
 		t.Fatalf("an unchanged recheck logged again: %d lines", n)
