@@ -49,12 +49,15 @@ export function Swap({ id, children, className = "", side = "", enter, leave, ms
   // return itself: a page opened inside this side since starts at its top, and
   // its scroll event can still be on its way.
   const places = useRef(new Map<Element, number>());
+  const placed = useRef(id);
   useLayoutEffect(() => {
+    const swapped = placed.current !== id;
+    placed.current = id;
     for (const [el, top] of places.current) {
       if (!el.isConnected) places.current.delete(el);
-      else if (top > 0 && cur.current?.contains(el) && !el.scrollTop) el.scrollTop = top;
+      else if (swapped && top > 0 && cur.current?.contains(el) && !el.scrollTop) el.scrollTop = top;
     }
-  }, [id]);
+  }, [id, gone]);
   // The new side comes first and the old one after it, so React keeps the
   // old side's elements where they are (moving them would reset scrolling).
   return (
