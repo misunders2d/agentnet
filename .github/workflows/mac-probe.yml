@@ -14,5 +14,4 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/pw" --ignore-scripts --no-audit --no-fund playwright@1.63.0
           "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install webkit
           echo "AGENTNET_PLAYWRIGHT=$RUNNER_TEMP/pw/node_modules/playwright" >> "$GITHUB_ENV"
-      - run: bash probe/plainstack.sh
-      - run: bash probe/ab.sh
+      - run: bash probe/knock.sh
