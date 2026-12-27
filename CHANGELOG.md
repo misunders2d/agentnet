@@ -26,6 +26,8 @@ This record starts with v0.8.1; earlier releases remain on the
   0.11.44 could take over a second to do it.
 - Paging back through a very long chat is quicker, most of all in the desktop
   app and Firefox. 0.11.44 redrew every sender's picture for each page.
+- On a Mac, a chat opens up to a third of a second sooner. The app painted test
+  emoji while the chat was opening, to learn something it already knew.
 - Leaving a chat and coming straight back keeps your place in the desktop app
   and Safari. It could open at older messages.
 

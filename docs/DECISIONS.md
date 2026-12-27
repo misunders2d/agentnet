@@ -1983,3 +1983,25 @@ The full run on c0739a12 was repeated unchanged for two causes outside AgentNet:
   Playwright 1.64). The ten-line page from that issue, without AgentNet, crashes
   it at the same place. The Linux app bundles WebKitGTK 2.50.4, which has no
   such code.
+
+## December 27, 2026 — the first second after opening on a Mac (v0.11.46)
+
+The candidate cc4d1db1 failed one Mac check: opening a chat took 1,157 ms, the
+bound is 1,100 ms. Recordings of the page's process on GitHub's macos-15 and
+macos-26 machines showed two causes.
+
+- **Ours, fixed.** Putting the cursor in the message field loads the emoji list,
+  and the emoji library painted a few emoji and read them back to learn which
+  ones the device draws. That held the page 0.2 to 0.3 s. The app's own font
+  answers it already. On macos-15 the check failed 4 of 10 times before and 0 of
+  10 after; on macos-26 2 of 10 both times.
+- **macOS's, not fixed.** The first drawing after a browser or the app starts
+  makes macOS prepare its graphics pipelines, and the page waits for it
+  (`CA::OGL::MetalContext::flush`). On macos-26 a click 0.3 to 0.9 s after the
+  page began met a pause of 0.5 to 1.3 s in all 30 tries; the same click after
+  3 s met 0.03 to 0.23 s in all 30. Pages without AgentNet had it too, less
+  often (up to 905 ms). No one style of ours causes it. So a person meets it
+  only by clicking within about a second of opening. October 26 and December 22
+  found the same first use. Only GitHub's virtual Macs were measured.
+
+The check, its bound and its timing stay as they were.
