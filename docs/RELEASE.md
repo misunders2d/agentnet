@@ -10,6 +10,20 @@ keys or accounts stay in the agent's own notes.
 second one only for lost messages, access someone should not have, an app or
 relay people cannot use, or a heavy drain on their machines. Never for polish.
 
+**Home first, GitHub once** (owner, 2026-12-27: "regardless of how many lines -
+tests first, catch ALL the bugs and not one by one wasting days of time on CI
+runs"). Before anything goes to GitHub's checks:
+1. The whole suite, the rendered checks in all three browser engines, the ten
+   times larger history and the skins gate run on the Zenbook, or on Colab for
+   Linux. Windows runs in a virtual machine on the Zenbook. A Mac exists only
+   on GitHub.
+2. The app built from that commit runs on both of Sergey's laptops, installed
+   the way "The candidate" step 5 says, and passes the checks named there.
+3. Every run goes to its end. Collect all failures, fix them together, and
+   repeat here until nothing fails. Reviewers read it in this round too.
+GitHub then confirms what already passed. A failure there that could have been
+found here is a gap in this round: close the gap with the fix.
+
 **Before a change merges**
 1. It does what Sergey asked, in his own words quoted in the pull request. An
    approved design is built exactly. Anything else, however good the reason, is
@@ -40,8 +54,8 @@ relay people cannot use, or a heavy drain on their machines. Never for polish.
    on the ThinkPad, without closing Sergey's session. On each: it opens on the
    existing chats, a message and its marks go both ways, the changed screens
    look right, and `scripts/idle-check.sh` passes with the app and a coding
-   session open and idle. Two hours like that, the agent's watch and not
-   Sergey's, then publish.
+   session open and idle, five minutes or more after the last start or
+   message. Then publish; there is no further waiting period.
 6. It fails here: put the published version back on the laptop, delete the
    draft and its tag, here and on GitHub (nobody else has them, and the next
    run upgrades from the newest tag). The fix gets the next number.
