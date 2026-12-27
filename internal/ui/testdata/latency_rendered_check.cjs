@@ -214,14 +214,14 @@ async function runtimeTrial(page,cdp,{url,suite,width,height,touch}){const disco
    if(!runtimeCrawl&&['topics','compose','storage','media'].includes(suite))sizes.push('320x592');
    if(!runtimeCrawl&&['topics','compose'].includes(suite))sizes.push('360x640');
    for(const size of new Set(sizes)){
-   for(const teamsPart of suite==='teams'?['list','group']:['']){
+   for(const pagePart of suite==='teams'?['list','group']:suite==='history'&&process.env.AGENTNET_LATENCY_HISTORY_SCALE==='10'&&!runtimeCrawl&&!trustedFiles.length?['older','recent']:['']){
    const [width,height]=size.split('x').map(Number);if(!(width>0&&height>0))throw Error('Invalid fixture viewport');
    const touch=process.env.AGENTNET_LATENCY_TOUCH==='1';
    const reducedMotion=suite==='media'&&size==='320x592'?'reduce':undefined;
    const context=await browser.newContext({viewport:{width,height},hasTouch:touch,reducedMotion,...(touch&&name!=='firefox'?{isMobile:true}:{})}),page=await context.newPage(),errors=[];
    let trace;if(process.env.AGENTNET_LATENCY_PROFILE){if(name!=='chromium')throw Error('CDP profiling requires Chromium');trace=await context.newCDPSession(page);await trace.send('Profiler.enable');await trace.send('Profiler.start');await trace.send('Tracing.start',{categories:'devtools.timeline,v8,blink.user_timing',transferMode:'ReturnAsStream'});}
    page.on('pageerror',e=>errors.push(String(e)));
-   const url=new URL(process.env.LATENCY_URL);url.searchParams.set('token',process.env.LATENCY_TOKEN);if(namedTrusted){url.searchParams.set('named','1');if(name==='chromium')url.searchParams.set('namedFiles','1');if(name==='chromium'&&!touch)url.searchParams.set('namedWheel','1');}url.searchParams.set('suite',suite);if(trustedFiles.length||runtimeCrawl){url.searchParams.set('trusted','1');if(trustedFiles.length)url.searchParams.set('trustedFile',trustedFiles[0]);if(runtimeCrawl)url.searchParams.set('runtimeCrawl','1');if(trustedBackend)url.searchParams.set('trustedBackend',trustedBackend);}if(process.env.AGENTNET_LATENCY_PAINT_DIAGNOSTIC)url.searchParams.set('paintDiagnostic',process.env.AGENTNET_LATENCY_PAINT_DIAGNOSTIC);if(process.env.AGENTNET_LATENCY_CHAT_DELAY)url.searchParams.set('chatLoadDelay',process.env.AGENTNET_LATENCY_CHAT_DELAY);if(process.env.AGENTNET_LATENCY_WRITE_DELAY)url.searchParams.set('writeDelay',process.env.AGENTNET_LATENCY_WRITE_DELAY);if(process.env.AGENTNET_LATENCY_PEOPLE)url.searchParams.set('people',process.env.AGENTNET_LATENCY_PEOPLE);url.searchParams.set('platform',process.env.AGENTNET_LATENCY_HOST_PLATFORM||'daemon');if(teamsPart)url.searchParams.set('teamsPart',teamsPart);
+   const url=new URL(process.env.LATENCY_URL);url.searchParams.set('token',process.env.LATENCY_TOKEN);if(namedTrusted){url.searchParams.set('named','1');if(name==='chromium')url.searchParams.set('namedFiles','1');if(name==='chromium'&&!touch)url.searchParams.set('namedWheel','1');}url.searchParams.set('suite',suite);if(trustedFiles.length||runtimeCrawl){url.searchParams.set('trusted','1');if(trustedFiles.length)url.searchParams.set('trustedFile',trustedFiles[0]);if(runtimeCrawl)url.searchParams.set('runtimeCrawl','1');if(trustedBackend)url.searchParams.set('trustedBackend',trustedBackend);}if(process.env.AGENTNET_LATENCY_PAINT_DIAGNOSTIC)url.searchParams.set('paintDiagnostic',process.env.AGENTNET_LATENCY_PAINT_DIAGNOSTIC);if(process.env.AGENTNET_LATENCY_CHAT_DELAY)url.searchParams.set('chatLoadDelay',process.env.AGENTNET_LATENCY_CHAT_DELAY);if(process.env.AGENTNET_LATENCY_WRITE_DELAY)url.searchParams.set('writeDelay',process.env.AGENTNET_LATENCY_WRITE_DELAY);if(process.env.AGENTNET_LATENCY_PEOPLE)url.searchParams.set('people',process.env.AGENTNET_LATENCY_PEOPLE);url.searchParams.set('platform',process.env.AGENTNET_LATENCY_HOST_PLATFORM||'daemon');if(pagePart)url.searchParams.set('pagePart',pagePart);
    if(process.env.AGENTNET_LATENCY_HISTORY_SCALE)url.searchParams.set('historyScale',process.env.AGENTNET_LATENCY_HISTORY_SCALE);
    if(suite==='filechoices'&&process.platform==='win32')url.searchParams.set('windowsAudioPort',name);
    const reportWait=process.env.AGENTNET_LATENCY_WRITE_DELAY?200000:20000;
@@ -229,8 +229,8 @@ async function runtimeTrial(page,cdp,{url,suite,width,height,touch}){const disco
    report.requestedViewport={width,height,isMobile:touch&&name!=='firefox'};if(report.viewport?.width!==width)throw Error('Fixture layout viewport '+report.viewport?.width+' differs from requested '+width);
    report.trusted_interactions=trustedRows;
    if(runtimeCrawl)report.runtime_crawl={states:runtimeRows};
-   if(trace){const {profile}=await trace.send('Profiler.stop');fs.writeFileSync(process.env.AGENTNET_LATENCY_PROFILE.replace(/\.json$/,`-${suite}-${width}${teamsPart?'-'+teamsPart:''}-cpu.json`),JSON.stringify(profile));const finished=new Promise(resolve=>trace.once('Tracing.tracingComplete',resolve));await trace.send('Tracing.end');const {stream}=await finished;let data='';for(;;){const chunk=await trace.send('IO.read',{handle:stream});data+=chunk.data;if(chunk.eof)break;}await trace.send('IO.close',{handle:stream});fs.writeFileSync(process.env.AGENTNET_LATENCY_PROFILE.replace(/\.json$/,`-${suite}-${width}${teamsPart?'-'+teamsPart:''}.json`),data);}
-   if(process.env.LATENCY_EVIDENCE)await page.screenshot({path:process.env.LATENCY_EVIDENCE.replace(/\.png$/,`-${name}-${suite}-${width}${teamsPart?'-'+teamsPart:''}.png`)});
+   if(trace){const {profile}=await trace.send('Profiler.stop');fs.writeFileSync(process.env.AGENTNET_LATENCY_PROFILE.replace(/\.json$/,`-${suite}-${width}${pagePart?'-'+pagePart:''}-cpu.json`),JSON.stringify(profile));const finished=new Promise(resolve=>trace.once('Tracing.tracingComplete',resolve));await trace.send('Tracing.end');const {stream}=await finished;let data='';for(;;){const chunk=await trace.send('IO.read',{handle:stream});data+=chunk.data;if(chunk.eof)break;}await trace.send('IO.close',{handle:stream});fs.writeFileSync(process.env.AGENTNET_LATENCY_PROFILE.replace(/\.json$/,`-${suite}-${width}${pagePart?'-'+pagePart:''}.json`),data);}
+   if(process.env.LATENCY_EVIDENCE)await page.screenshot({path:process.env.LATENCY_EVIDENCE.replace(/\.png$/,`-${name}-${suite}-${width}${pagePart?'-'+pagePart:''}.png`)});
    if(!report.ok){report.failureDOM=await page.evaluate(named=>{
     const root=document.querySelector('#fixture')?.shadowRoot;
     if(!named)return root?.innerHTML.slice(-16000);
@@ -258,13 +258,13 @@ async function runtimeTrial(page,cdp,{url,suite,width,height,touch}){const disco
    const measured=Array.isArray(report.feedbackFailures)&&!report.feedbackFailures.length&&Array.isArray(report.actions)&&report.actions.length>0&&report.actions.every(a=>Number.isFinite(a?.feedbackMs)&&a.feedbackMs>=0&&a.feedbackMs<1100&&a.feedbackBoundPassed===true);// A missing or failing local-feedback measurement never passes.
    const execution=unsupported?'not_executed':report.ok&&!errors.length&&!report.pageErrors?.length&&measured?(report.paintDiagnostic?'diagnostic':'executed_pass'):'failed';qualificationCounts[execution]++;
    console.log(JSON.stringify({engine:name,engineVersion:browser.version(),runnerOS:process.platform,...report,driverPageErrors:errors,execution,...(mediaProbe?{independentMediaProbe:mediaProbe}:{}),...(unsupported?{unsupportedTestPort:unsupported}:{})}));
-   if(execution==='failed')failures.push(name+'/'+suite+'/'+width+(teamsPart?'/'+teamsPart:'')+': '+(report.error||[...(report.pageErrors||[]),...errors].join(';')));
+   if(execution==='failed')failures.push(name+'/'+suite+'/'+width+(pagePart?'/'+pagePart:'')+': '+(report.error||[...(report.pageErrors||[]),...errors].join(';')));
    }catch(e){
     qualificationCounts.failed++;
-    failures.push(name+'/'+suite+'/'+width+(teamsPart?'/'+teamsPart:'')+': '+e.message);
+    failures.push(name+'/'+suite+'/'+width+(pagePart?'/'+pagePart:'')+': '+e.message);
     // Startup can fail before the first timed action sets latencyProgress.
     const progress=await page.evaluate(()=>window.latencyProgress??{readyState:document.readyState,mounted:!!document.querySelector('#fixture')?.shadowRoot?.firstElementChild}).catch(()=>null);
-    console.log(JSON.stringify({engine:name,suite,teamsPart,viewport:{width,height},ok:false,execution:'failed',driverError:String(e),driverPageErrors:errors,progress}));
+    console.log(JSON.stringify({engine:name,suite,pagePart,viewport:{width,height},ok:false,execution:'failed',driverError:String(e),driverPageErrors:errors,progress}));
    }finally{await context.close();}
    }
   }}}finally{await browser.close();}
