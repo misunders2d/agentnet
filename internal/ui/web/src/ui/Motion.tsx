@@ -45,12 +45,17 @@ export function Swap({ id, children, className = "", side = "", enter, leave, ms
   }, [gone, ms]);
   // Hiding a leaving side (styles.css) can reset its scrolling: a side that is
   // back before it was gone gets it back. A chat's messages also see to theirs
-  // (Conversation.timeline.tsx), as a phone's card is no Swap.
+  // (Conversation.timeline.tsx), as a phone's card is no Swap. Only on the
+  // return itself: a page opened inside this side since starts at its top, and
+  // its scroll event can still be on its way.
   const places = useRef(new Map<Element, number>());
+  const placed = useRef(id);
   useLayoutEffect(() => {
+    const swapped = placed.current !== id;
+    placed.current = id;
     for (const [el, top] of places.current) {
       if (!el.isConnected) places.current.delete(el);
-      else if (top > 0 && cur.current?.contains(el) && !el.scrollTop) el.scrollTop = top;
+      else if (swapped && top > 0 && cur.current?.contains(el) && !el.scrollTop) el.scrollTop = top;
     }
   }, [id, gone]);
   // The new side comes first and the old one after it, so React keeps the

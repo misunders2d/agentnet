@@ -816,18 +816,18 @@ function CollectiveMention({ href, name, ctx }: { href: string; name: string; ct
  *  faces are not drawn again: a long chat has thousands of them. */
 const tails = new WeakMap<Element, HTMLElement>(); // the last message's tail -> its run's face layer
 let tailSizes: ResizeObserver | undefined; // one for every run: a long chat has hundreds
-export const RunFace = memo(function RunFace({ m, lastID, rows, ctx, selecting }: { m: AnyMsg; lastID: string; rows: string; ctx: Ctx; selecting?: boolean }) {
+export const RunFace = memo(function RunFace({ m, lastID, lastRow, rowAt, rows, ctx, selecting }: { m: AnyMsg; lastID: string; lastRow: number; rowAt: (grid: Element, row: number) => Element | undefined; rows: string; ctx: Ctx; selecting?: boolean }) {
   const wide = useWide(), who = whoWrote(m, ctx);
   const layer = useRef<HTMLDivElement>(null);
   const shown = wide || !who.mine;
   useLayoutEffect(() => {
-    const el = layer.current, tail = el?.parentElement?.parentElement?.querySelector("[data-mid=\"" + CSS.escape(lastID) + "\"] [data-part=message-tail]");
+    const el = layer.current, grid = el?.parentElement?.parentElement, tail = grid && rowAt(grid, lastRow)?.querySelector("[data-part=message-tail]");
     if (!el || !tail) return;
     tailSizes ||= new ResizeObserver(all => { for (const { target, contentRect } of all) { const face = tails.get(target), bottom = contentRect.height ? contentRect.height + "px" : ""; if (face && face.style.bottom !== bottom) face.style.bottom = bottom; } });
     tails.set(tail, el);
     tailSizes.observe(tail);
     return () => { tailSizes!.unobserve(tail); tails.delete(tail); };
-  }, [shown, lastID]);
+  }, [shown, lastID, lastRow]);
   if (!shown) return null;
   return (
     <div data-part="message-run" style={{ gridRow: rows }} className={"pointer-events-none relative z-[1] col-start-1 w-8 " + (selecting ? "ml-16 sm:ml-[4.25rem]" : "ml-3 sm:ml-4")}>

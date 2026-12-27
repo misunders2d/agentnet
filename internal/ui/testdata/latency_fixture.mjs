@@ -19,7 +19,7 @@ try {
  const query=new URL(location.href).searchParams,token=query.get('token'),trustedFile=query.get('trustedFile')||'',trustedID=query.get('trustedID')||'',trustedBackend=query.get('runtimeWide')==='1'?'':query.get('trustedBackend')||'';
  const trustedCheckpoint=async(name,path)=>{if(query.get('runtimeWide')==='1')path=`${suite}/${p1||'baseline'}/${path}`;if(query.get('runtimeWide')==='1')(window.__runtimeStates||=[]).push(path);if(query.get('trusted')!=='1')return false;if(query.get('runtimeWide')==='1'&&query.get('runtimeState')!==path)return false;reports.trusted_checkpoint=name;reports.trusted_state_path=path;window.__agentnetTrustedCheckpoint={name,file:trustedFile,control_id:trustedID,state_path:path};await new Promise(resolve=>{window.__agentnetTrustedResume=resolve;});reports.trusted_interactions=window.__anTrustedInteractions||[];return true;};
  const paintDiagnostic=query.get('paintDiagnostic')||'';assert(['','baseline','motion','flat','no-background','no-shadow','no-radius','no-filter','no-scrim'].includes(paintDiagnostic),'Invalid paint diagnostic');if(paintDiagnostic)reports.paintDiagnostic=paintDiagnostic;
- const suite=window.__agentnetLatencySuite||query.get('suite')||'history',teamsPart=query.get('teamsPart')||'';assert(!teamsPart||suite==='teams'&&['list','group'].includes(teamsPart),'Invalid Teams page partition');reports.suite=suite;if(teamsPart)reports.teamsPart=teamsPart;reports.portableVector=p1;const extraSuites=['chatmenu','topics','groups','compose','media','video','review','outbox','scheduleedit','agents','teams','profile','storage','workspaces','permissions','requestdetails','topicdetails','requestcards','transferdetails','invitechoices'/* case name */];const extended=extraSuites.includes(suite);assert(['history','navigation','settings','unread','actions','messageactions',...extraSuites].includes(suite),'Unknown timing workload');
+ const suite=window.__agentnetLatencySuite||query.get('suite')||'history',pagePart=query.get('pagePart')||'';assert(!pagePart||suite==='teams'&&['list','group'].includes(pagePart)||suite==='history'&&['older','recent'].includes(pagePart),'Invalid page partition');reports.suite=suite;if(pagePart)reports.pagePart=pagePart;reports.portableVector=p1;const extraSuites=['chatmenu','topics','groups','compose','media','video','review','outbox','scheduleedit','agents','teams','profile','storage','workspaces','permissions','requestdetails','topicdetails','requestcards','transferdetails','invitechoices'/* case name */];const extended=extraSuites.includes(suite);assert(['history','navigation','settings','unread','actions','messageactions',...extraSuites].includes(suite),'Unknown timing workload');
  if(token)await fetch('/?t='+encodeURIComponent(token));
  const read=async path=>{const r=await fetch(path);if(!r.ok)throw Error('Fixture read HTTP '+r.status);return r.json();};
  const seed=window.__agentnetLatencyInput||await read('/latency-input.json');
@@ -63,7 +63,7 @@ try {
  const schedules=[0,1].map(i=>({id:(90+i).toString(16).padStart(32,'0'),conv:view.id,topic:'',body:'Scheduled fixture '+i,due:future,timezone:'UTC',rev:1,state:'pending',audience:{persons:[me.person,peer.person],pids:[]},files:[]}));
  const historySchedule={...schedules[0],id:'8'.repeat(32),state:'sent',body:'Historical fixture schedule'};
  const teams={tags:true,legacy_add:true,current:true,status:'available',at:now,truncated:false,realm_id:'fixture',teams:[{version:2,realm_id:'fixture',id:'4'.repeat(32),name:'Fixture list',seq:1,hash:'f'.repeat(64),members:[me.person,peer.person],managers:[me.person],agents:[],manager:true,member:true,archived:false,conflict:false,listed:true}]};
- if(suite==='teams'&&teamsPart==='group'){const record=catalog.agents[0].record;teams.teams.push({...clone(teams.teams[0]),id:'9'.repeat(32),name:'Fixture new list',agents:[{id:record.id,host:record.host,host_key:record.host_key}]});}
+ if(suite==='teams'&&pagePart==='group'){const record=catalog.agents[0].record;teams.teams.push({...clone(teams.teams[0]),id:'9'.repeat(32),name:'Fixture new list',agents:[{id:record.id,host:record.host,host_key:record.host_key}]});}
  const cacheFiles=[{id:'1'.repeat(32),sha256:'2'.repeat(64),size:1024},{id:'3'.repeat(32),sha256:'4'.repeat(64),size:2048}];
  const bucket={files:2,reserved_bytes:3072,recorded_received_bytes:3072};
  const storage={local:{scope:'daemon',complete:true,known:{files:2,bytes:3072},areas:[],files:[]},remote:{status:'available',usage:{quota_bytes:1073741824,max_file_bytes:104857600,upload_idle_ttl_seconds:3600,location:'fixture relay',policy:{delivered_attachments:'retained',undelivered_attachments:'retained',unattached_attachments:'retained',message_envelopes:'retained',incomplete_uploads:'bounded',manual_delivered_age_default_seconds:86400,manual_unattached_age_default_seconds:86400},can_change_quota:true,own:{stored:bucket,incomplete:{...bucket,files:0,reserved_bytes:0}},global:{stored:bucket,incomplete:{...bucket,files:0,reserved_bytes:0}}}}};
@@ -1630,11 +1630,17 @@ try {
  assert([...outcomes.querySelectorAll('[data-send-target]')].map(el=>el.getAttribute('data-send-target')).join(' ')===view.messages.slice(boundary,boundary+2).map(m=>m.pid).join(' '),'grouped outcomes changed target identity');
  await measure('history.group-outcomes-close',()=>outcomes.querySelector('summary').click(),()=>!outcomes.open,'outcome details close without dropping grouped targets');
  assert(!findRow(view.messages[0].id),'old history mounted eagerly');
+ // At 10x this suite is two pages: "older" loads every earlier message and
+ // reads them, "recent" has the rest. Otherwise one page does it all.
+ const scroller=scroll();let above;
+ const arrive=async()=>{view.messages.push({...view.messages[2],id:'f'.repeat(32),lid:'f'.repeat(32),body:'Concurrent incoming row',at:new Date().toISOString()});emit();
+  await until(()=>root.textContent.includes('1 new'),'true incoming row counted');await frame();await frame();};
+ if(pagePart!=='older'){
  // Ordinary backward scrolling prepends history without counting own old
  // rows as arrivals or moving the visible anchor.
  // Chromium named runs (namedWheel) reach the reveal by one real upward wheel
  // on this exact scroller; every other run keeps the scripted scroll event.
- const scroller=scroll(),wheelID=scroller.getAttribute('data-an-control')||'';
+ const wheelID=scroller.getAttribute('data-an-control')||'';
  const wheel=named&&query.get('namedWheel')==='1'&&/[\/,]onScroll(?=[,#])/.test(wheelID);
  let wheelDelta=0;
  if(wheel){
@@ -1666,12 +1672,11 @@ try {
  assert(reports.prependDrift<2,'older reveal moved reading anchor');
  assert(![...root.querySelectorAll('button')].some(b=>/\d+ new/.test(b.textContent)),'old rows counted as incoming');
  // A genuine incoming row while reading history retains the same anchor.
- view.messages.push({...view.messages[2],id:'f'.repeat(32),lid:'f'.repeat(32),body:'Concurrent incoming row',at:new Date().toISOString()});emit();
- await until(()=>root.textContent.includes('1 new'),'true incoming row counted');await frame();await frame();
+ await arrive();
  reports.arrivalDrift=Math.abs(anchorRow.getBoundingClientRect().top-anchorTop);
  assert(reports.arrivalDrift<2,'incoming row moved older reading anchor');
  // Chromium native scroll anchoring preserves height changes above the viewport.
- const above=rows().find(r=>r.getBoundingClientRect().bottom<scroller.getBoundingClientRect().top);
+ above=rows().find(r=>r.getBoundingClientRect().bottom<scroller.getBoundingClientRect().top);
  if(above){reports.beforeHeightChange={...historySnapshot(),changedRow:above.dataset.mid,changedHeight:above.getBoundingClientRect().height};const grown=new Promise(resolve=>requestAnimationFrame(()=>{above.style.minHeight='240px';resolve();}));scroller.dispatchEvent(new Event('scroll'));await grown;await frame();await frame();reports.afterHeightChange=historySnapshot();reports.heightDrift=Math.abs(anchorRow.getBoundingClientRect().top-anchorTop);assert(reports.heightDrift<2,'late row height moved anchor');}
  if(above&&!reports.nativeScrollAnchoring){
   const chosen=scroller.scrollTop+100;scroller.scrollTop=chosen;above.style.minHeight='280px';await frame();await frame();
@@ -1694,13 +1699,15 @@ try {
  await measure('history.earlier-without-native-anchoring',()=>earlierButton.click(),()=>n!==undefined&&rows().length>n,'older rows appear without native scroll anchoring');
  assert(fallbackRow?.isConnected,'prepend lost the row at activation');
  reports.prependFallbackDrift=Math.abs(fallbackRow.getBoundingClientRect().top-fallbackTop);assert(reports.prependFallbackDrift<2,'prepend fallback moved anchor');scroller.style.removeProperty('overflow-anchor');
+ }else{scroller.scrollTop=40;await frame();await frame();await arrive();}
+ const retained=timeline();
+ if(pagePart!=='recent'){
  let reveals=2;
  // Scrolling the control into view can preload another page before the
  // click. Only the next change from the actual click earns feedback.
  // Keep the active timeline during this contiguous loop. Each press ends
  // with a full control census, also the next press's starting state until
  // we yield to the browser. A runtime checkpoint can interrupt that handoff.
- const retained=timeline();
  const firstMounted=()=>retained.querySelector('[data-mid]');
  const ranks=new Map(view.messages.map((m,i)=>[m.id,i]));
  reports.earlierPages=[];
@@ -1740,17 +1747,49 @@ try {
  const rectMethod=Element.prototype.getBoundingClientRect;let scrollGeometryReads=0;
  Element.prototype.getBoundingClientRect=function(...args){scrollGeometryReads++;return rectMethod.apply(this,args);};
  try{for(let i=0;i<10;i++)scroller.dispatchEvent(new Event('scroll'));}finally{Element.prototype.getBoundingClientRect=rectMethod;}
- reports.scrollGeometryReads=scrollGeometryReads;
+ reports.scrollGeometryReads=scrollGeometryReads;assert(scrollGeometryReads<=10,'an ordinary scroll measured '+scrollGeometryReads+' elements');
  // Detaching the jump button at the bottom stalled WebKit for a second
  // with 4,000 retained rows. It must stay mounted but leave the layout.
  const jumpButton=scroller.parentElement.querySelector(':scope > button');
  assert(jumpButton&&onScreen(jumpButton)&&/^(Latest|1 new)$/.test(label(jumpButton)),'missing jump to latest above the bottom');
  const bottomStart=performance.now();
- scroller.scrollTop=scroller.scrollHeight;scroller.dispatchEvent(new Event('scroll'));await frame();await frame();
+ scroller.scrollTop=scroller.scrollHeight;scroller.dispatchEvent(new Event('scroll'));
+ // Two quick frames can pass before the button's change is drawn: time that change.
+ await until(()=>jumpButton.hidden||!jumpButton.isConnected,'jump button leaves at the bottom',1100);await frame();await frame();
  reports.returnToLatestMs=performance.now()-bottomStart;
  assert(jumpButton.isConnected&&jumpButton.hidden&&!jumpButton.getClientRects().length,'jump button removed or still visible at the bottom');
  assert(reports.returnToLatestMs<1100,'return to latest took '+reports.returnToLatestMs+'ms');
- if(above)above.style.minHeight='400px';await frame();await frame();reports.bottomResizeGap=Math.abs(scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop);assert(reports.bottomResizeGap<2,'late height change lost bottom pin');
+ // Only the faces some screens around the view are drawn: each message in view
+ // still has its own sender's, wherever the reader goes, at the first frame there.
+ const looks=new Map(),dirOf=new Map(view.messages.map(m=>[m.id,m.dir]));
+ const faceless=(placed)=>{const kids=[...rowGrid.children],hasRoom=kids[0]?.getAttribute('aria-hidden')==='true',room=hasRoom?Number(/span (\d+)/.exec(kids[0].style.gridRow)?.[1]||0):0;
+  const drawn=kids.filter(k=>k.dataset.part==='message-run'),spans=drawn.map(k=>[...k.style.gridRow.split('/').map(Number),k]),box=scroller.getBoundingClientRect();let inView=0;
+  // Rows are in order: measure only those in view.
+  const rows=kids.slice(hasRoom?1:0,kids.length-drawn.length),first=y=>{let a=0,b=rows.length;while(a<b){const mid=(a+b)>>1;if(rows[mid].getBoundingClientRect().bottom<y)a=mid+1;else b=mid;}return a;},start=first(box.top);
+  const without=rows.slice(start,first(box.bottom)+1).flatMap((row,i)=>{const own=row.querySelector(':scope > [data-part="message"]'),r=own?.getBoundingClientRect(),dir=dirOf.get(own?.dataset.mid);
+   if(!r||r.bottom<=box.top+1||r.top>=box.bottom-1||innerWidth<1024&&dir==='out')return [];
+   inView++;const line=room+start+i+1,run=spans.find(([from,to])=>from<=line&&line<to)?.[2];if(!run)return [own.dataset.mid];
+   const face=run.querySelector('[data-part="message-face"]').innerHTML;if(!looks.has(dir))looks.set(dir,face);
+   assert(looks.get(dir)===face,'a message stands beside another sender\'s face');
+   // It stops at the last bubble, above reactions and the delivery line.
+   if(placed){const tail=row.querySelector('[data-part="message-tail"]'),end=run.firstElementChild.getBoundingClientRect().bottom,wanted=row.getBoundingClientRect().bottom-(tail?.getBoundingClientRect().height||0);assert(Math.abs(end-wanted)<2,'a face reaches '+(end-wanted)+'px past its last bubble');}
+   return [];});
+  return {without,inView,drawn:drawn.length};};
+ const facesAt=(where,placed)=>{const seen=faceless(placed);reports.faces.push([where,seen.inView,seen.drawn]);
+  assert(seen.inView>0&&!seen.without.length,'at '+where+' of a long chat '+seen.without.length+' of '+seen.inView+' messages in view have no face');
+  assert(seen.drawn<=400,'a long chat draws '+seen.drawn+' faces');};
+ // 400 messages are enough for this (each is its own sender's run): the whole
+ // walk is there. At 10x a slow machine takes 0.2 s to draw each jump, so two.
+ reports.faces=[];const place=scroller.scrollTop;for(const part of historyScale===10?[.5,1]:[.5,.1,0,.03,.8,1]){scroller.scrollTop=(scroller.scrollHeight-scroller.clientHeight)*part;await frame();facesAt(part);await frame();facesAt(part,true);}
+ assert(innerWidth<1024||looks.size===2&&looks.get('in')!==looks.get('out'),'both senders have the same face');
+ // A window made taller shows more messages without any scroll.
+ if(historyScale===1){
+ scroller.style.height='60px';await frame();await frame();scroller.scrollTop=(scroller.scrollHeight-60)*.5;await frame();await frame();const heldTop=scroller.scrollTop;
+ scroller.style.height='';await frame();await frame();assert(Math.abs(scroller.scrollTop-heldTop)<2,'the taller window scrolled');facesAt('taller',true);
+ }
+ scroller.scrollTop=place;await frame();await frame();
+ above||=rows()[0];above.style.minHeight='400px';await frame();await frame();reports.bottomResizeGap=Math.abs(scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop);assert(reports.bottomResizeGap<2,'late height change lost bottom pin');
+ }
  // Reopen resets the local window. An exact notification expands before
  // scrolling, and Reply still resolves an older unmounted parent.
  // A phone's long card must drop out of layout the moment it starts to
@@ -1758,7 +1797,8 @@ try {
  // Read the rule itself, on the real rows, so a change of their structure
  // fails here on any machine and not only by time on a slow one.
  const phoneCard=retained.closest('[data-card]');
- if(phoneCard&&rowGrid.childElementCount>500){
+ const phoneRows=retained.querySelector(':scope > [data-part="message-rows"]');
+ if(phoneCard&&(phoneRows.childElementCount>500||phoneRows.hasAttribute('data-long'))){
   phoneCard.inert=true;const style=getComputedStyle(phoneCard),skipped=style.display==='none'||style.contentVisibility==='hidden';phoneCard.inert=false;
   assert(skipped,'a long phone chat still takes part in layout while it leaves');
  }
@@ -1773,6 +1813,7 @@ try {
  await until(()=>!root.querySelector('[data-part="timeline"]'),'departed pane retired');
  [...root.querySelectorAll('button')].find(b=>b.textContent.includes('Vitalii')).click();await until(()=>rows().length>0,'reopen history');
  assert(groupCount()<=80,'reopen mounted all history');
+ if(pagePart!=='older'){
  await measure('history.notification-exact-target',()=>openTarget(view.messages[historyCount/2].id,'message',{conv:view.id}),()=>!!findRow(view.messages[historyCount/2].id),'exact previously unmounted notification target appears');
  const exact=findRow(view.messages[historyCount/2].id),rect=exact.getBoundingClientRect(),bounds=scroll().getBoundingClientRect();
  assert(rect.bottom>bounds.top&&rect.top<bounds.bottom,'exact notification target not scrolled into view');
@@ -1786,7 +1827,7 @@ try {
  await measure('history.notification-return',()=>openTarget(laterID,'message',{conv:view.id}),()=>onScreen(findRow(laterID)),'exact later notification appears while its earlier parent remains mounted');await frame();await frame();
  reports.monotonicTargets=!!findRow(view.messages[0].id)&&rows().length>=expandedRows;
  reports.targetRows={expanded:expandedRows,later:rows().length};
- assert(reports.scrollGeometryReads<=10&&reports.monotonicTargets,'ordinary scroll cost or later target collapsed revealed history');
+ assert(reports.monotonicTargets,'later target collapsed revealed history');
 
  const before={...counts};typing=true;await measure('presence.typing-burst',()=>{for(let i=0;i<1000;i++)emit('typing');},()=>root.querySelector('[data-part="typing"]')?.textContent.includes('is typing'),'typing status appears after 1000 push hints');
  assert(counts.dm===before.dm,'typing reloaded history');assert(counts.overview===before.overview,'typing reloaded overview');assert(counts.typing-before.typing<=2,'typing requests failed to coalesce');
@@ -1810,6 +1851,7 @@ try {
  setValue.call(box,'Keep my draft');box.dispatchEvent(new Event('input',{bubbles:true}));emit();await pause(80);assert(box.value==='Keep my draft','refresh erased draft');assert(bubble.textContent.includes('Edited while overview blocked'),'edit lost');
  const gaps=[];let last=performance.now();for(let i=0;i<40;i++){emit('typing');await frame();const now=performance.now();gaps.push(now-last);last=now;}
  gaps.sort((a,b)=>a-b);reports.frameP95Ms=Math.round(gaps[Math.floor(gaps.length*.95)]*10)/10;
+ }
  }
  if(suite==='unread'){
   const first=view.messages[0],later=[view.messages[historyCount-60],view.messages[historyCount-50]];
@@ -2679,8 +2721,8 @@ try {
    await settings('People lists','People & agent lists');
    const fields=()=>[...root.querySelectorAll('input')].filter(shown),d=()=>sheet('Fixture new list')||sheet('Fixture renamed list');
    const member=()=>[...d().querySelectorAll('ul[aria-label="Members"] li')].find(e=>e.textContent.includes('Vitalii'));
-   if(teamsPart==='group')await tap('teams.group-page-open',control(/^Fixture new list/),()=>!!d(),'invented exact post-add list snapshot opened for independent group-roster page');
-   if(teamsPart!=='group'){
+   if(pagePart==='group')await tap('teams.group-page-open',control(/^Fixture new list/),()=>!!d(),'invented exact post-add list snapshot opened for independent group-roster page');
+   if(pagePart!=='group'){
    await fill('teams.create-name',fields()[0],'Fixture new list');
    await tap('teams.create',control('Create list'),()=>onScreen(active('section[aria-label="Pending people list"]'))||!!sheet('Fixture new list'),'named pending list appears before its background creation completes',()=>!!sheet('Fixture new list'));
    const nativeChoices=label=>[...d().querySelector('select[aria-label="'+label+'"]').options].map(o=>[o.value,o.label]);
@@ -2770,7 +2812,7 @@ try {
     ()=>agentSelect.value===agentID&&control('Add agent',d())?.disabled===false,'exact agent selected and Add agent enabled');
    await tap('teams.agent-add',control('Add agent',d()),()=>!!d()?.querySelector('section[aria-label^="Pending change to "]')||teams.teams[1].agents.length===1,'exact agent appears pending without granting execution',()=>teams.teams[1].agents.length===1&&d().textContent.includes('Fixture Codex'));
    }
-   if(teamsPart!=='list'){
+   if(pagePart!=='list'){
    await tap('teams.use-for-group',control('Select for a conversation…',d()),()=>!!sheet('New group'),'new-group review opens before reading the verified list',()=>!!sheet('New group')?.querySelector('[aria-label="Selected people"]')?.textContent.includes('Vitalii'));await retire();
    const group=sheet('New group');
    const roster=()=>[...group.querySelectorAll('fieldset')].find(f=>f.querySelector('legend')?.textContent==='People');
@@ -2812,8 +2854,8 @@ try {
    assert(!reports.apiCalls.some(c=>c.method==='write'&&['/api/groups/create','/api/groups/invite'].includes(c.path)),'roster search/reveal/chips must not submit a group or invitation');
    await closeSheet('teams.group-cancel','New group');
    }
-   if(teamsPart!=='group'){
-   if(teamsPart==='list')await closeSheet('teams.list-page-close','Fixture new list');
+   if(pagePart!=='group'){
+   if(pagePart==='list')await closeSheet('teams.list-page-close','Fixture new list');
    await tap('teams.list-reopen',control(/^Fixture new list/),()=>!!d(),'same managed list reopened');
    await tap('teams.person-remove-review',control('Remove',member()),()=>!!control('Confirm change'),'exact person removal confirmation');
    await tap('teams.person-remove',control('Confirm change'),()=>!member(),'person leaves the displayed list pending verification',()=>!teams.teams[1].members.includes(peer.person)&&!member());await retire();
@@ -3327,6 +3369,18 @@ try {
   }
   if(suite==='storage'){
    await settings('Storage');await until(()=>control('Free up space…'),'storage loaded');
+   // A section opened while the tab before it is still leaving starts at its
+   // title, also when a slow frame holds back the list's last scroll event.
+   if(innerWidth<1024){const hold=e=>e.stopImmediatePropagation();let met=false;for(let tries=0;tries<20&&!met;tries++){
+    button('Chats').click();await until(()=>!control(/^Your devices/),'settings left');await retire();await pause(300);
+    button('Settings').click();const open=()=>control(/^Your devices/)||active('[data-settings-back]');await until(open,'settings again');
+    if(active('[data-settings-back]')){active('[data-settings-back]').click();await until(()=>control(/^Your devices/),'settings list again');}
+    let box=control(/^Your devices/);while(box&&!(box.scrollHeight>box.clientHeight&&/auto|scroll/.test(getComputedStyle(box).overflowY)))box=box.parentElement;
+    assert(box,'settings list scrolls');box.scrollTop=box.scrollHeight;await frame();await frame();assert(box.scrollTop>0,'settings list scrolled');
+    const leaving=()=>!!root.querySelector('[data-swap="tab"] > [data-swap-side="leaving"]');shadow.addEventListener('scroll',hold,true);
+    try{control(/^Storage/).click();met=leaving();await until(()=>visibleText('Storage'),'section opens at its title');await until(()=>!leaving(),'tab before it is gone');await pause(60);
+     assert(visibleText('Storage')&&box.scrollTop===0,'an opened section went to the place of the list before it: '+box.scrollTop);}finally{shadow.removeEventListener('scroll',hold,true);}
+   }assert(met,'no section was opened while the tab before it was leaving');await until(()=>control('Free up space…'),'storage loaded again');}
    await until(()=>control('Move existing attachments…'),'typed relay attachment controls loaded');
    await tap('storage.drive-move-review',control('Move existing attachments…'),()=>!!sheet('Move existing relay attachments?'),'encrypted relay move requires concrete review');
    await closeSheet('storage.drive-move-cancel','Move existing relay attachments?');

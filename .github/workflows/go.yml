@@ -167,6 +167,10 @@ jobs:
           AGENTNET_FULL_NATIVE: ${{ !inputs.test_packages && !inputs.test_run }}
           AGENTNET_REQUIRE_COMPAT: ${{ startsWith(matrix.os, 'ubuntu') && '1' || '' }}
           AGENTNET_COMPAT_CACHE: ${{ runner.temp }}/agentnet-compat
+          # Windows only: its C: drive has minutes when one disk flush takes up to
+          # 1.5 s; the runner's own drive stays fast (as in windows-client).
+          TMP: ${{ startsWith(matrix.os, 'windows') && runner.temp || '' }}
+          TEMP: ${{ startsWith(matrix.os, 'windows') && runner.temp || '' }}
           # windows-client and macos-client start only for these exact labels;
           # any other runner (a pinned macos-15, say) keeps internal/client here.
           AGENTNET_CLIENT_SHARDED: ${{ matrix.os == 'windows-latest' || matrix.os == 'macos-latest' || matrix.os == 'macos-26' }}

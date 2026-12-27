@@ -6,6 +6,7 @@ import { currentNativeActivity } from "./NativeActivity.model";
 // pinned there while you are at the bottom, and otherwise keeps your place
 // and counts what arrived below in a "new" pill.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import { IconArrowDown, IconMessageCircle } from "@tabler/icons-react";
 import { useApp } from "../context";
 import { useLeaving } from "../ui/Motion";
@@ -159,6 +160,7 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
   const begin = boundary(from);
   const visible = items.slice(begin, boundary(to));
   const rowAnchor = useRef<{ key: string; row: number } | null>(null);
+  const moved = useRef(0);
   const ranges = useMemo(() => {
     if (!gaps.length) return [];
     const positions = new Map(groups.map((g, i) => [g.key, i]));
@@ -619,6 +621,7 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
   const held = rowAnchor.current, at = held ? visible.findIndex(it => it.key === held.key) : -1;
   let above = at < 0 ? 0 : held!.row - at;
   if (above < 0 || above > 2 * ROW_ROOM) above = ROW_ROOM;
+  if (at >= 0) moved.current += above + at - held!.row; // how far the numbers have moved since the chat opened
   const anchored = visible.findIndex(it => it.type === "msg");
   rowAnchor.current = anchored < 0 ? null : { key: visible[anchored].key, row: above + anchored };
   const faces = runs(visible, above);
@@ -651,7 +654,7 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
                 : <MessageView m={it.m} inRun={inRun(it)} targets={it.events} ctx={ctx} all={messages} first={it.first} last={it.last} status={it.status} compact={it.compact} onJump={jump} tabStop={it.key === keyboardID} onEntryFocus={entryFocus} formatTime={formatTime}
                     selecting={!!selected} selected={!!selected?.includes(it.m.id)} onSelect={onSelect} onMove={onMove} />
           }</div>)}
-          {faces.map(run => <RunFace key={"face:" + run.first.key} m={run.first.m} lastID={run.last.m.id} rows={run.rows} ctx={ctx} selecting={!!selected} />)}
+          <Faces runs={faces} moved={moved.current} above={above} count={visible.length} box={box} ctx={ctx} selecting={!!selected} />
           </div>
           </PictureLayout.Provider>
           {hasLater && <button type="button" onClick={later} className="mx-auto min-h-11 px-4 text-sm font-semibold underline">Later messages</button>}
@@ -827,17 +830,68 @@ function build(messages: AnyMsg[], ctx: Ctx, firstUnread?: string): Item[] {
 
 type Row = Item & { type: "msg" };
 const inRun = (it: Item): it is Row => it.type === "msg" && !it.targets && !it.events && !ev(it.m);
+type Run = { first: Row; last: Row; from: number; to: number }; // grid rows, the last one included
 /** runs: each author's messages in a row, and the grid rows they take. */
-function runs(items: Item[], above: number): { first: Row; last: Row; rows: string }[] {
-  const out: { first: Row; last: Row; rows: string }[] = [];
+function runs(items: Item[], above: number): Run[] {
+  const out: Run[] = [];
   let from = 0;
   items.forEach((it, i) => {
     if (!inRun(it)) { from = 0; return; }
-    if (!from || it.first) { from = above + i + 1; out.push({ first: it, last: it, rows: "" }); }
+    if (!from || it.first) { from = above + i + 1; out.push({ first: it, last: it, from, to: from }); }
     const run = out[out.length - 1];
-    run.last = it; run.rows = from + " / " + (above + i + 2);
+    run.last = it; run.to = above + i + 1;
   });
   return out;
+}
+
+const FACES_ALL = 300; // up to this many faces are all there
+const FACES_ROOM = 40; // rows that may arrive above or below before the next look
+/** Faces: each run's face beside its messages. Every one is an item of the
+ *  grid, and in a very long chat they cost as much as the messages, for each
+ *  older page. There, only those some screens around the view are drawn. */
+function Faces({ runs, moved, above, count, box, ctx, selecting }: { runs: Run[]; moved: number; above: number; count: number; box: RefObject<HTMLDivElement | null>; ctx: Ctx; selecting: boolean }) {
+  const long = runs.length > FACES_ALL;
+  const [seen, setNear] = useState<{ from: number; to: number; last: number } | null>(null); // grid rows, as numbered at first; to may be endless, last is where the chat ended
+  const near = seen && { from: seen.from + moved, to: seen.to + moved, last: seen.last + moved };
+  const now = useRef({ above, count, moved, near });
+  now.current = { above, count, moved, near };
+  const rowAt = useCallback((grid: Element, row: number) => {
+    const { above, count } = now.current, i = row - above - 1;
+    return i >= 0 && i < count ? grid.children[i + (above > 0 ? 1 : 0)] : undefined;
+  }, []);
+  const looked = useRef(-1);
+  const look = useCallback((sync: boolean) => {
+    const el = box.current, grid = el?.querySelector('[data-part="message-rows"]'), { above, count, moved, near } = now.current;
+    if (!el || !grid || !count) return;
+    const view = el.getBoundingClientRect(), first = above + 1, last = above + count;
+    if (!view.height) return; // not displayed
+    looked.current = el.scrollTop;
+    const edge = (row: number, side: "top" | "bottom") => rowAt(grid, row)!.getBoundingClientRect()[side];
+    const reaches = (screens: number) => !!near && near.from <= last && near.to >= first && near.from >= first - FACES_ROOM
+      && (near.from <= first || edge(near.from, "top") <= view.top - screens * view.height)
+      && (near.to >= last || edge(near.to, "bottom") >= view.bottom + screens * view.height);
+    const grown = !!near && near.to === Infinity && last > near.last + FACES_ROOM; // read at the bottom while many arrive
+    if (!grown && reaches(1.5)) return;
+    // The first row that ends below a height, among rows in order.
+    const at = (y: number) => { let a = first, b = last; while (a < b) { const mid = (a + b) >> 1; if (edge(mid, "bottom") < y) a = mid + 1; else b = mid; } return a; };
+    const from = at(view.top - 6 * view.height), to = at(view.bottom + 6 * view.height);
+    const next = { from: (from === first ? first - FACES_ROOM : from) - moved, to: to === last ? Infinity : to - moved, last: last - moved };
+    if (sync && !reaches(0)) flushSync(() => setNear(next)); // in this very frame
+    else setNear(next);
+  }, []);
+  useEffect(() => {
+    const el = box.current;
+    if (!long || !el) { setNear(null); return; }
+    const on = () => { if (Math.abs(el.scrollTop - looked.current) > el.clientHeight / 2) look(true); };
+    el.addEventListener("scroll", on, { passive: true });
+    // A taller window, or a long message folded away, shows more without a scroll.
+    const size = new ResizeObserver(() => look(true)), grid = el.querySelector('[data-part="message-rows"]');
+    size.observe(el); if (grid) size.observe(grid);
+    return () => { size.disconnect(); el.removeEventListener("scroll", on); };
+  }, [long]);
+  useEffect(() => { if (long) look(false); }); // rows came or went, or the window changed
+  return <>{runs.map(run => long && near && (run.to < near.from || run.from > near.to) ? null
+    : <RunFace key={"face:" + run.first.key} m={run.first.m} lastID={run.last.m.id} lastRow={run.to} rowAt={rowAt} rows={run.from + " / " + (run.to + 1)} ctx={ctx} selecting={selecting} />)}</>;
 }
 
 function flash(box: HTMLElement, id: string, smooth: boolean) {

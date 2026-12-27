@@ -138,7 +138,7 @@ const primitiveOK=x=>{const b=PRIMITIVE_BINDINGS[x.control_id];return !!b&&x.ass
 const observations=reports.map(r=>{
  const scale=r.historyScale===1||r.historyScale===10?r.historyScale+'x':'unknown-scale';
  const cell=[r.writeDelayMs?'held':'normal',r.suite,r.viewport?r.viewport.width+'x'+r.viewport.height:'?',r.engine||'?',
-  scale,r.runnerOS||'?',r.requestedViewport?.isMobile?'mobile':'default',r.teamsPart||r.portableVector||'baseline'].join('/');
+  scale,r.runnerOS||'?',r.requestedViewport?.isMobile?'mobile':'default',r.pagePart||r.portableVector||'baseline'].join('/');
  const entries=(r.actions||[]).filter(a=>a.trusted).map(a=>({...a.trusted,cell,option_control_id:selectedOption(a.trusted),
   form_control_id:submitOK(a.trusted)?a.trusted.form_id:null,
   qualified:namedOK(a.trusted)||submitOK(a.trusted)||textOK(a.trusted)||selectOK(a.trusted)||calendarOK(a.trusted)||fileOK(a.trusted,a,r)||wheelOK(a.trusted,r)||primitiveOK(a.trusted)}));
