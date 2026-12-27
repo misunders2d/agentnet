@@ -1753,7 +1753,9 @@ try {
  const jumpButton=scroller.parentElement.querySelector(':scope > button');
  assert(jumpButton&&onScreen(jumpButton)&&/^(Latest|1 new)$/.test(label(jumpButton)),'missing jump to latest above the bottom');
  const bottomStart=performance.now();
- scroller.scrollTop=scroller.scrollHeight;scroller.dispatchEvent(new Event('scroll'));await frame();await frame();
+ scroller.scrollTop=scroller.scrollHeight;scroller.dispatchEvent(new Event('scroll'));
+ // Two quick frames can pass before the button's change is drawn: time that change.
+ await until(()=>jumpButton.hidden||!jumpButton.isConnected,'jump button leaves at the bottom',1100);await frame();await frame();
  reports.returnToLatestMs=performance.now()-bottomStart;
  assert(jumpButton.isConnected&&jumpButton.hidden&&!jumpButton.getClientRects().length,'jump button removed or still visible at the bottom');
  assert(reports.returnToLatestMs<1100,'return to latest took '+reports.returnToLatestMs+'ms');
@@ -1776,11 +1778,15 @@ try {
  const facesAt=(where,placed)=>{const seen=faceless(placed);reports.faces.push([where,seen.inView,seen.drawn]);
   assert(seen.inView>0&&!seen.without.length,'at '+where+' of a long chat '+seen.without.length+' of '+seen.inView+' messages in view have no face');
   assert(seen.drawn<=400,'a long chat draws '+seen.drawn+' faces');};
- reports.faces=[];const place=scroller.scrollTop;for(const part of [.5,.1,0,.03,.8,1]){scroller.scrollTop=(scroller.scrollHeight-scroller.clientHeight)*part;await frame();facesAt(part);await frame();facesAt(part,true);}
+ // 400 messages are enough for this (each is its own sender's run): the whole
+ // walk is there. At 10x a slow machine takes 0.2 s to draw each jump, so two.
+ reports.faces=[];const place=scroller.scrollTop;for(const part of historyScale===10?[.5,1]:[.5,.1,0,.03,.8,1]){scroller.scrollTop=(scroller.scrollHeight-scroller.clientHeight)*part;await frame();facesAt(part);await frame();facesAt(part,true);}
  assert(innerWidth<1024||looks.size===2&&looks.get('in')!==looks.get('out'),'both senders have the same face');
  // A window made taller shows more messages without any scroll.
+ if(historyScale===1){
  scroller.style.height='60px';await frame();await frame();scroller.scrollTop=(scroller.scrollHeight-60)*.5;await frame();await frame();const heldTop=scroller.scrollTop;
  scroller.style.height='';await frame();await frame();assert(Math.abs(scroller.scrollTop-heldTop)<2,'the taller window scrolled');facesAt('taller',true);
+ }
  scroller.scrollTop=place;await frame();await frame();
  above||=rows()[0];above.style.minHeight='400px';await frame();await frame();reports.bottomResizeGap=Math.abs(scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop);assert(reports.bottomResizeGap<2,'late height change lost bottom pin');
  }

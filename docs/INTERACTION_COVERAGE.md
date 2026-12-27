@@ -9237,8 +9237,8 @@ Found by the desktop checks for v0.11.45 at normal and 10x history.
 
 Checked by `latency_fixture.mjs`: `chat.delete-refused`, a quick return
 to a chat and to the chat list, a section opened while the tab before it
-leaves (`storage`), `history` at 10x (also that every message in view has its
-own sender's face, at six places of the chat and in a window made taller), and
-`topics`. In browsers `history` at 10x is two pages, `older` and `recent`, as
+leaves (`storage`), `history` at 10x, `history` with 400 messages (also that
+every message in view has its own sender's face, at six places of the chat and
+in a window made taller; at 10x at two), and `topics`. In browsers `history` at 10x is two pages, `older` and `recent`, as
 `teams` already is: one page did 20.0 s of work on a macOS runner with a 20 s
 wait. Every check stayed, and the wait is unchanged.
