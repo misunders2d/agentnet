@@ -2004,8 +2004,17 @@ reads showed three causes, all ours:
 Measured on that laptop, before and after: one wake with nothing new 440 to
 525 MB, now 130 to 150 MB; the regular check 40 MB, now 8 MB; the first
 minutes after a start about 15 GB, now 2.4 GB. The process holds about 220 MB of
-memory at rest. A wake still walks much of the store; making each pass read only
-what changed is later work (MEL-968).
+memory at rest.
+
+**Not fixed here (MEL-968).** Real traffic between agents still costs much more.
+One question and its answer in the busiest chat made about 60 changes, and each
+woke every pass: 5.9 GB read and one core busy for 30 s. The largest readers were
+the check for text of deleted turns (2.1 GB, 61 times), the chat list's "is this
+chat deleted" (0.7 GB), the look for moved messages an invitation has not
+disclosed (0.7 GB, twice) and the unread count and open chat (0.8 GB). The first
+repeat of the ten-minute check ran into such a conversation and measured 41 MB/s
+on ThinkPad and 14 MB/s on Zenbook. That is use, not idling; the check is
+repeated in a window without messages, and says so.
 
 ## December 27, 2026 — held messages ask the relay once per page (v0.11.46)
 
