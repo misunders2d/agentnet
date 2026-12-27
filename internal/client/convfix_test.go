@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/misunders2d/agentnet/internal/envelope"
@@ -215,6 +217,33 @@ func TestProofQueueReachesLaterMessages(t *testing.T) {
 	w.bob.store.db.QueryRow(`SELECT count(*) FROM quarantine WHERE reason = ?`, reasonProof).Scan(&held)
 	if held != 50 {
 		t.Fatalf("%d unprovable messages still held, want 50", held)
+	}
+}
+
+// One page of the look asks the Hub about each device and person once. Fifty
+// rows of one departed guest asked the same fifty times, 24 s on a relay
+// 0.2 s away, while a new message waited behind them.
+func TestProofQueueAsksTheHubOncePerPage(t *testing.T) {
+	w, _, _ := setupProofQueue(t, proofPage)
+	asked := map[string]int{}
+	var mu sync.Mutex
+	next := w.bob.hub.http.Transport
+	w.bob.hub.http.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		mu.Lock()
+		asked[r.Method+" "+r.URL.Path]++
+		mu.Unlock()
+		return next.RoundTrip(r)
+	})
+	w.bob.retryProof(tctx(t))
+	mu.Lock()
+	defer mu.Unlock()
+	if len(asked) == 0 {
+		t.Fatal("the page asked the Hub nothing: this proves nothing")
+	}
+	for path, n := range asked {
+		if n > proofPage/5 { // once; again only when the answer is older than roundTripFresh
+			t.Errorf("%s asked %d times for one page", path, n)
+		}
 	}
 }
 

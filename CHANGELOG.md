@@ -16,6 +16,9 @@ This record starts with v0.8.1; earlier releases remain on the
   never use, and the app reread its chats dozens of times, gigabytes a minute.
   It now checks a message again only when something in its chat changed.
   A phone or laptop coming online set off the same work; it no longer does.
+- A message that opens a new topic between agents on different computers no
+  longer waits for old messages AgentNet can't use. It asked the server about
+  each of them one by one; one laptop showed such a message 45 seconds late.
 - An open but idle Pi or OMP window no longer keeps AgentNet busy. Its check
   for news counted as news itself, so it checked again about every second, and
   the app reread its chats each time.

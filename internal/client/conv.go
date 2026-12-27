@@ -1332,6 +1332,7 @@ func (a *Agent) releaseConv(ctx context.Context, feats []string) {
 // proof, continuing the look under way (heldLook), and reports whether more
 // follow. Messages still without proof stay held, in place.
 func (a *Agent) retryProof(ctx context.Context) (more bool) {
+	ctx = withRoundTrips(ctx) // rows of one sender ask the Hub the same thing once, not a row at a time
 	if err := a.recoverOrganizationGrantProof(); err != nil {
 		a.Logf("recovering organization grant proof: %v", err)
 		a.convWork.due(convRetryMore)

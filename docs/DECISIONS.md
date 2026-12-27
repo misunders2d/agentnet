@@ -1984,6 +1984,22 @@ The full run on c0739a12 was repeated unchanged for two causes outside AgentNet:
   it at the same place. The Linux app bundles WebKitGTK 2.50.4, which has no
   such code.
 
+## December 27, 2026 — held messages ask the relay once per page (v0.11.46)
+
+Found by sending a message between two laptops with the candidate installed. An
+agent's acceptance arrived a second before the invitation it answers, was held,
+and the message after it was held too. ThinkPad already held 50 messages that
+can never be admitted, 40 of them from one departed guest's phone. A look at
+held messages takes 50 at a time, oldest first, and asked the relay again for
+every row: 24 s, before the look even reached the new ones. The message showed
+26 to 47 s after it was sent (4 tries). Every version since the paged look
+could do this; it needs that many stuck rows.
+
+The look is now one action (`withRoundTrips`), so its rows share an answer for
+up to 5 s, as a send's checks do. The page takes 1 to 2.4 s, and the message
+showed after 11 to 26 s (4 tries). Every check still runs. What is left is the
+upkeep around the look, one page per round; that is the next step, not here.
+
 ## December 27, 2026 — the first second after opening on a Mac (v0.11.46)
 
 The candidate cc4d1db1 failed one Mac check: opening a chat took 1,157 ms, the
