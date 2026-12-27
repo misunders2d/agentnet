@@ -1436,7 +1436,7 @@ try {
   return match&&onScreen(b);
  });
  const initialControl=suite==='connectchoices'?()=>buttons().find(b=>label(b)==='Try again'&&b.closest('[role="alert"]')&&onScreen(b)):initialChat;
- await until(initialControl,'visible initial chat or retry control');await frame();await frame();assert(initialControl(),'initial chat control disappeared before input');reports.initialControl={visible:true,paintOpportunityFrames:2,readyAtMs:performance.now(),fonts:document.fonts.status};
+ await until(initialControl,'visible initial chat or retry control');{const ms=Number(new URLSearchParams(location.search).get('probeWait')||0);const t0=performance.now();let last=t0;const gaps=[];while(performance.now()-t0<ms){await new Promise(requestAnimationFrame);const n=performance.now();if(n-last>150)gaps.push(Math.round(last)+'+'+Math.round(n-last));last=n;}reports.probeGaps=gaps;}await frame();await frame();assert(initialControl(),'initial chat control disappeared before input');reports.initialControl={visible:true,paintOpportunityFrames:2,readyAtMs:performance.now(),fonts:document.fonts.status};
  if(suite==='messageactions'){
   const [older,newer]=messageBatch;
   const row=m=>root.querySelector('[data-mid="'+m.id+'"]');

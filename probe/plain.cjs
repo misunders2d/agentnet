@@ -12,8 +12,7 @@ const V={
  scroll:['main{height:600px;overflow:auto;scrollbar-width:thin}.r{padding:8px}','scroll'],
 };
 const run=async(name,type,opt)=>{
- const b=await type.launch({headless:true});
- for(let round=0;round<(+process.env.ROUNDS||4);round++)for(const [v,[css,mode]] of Object.entries(V)){
+ for(let round=0;round<(+process.env.ROUNDS||4);round++)for(const [v,[css,mode]] of Object.entries(V)){const b=await type.launch({headless:true});
   const c=await b.newContext({viewport:{width:1440,height:960},reducedMotion:opt}),p=await c.newPage();
   await p.goto('about:blank');
   await p.setContent(`<style>body{margin:0;font:16px sans-serif}${css}</style><main><h1>First</h1></main>`);
@@ -24,8 +23,7 @@ const run=async(name,type,opt)=>{
    return {max:Math.round(max),at:Math.round(at),drew:Math.round(drew)};
   },{rows:Array.from({length:60},(_,i)=>row(i,'x')).join(''),mode});
   console.log('PLAIN',name,opt,v,'round',round,'longest pause',r.max,'ms at',r.at,'ms; rows added at',r.drew);
-  await c.close();
+  await c.close();await b.close();
  }
- await b.close();
 };
 (async()=>{await run('webkit',webkit,'no-preference');})().catch(e=>{console.error(e);process.exit(1);});
