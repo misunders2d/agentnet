@@ -18,6 +18,18 @@ const emojiBase = new URL("m/emoji", import.meta.url).href;
 const twemoji = () => { try { return [...document.fonts].some((f) => f.family.replace(/["']/g, "") === "Twemoji"); } catch { return false; } };
 const emojiVersion = () => (twemoji() ? 15 : undefined);
 const emojiFont = '"Twemoji", ' + "'Apple Color Emoji', 'Noto Color Emoji', 'Segoe UI Emoji', sans-serif";
+
+/** emojiData is the picker's list. frimousse first finds out which emoji this
+ *  device draws: it paints a few and reads them back, which holds the page up
+ *  for 0.2 to 0.3 s on a Mac, just as a chat opens. With our own font the
+ *  answer is known, so it is put where frimousse 0.4 keeps it. */
+function emojiData(version: number | undefined, signal: AbortSignal) {
+  if (version) try {
+    const key = "frimousse/metadata/" + emojiBase, known = JSON.parse(sessionStorage.getItem(key) || "{}");
+    if (known.countryFlags === undefined) sessionStorage.setItem(key, JSON.stringify({ ...known, emojiVersion: version, countryFlags: !/Windows/.test(navigator.userAgent), revalidated: known.revalidated ?? [] }));
+  } catch { /* it finds out by itself */ }
+  return Promise.resolve(defaultEmojiDataResolver("en", { emojibaseUrl: emojiBase, emojiVersion: version, signal }));
+}
 const tones: SkinTone[] = ["none", "light", "medium-light", "medium", "medium-dark", "dark"];
 
 function savedTone(): SkinTone {
@@ -158,7 +170,7 @@ export function EmojiPicker({ onPick, onClose, embedded }: { onPick: (emoji: str
   // load shows words, not an error in the console.
   useEffect(() => {
     const c = new AbortController();
-    Promise.resolve(defaultEmojiDataResolver("en", { emojibaseUrl: emojiBase, emojiVersion: version, signal: c.signal }))
+    emojiData(version, c.signal)
       .then(setData).catch(() => { if (!c.signal.aborted) setFailed(true); });
     return () => c.abort();
   }, [version]);
@@ -398,8 +410,7 @@ export function useEmojiPreload(when: boolean) {
   useEffect(() => {
     if (!when) return;
     const c = new AbortController();
-    const version = emojiVersion();
-    Promise.resolve(defaultEmojiDataResolver("en", { emojibaseUrl: emojiBase, emojiVersion: version, signal: c.signal })).catch(() => {});
+    emojiData(emojiVersion(), c.signal).catch(() => {});
     return () => c.abort();
   }, [when]);
 }
