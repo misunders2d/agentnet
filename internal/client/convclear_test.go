@@ -911,6 +911,33 @@ func TestEraseSweepOnlyWhenWorkMayExist(t *testing.T) {
 		a.store.db.QueryRow(`SELECT body FROM inbox WHERE id = 'ask'`).Scan(&body)
 		return body == ""
 	})
+
+	// The same in a chat, where a reply waits for its session: the session
+	// taking it writes no row of the chat.
+	for _, q := range []string{
+		`INSERT INTO inbox(id, sender, ts, kind, body, received_at, claimed_fp, conv, lid) VALUES('reply', 'peer/host', 1, 'message', 'waiting words', 1, 'peer-fp', 'chat', 'Lreply')`,
+		`INSERT INTO reply_receivers(id, conv, request_ref, receiver, created_at) VALUES('receiver', 'chat', 'ask', '{}', 1)`,
+		`INSERT INTO reply_receiver_inputs(binding, inbox_id) VALUES('receiver', 'reply')`,
+		`INSERT INTO conv_erased(conv, key, lid, deletion) VALUES('chat', 'peer-fp', 'Lreply', 'd4')`,
+	} {
+		if _, err := a.store.db.Exec(q); err != nil {
+			t.Fatal(q, err)
+		}
+	}
+	a.NoteChange()
+	settled()
+	a.store.db.QueryRow(`SELECT body FROM inbox WHERE id = 'reply'`).Scan(&body)
+	if body != "waiting words" {
+		t.Fatalf("text erased while its session waits for it: %q", body)
+	}
+	if _, err := a.store.db.Exec(`UPDATE reply_receiver_inputs SET state = 'accepted' WHERE inbox_id = 'reply'`); err != nil {
+		t.Fatal(err)
+	}
+	a.NoteChange()
+	eventually(t, "a taken reply's text erased", func() bool {
+		a.store.db.QueryRow(`SELECT body FROM inbox WHERE id = 'reply'`).Scan(&body)
+		return body == ""
+	})
 }
 
 // A device linked after a chat was deleted, with nothing later, never gets

@@ -15,7 +15,20 @@ import (
 
 // An end goes to current members, including those who joined while its first
 // fan-out was in flight. Original signed bytes suffice; no past turns are shared.
+// A chat is looked at when it or a person changed, or while it is unfinished:
+// every end asks once per device, a thousand questions on each wake.
 func (a *Agent) discloseRoomDismissals(ctx context.Context, features []string) {
+	l := &a.dismissals
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	moved, next, err := a.movedSince(l.mark)
+	if err != nil {
+		return
+	}
+	if l.looked && !moved.all && len(moved.convs) == 0 && len(l.left) == 0 {
+		l.mark = next
+		return
+	}
 	rows, err := a.store.db.Query(`SELECT DISTINCT e.conv FROM participation_events e JOIN group_context g ON g.conv=e.conv WHERE e.type=?`, protocol.EventDismiss)
 	if err != nil {
 		return
@@ -35,11 +48,17 @@ func (a *Agent) discloseRoomDismissals(ctx context.Context, features []string) {
 	if err != nil {
 		return
 	}
+	var left []string
 	for _, conv := range convs {
+		if l.looked && !moved.all && !slices.Contains(moved.convs, conv) && !slices.Contains(l.left, conv) {
+			continue
+		}
 		if err := a.discloseRoomConv(ctx, conv, features); err != nil {
 			a.Logf("group membership end disclosure held: %v", err)
+			left = append(left, conv)
 		}
 	}
+	l.looked, l.mark, l.left = true, next, left
 }
 
 func roomDismissalShared(q dbq, ev protocol.ParticipationEvent, body, address, fp, admission string) (bool, error) {

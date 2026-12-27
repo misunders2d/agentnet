@@ -113,8 +113,24 @@ const plainReadsPending = `SELECT r.conv,r.fingerprint,r.lid,'',0,'',1 FROM read
 
 // syncReadMarks copies every mark some own device lacks, on the background
 // lane. Marks just made here go ahead of it (syncFreshReadMarks).
+//
+// Finding none reads every mark once per device, 20 MB with a long history:
+// it is not asked again until a mark, a copy or a device changed.
 func (a *Agent) syncReadMarks() (more bool, err error) {
-	_, more, err = a.sealReadMarks(nil)
+	l := &a.readMarksLook
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	moved, next, err := a.movedSince(l.mark)
+	if err != nil {
+		return false, err
+	}
+	l.mark = next
+	if l.clean && !moved.any {
+		return false, nil
+	}
+	l.clean = false
+	n, more, err := a.sealReadMarks(nil)
+	l.clean = err == nil && !more && n == 0
 	return more, err
 }
 

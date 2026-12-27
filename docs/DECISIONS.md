@@ -1988,7 +1988,7 @@ The full run on c0739a12 was repeated unchanged for two causes outside AgentNet:
 
 The idle check failed on ThinkPad with the candidate installed: 16 MB/s over ten
 minutes, the limit is 1 MiB/s. Its store is 690 MB. Recording each statement's
-reads showed three causes, all ours:
+reads showed four causes, all ours:
 
 - **Every connection to the relay marked every group chat changed.** The relay
   tells all group heads again, and `NoteGroupHead` rewrote each one unchanged.
@@ -2000,19 +2000,29 @@ reads showed three causes, all ours:
   without a signal; nothing else reads it.
 - **SQLite kept 2 MiB of pages**, its default, so passes over the same indexes
   reread them each time. Both connections now keep up to 32 MiB.
+- **Four checks searched the whole history on every wake**, though nothing they
+  read had been written: text left of deleted turns, read marks not yet copied,
+  agents' removals not yet told to a member, and "is this chat deleted" for the
+  chat list. With the first three causes fixed, six ordinary wakes in ten
+  minutes (devices connecting, one assistant started and ended) still failed the
+  check: 3.9 MB/s on ThinkPad, 1.2 MB/s on Zenbook. `view_dirty` already names
+  every write, so each check now keeps where it last looked and reads only what
+  moved (`settledlook.go`); one that failed or left work looks again regardless.
+  A reply taken by its session moves no such mark; the erase check compares
+  those itself.
 
 Measured on that laptop, before and after: one wake with nothing new 440 to
-525 MB, now 130 to 150 MB; the regular check 40 MB, now 8 MB; the first
-minutes after a start about 15 GB, now 2.4 GB. The process holds about 220 MB of
-memory at rest.
+525 MB, now 47 to 53 MB; an assistant started and ended 460 MB with the first
+three fixed, now 121 MB; the regular check 40 MB, now 8 MB; the first minutes
+after a start about 15 GB, now 2.4 GB. The process holds about 220 MB of memory
+at rest.
 
 **Not fixed here (MEL-968).** Real traffic between agents still costs much more.
 One question and its answer in the busiest chat made about 60 changes, and each
-woke every pass: 5.9 GB read and one core busy for 30 s. The largest readers were
-the check for text of deleted turns (2.1 GB, 61 times), the chat list's "is this
-chat deleted" (0.7 GB), the look for moved messages an invitation has not
-disclosed (0.7 GB, twice) and the unread count and open chat (0.8 GB). The first
-repeat of the ten-minute check ran into such a conversation and measured 41 MB/s
+woke every pass: about 5 GB read and one core busy for 30 s, little less than
+before. The largest readers are the look for moved messages an invitation has not
+disclosed (1.4 GB, 4 times), the unread count and open chat (0.9 GB) and the
+check for copies of deleted turns (0.6 GB, 52 times). The first repeat of the ten-minute check ran into such a conversation and measured 41 MB/s
 on ThinkPad and 14 MB/s on Zenbook. That is use, not idling; the check is
 repeated in a window without messages, and says so.
 

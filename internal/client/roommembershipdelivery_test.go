@@ -127,6 +127,24 @@ func TestRoomDismissalReachesLateJoiner(t *testing.T) {
 	if before != 1 || after != before {
 		t.Fatalf("end copies before/after retry: %d/%d", before, after)
 	}
+	// The upkeep looks at a chat again only once something of it changed, and
+	// a chat it could not finish until it could.
+	settle := func(when string, want int) {
+		t.Helper()
+		w.alice.discloseRoomDismissals(tctx(t), features)
+		w.alice.discloseRoomDismissals(tctx(t), features)
+		if m, _, err := w.alice.movedSince(w.alice.dismissals.mark); err != nil || m.any || len(w.alice.dismissals.left) != 0 {
+			t.Fatalf("%s: the upkeep does not settle: %+v %v %v", when, m, w.alice.dismissals.left, err)
+		}
+		if count(&after); after != want {
+			t.Fatalf("%s: %d end copies, want %d", when, after, want)
+		}
+	}
+	settle("nothing changed", 1)
+	if _, err = w.alice.store.db.Exec(`DELETE FROM outbox WHERE conv=? AND pid=? AND sub=? AND recipient=?`, conv, visitor.PID, envelope.SubEvent, dave.Address); err != nil {
+		t.Fatal(err)
+	}
+	settle("the copy is gone", 1)
 	turn, err := dave.SendConv(tctx(t), conv, ConvOutgoing{Body: "AFTER_COUNTED_LATE_REMOVAL"})
 	if err != nil {
 		t.Fatal(err)

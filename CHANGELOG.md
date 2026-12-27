@@ -18,7 +18,9 @@ This record starts with v0.8.1; earlier releases remain on the
   A phone or laptop coming online set off the same work; it no longer does.
 - With a long message history, AgentNet reads far less from disk: it keeps what
   it just read in memory (up to 32 MB for each of its two readers) instead of
-  reading it again. On one laptop each check now reads about a third as much.
+  reading it again. Four of its checks also searched the whole history each time
+  anything happened, such as a phone connecting; now each looks only at chats
+  that changed. On one laptop a check now reads about a tenth as much.
 - Reconnecting no longer marks every group chat as changed, which had old
   messages of all of them checked again.
 - A message that opens a new topic between agents on different computers no

@@ -124,6 +124,9 @@ type Agent struct {
 	relay             relayCache                 // relay features and own publications while the stream is open (profilecache.go)
 	session           string                     // this run's session id (Run); "" outside Run
 	convWork          convWork                   // conversation upkeep due on the next sync (conv.go)
+	readMarksLook     settledLook                // settledlook.go
+	dismissals        dismissalLook              // settledlook.go
+	deletedChats      deletedLook                // settledlook.go
 	capsPub           capsPublisher              // this run's capability records (conv.go)
 	agentSweep        agentSweep                 // the worker's look at requests to its agent (agentjob.go)
 	alertWake         chan struct{}              // wakes the desktop alert loop (alerts.go)

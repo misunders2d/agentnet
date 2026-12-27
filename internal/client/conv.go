@@ -453,7 +453,7 @@ func (a *Agent) conversationsIn(only ...string) ([]ConversationInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	selfFP := a.Self().Fingerprint()
+	deleted := a.convsDeleted()
 	gone, err := a.store.deletedAccounts()
 	if err != nil {
 		return nil, err
@@ -465,7 +465,7 @@ func (a *Agent) conversationsIn(only ...string) ([]ConversationInfo, error) {
 		}
 	}
 	for i := range out {
-		out[i].Deleted = a.store.convDeleted(out[i].ID, selfFP)
+		out[i].Deleted = deleted(out[i].ID)
 		person := out[i].Peer.Person
 		if to := aliases[person]; to != "" {
 			person = to

@@ -913,9 +913,15 @@ func (a *Agent) eraseLoop(ctx context.Context) {
 	}
 }
 
-// eraseMark is the erased turns last looked at. conv_erased only grows, so
-// its count and newest row tell whether a turn was erased since.
-type eraseMark struct{ erased, erasedMax int64 }
+// eraseMark is what the last look saw. conv_erased only grows, so its count
+// and newest row tell whether a turn was erased since. moved is the newest
+// write to a chat or thread it knew, and waiting the messages held for a reply
+// session, whose release moves no such mark.
+type eraseMark struct {
+	erased, erasedMax int64
+	waiting           string
+	moved             int64
+}
 
 // eraseDue reports whether a sweep has work: when held, a turn was erased
 // since last, an erased turn's text is here that no work needs, or a read
@@ -925,13 +931,36 @@ func (a *Agent) eraseDue(last eraseMark, held bool) (eraseMark, bool) {
 	if err := a.store.db.QueryRow(`SELECT count(*), coalesce(max(rowid), 0) FROM conv_erased`).Scan(&cur.erased, &cur.erasedMax); err != nil {
 		return last, true
 	}
-	if held || cur != last {
+	if err := a.store.db.QueryRow(`SELECT coalesce(group_concat(inbox_id), '') FROM (SELECT inbox_id FROM reply_receiver_inputs WHERE state = 'pending' ORDER BY inbox_id)`).Scan(&cur.waiting); err != nil {
+		return last, true
+	}
+	moved, next, err := a.movedSince(last.moved)
+	if err != nil {
+		return last, true
+	}
+	cur.moved = next
+	if held || cur.erased != last.erased || cur.erasedMax != last.erasedMax {
 		return cur, true
 	}
 	if cur.erased == 0 {
 		return cur, false
 	}
-	left, err := erasedTextHere(a.store.db, a.Self().Fingerprint())
+	selfFP := a.Self().Fingerprint()
+	var left bool
+	if moved.all || cur.waiting != last.waiting {
+		left, err = erasedTextHere(a.store.db, selfFP)
+	} else {
+		// Text comes back or is let go only by a write to its own row.
+		if moved.threads {
+			moved.convs = append(moved.convs, "")
+		}
+		if len(moved.convs) > 0 {
+			left, err = erasedTurnText(a.store.db, selfFP, moved.convs)
+		}
+		if err == nil && !left && moved.copies {
+			left, err = erasedCopyText(a.store.db)
+		}
+	}
 	return cur, err != nil || left
 }
 
@@ -942,16 +971,35 @@ func (a *Agent) eraseDue(last eraseMark, held bool) (eraseMark, bool) {
 // erasedIn and erasedOut: without a conversation by id, any other by
 // conversation and logical id.
 func erasedTextHere(q querier, selfFP string) (bool, error) {
+	if left, err := erasedTurnText(q, selfFP, nil); err != nil || left {
+		return left, err
+	}
+	return erasedCopyText(q)
+}
+
+// erasedTurnText is erasedTextHere for the turns themselves: of convs (""
+// names the device threads), nil for every conversation.
+func erasedTurnText(q querier, selfFP string, convs []string) (bool, error) {
+	within, args := "", []any{selfFP}
+	if convs != nil {
+		within, args = ` AND e.conv IN (SELECT value FROM json_each(?2))`, append(args, jsonList(convs))
+	}
 	var left bool
 	err := q.QueryRow(`SELECT EXISTS (SELECT 1 FROM conv_erased e CROSS JOIN inbox i ON i.id = e.lid AND i.conv IS NULL
-		  WHERE e.conv = '' AND i.local = 0 AND coalesce(i.sub, '') IN `+erasableSubs+` AND i.body <> '' AND coalesce(i.verified_by, i.claimed_fp, '') = e.key AND NOT `+retainedIn+`)
+		  WHERE e.conv = ''`+within+` AND i.local = 0 AND coalesce(i.sub, '') IN `+erasableSubs+` AND i.body <> '' AND coalesce(i.verified_by, i.claimed_fp, '') = e.key AND NOT `+retainedIn+`)
 		OR EXISTS (SELECT 1 FROM conv_erased e CROSS JOIN inbox i ON i.conv = e.conv AND i.lid = e.lid
-		  WHERE i.local = 0 AND coalesce(i.sub, '') IN `+erasableSubs+` AND i.body <> '' AND coalesce(i.verified_by, i.claimed_fp, '') = e.key AND NOT `+retainedIn+`)
-		OR EXISTS (SELECT 1 FROM conv_erased e CROSS JOIN outbox o ON o.id = e.lid AND o.conv IS NULL WHERE e.conv = '' AND e.key = ?1 AND (`+erasedSentText+`))
-		OR EXISTS (SELECT 1 FROM conv_erased e CROSS JOIN outbox o ON o.conv = e.conv AND o.lid = e.lid WHERE e.key = ?1 AND (`+erasedSentText+`))
-		OR EXISTS (SELECT 1 FROM outbox o WHERE o.sub = 'history' AND o.body <> '' AND NOT `+retainedOut+` AND o.conv IN (SELECT conv FROM conv_erased)
-		  AND EXISTS (SELECT 1 FROM conv_erased e WHERE e.conv = o.conv AND e.key = json_extract(o.body, '$.from_key') AND e.lid = json_extract(o.body, '$.lid')))`,
-		selfFP).Scan(&left)
+		  WHERE i.local = 0`+within+` AND coalesce(i.sub, '') IN `+erasableSubs+` AND i.body <> '' AND coalesce(i.verified_by, i.claimed_fp, '') = e.key AND NOT `+retainedIn+`)
+		OR EXISTS (SELECT 1 FROM conv_erased e CROSS JOIN outbox o ON o.id = e.lid AND o.conv IS NULL WHERE e.conv = ''`+within+` AND e.key = ?1 AND (`+erasedSentText+`))
+		OR EXISTS (SELECT 1 FROM conv_erased e CROSS JOIN outbox o ON o.conv = e.conv AND o.lid = e.lid WHERE e.key = ?1`+within+` AND (`+erasedSentText+`))`,
+		args...).Scan(&left)
+	return left, err
+}
+
+// erasedCopyText is erasedTextHere for the history copies this device sent.
+func erasedCopyText(q querier) (bool, error) {
+	var left bool
+	err := q.QueryRow(`SELECT EXISTS (SELECT 1 FROM outbox o WHERE o.sub = 'history' AND o.body <> '' AND NOT ` + retainedOut + ` AND o.conv IN (SELECT conv FROM conv_erased)
+		  AND EXISTS (SELECT 1 FROM conv_erased e WHERE e.conv = o.conv AND e.key = json_extract(o.body, '$.from_key') AND e.lid = json_extract(o.body, '$.lid')))`).Scan(&left)
 	return left, err
 }
 
@@ -1057,15 +1105,19 @@ func (s *store) withoutErased(peer, selfFP string, links []link) ([]link, error)
 // left to show: it is then left out of conversation lists until a later
 // turn arrives.
 func (s *store) convDeleted(conv, selfFP string) bool {
+	gone, _ := s.convGone(conv, selfFP)
+	return gone
+}
+
+func (s *store) convGone(conv, selfFP string) (bool, error) {
 	var deleted, visible bool
-	s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM conv_erased WHERE conv = ?)`, conv).Scan(&deleted)
-	if !deleted {
-		return false
+	if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM conv_erased WHERE conv = ?)`, conv).Scan(&deleted); err != nil || !deleted {
+		return false, err
 	}
 	// The first turn left answers it: a long chat's other turns are not read.
-	s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM inbox i WHERE i.conv = ? AND i.local = 0 AND i.ref_id IS NULL AND coalesce(i.sub, '') IN `+erasableSubs+` AND NOT `+erasedIn+`)
+	err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM inbox i WHERE i.conv = ? AND i.local = 0 AND i.ref_id IS NULL AND coalesce(i.sub, '') IN `+erasableSubs+` AND NOT `+erasedIn+`)
 		OR EXISTS(SELECT 1 FROM outbox o WHERE o.conv = ? AND o.ref_id IS NULL AND coalesce(o.sub, '') IN `+erasableSubs+` AND NOT `+erasedOut+`)`, conv, conv, selfFP).Scan(&visible)
-	return !visible
+	return !visible, err
 }
 
 // DeviceChatNote is what a device topic or chat deletion says (ui

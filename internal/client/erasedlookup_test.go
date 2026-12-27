@@ -54,8 +54,16 @@ func TestEraseChecksSearchIndexes(t *testing.T) {
 		t.Fatal("inbox_conv_lid and outbox_history_conv must be an appended schema step")
 	}
 	r := &planRecorder{db: s.db.DB}
+	erasedTurnText(r, "me", []string{"", "c1"}) // a wake that names its chats
 	erasedTextHere(r, "me")
-	plan := queryPlan(t, s.db.DB, r.seen[0])
+	var plans []string
+	for _, q := range r.seen {
+		plans = append(plans, queryPlan(t, s.db.DB, q))
+	}
+	if len(plans) != 3 {
+		t.Fatalf("looked %d times, want the chats named, every turn and every copy", len(plans))
+	}
+	plan := strings.Join(plans, "\n")
 	for _, want := range []string{"SEARCH i USING INDEX inbox_conv_lid (conv=? AND lid=?)", "SEARCH o USING INDEX outbox_history_conv (conv=?)"} {
 		if !strings.Contains(plan, want) {
 			t.Errorf("erasedTextHere does not %s:\n%s", want, plan)
