@@ -1751,16 +1751,29 @@ try {
  assert(jumpButton.isConnected&&jumpButton.hidden&&!jumpButton.getClientRects().length,'jump button removed or still visible at the bottom');
  assert(reports.returnToLatestMs<1100,'return to latest took '+reports.returnToLatestMs+'ms');
  // Only the faces some screens around the view are drawn: each message in view
- // still has its own, wherever the reader goes, at the first frame there.
- const faceless=()=>{const kids=[...rowGrid.children],hasRoom=kids[0]?.getAttribute('aria-hidden')==='true',room=hasRoom?Number(/span (\d+)/.exec(kids[0].style.gridRow)?.[1]||0):0;
-  const drawn=kids.filter(k=>k.dataset.part==='message-run'),spans=drawn.map(k=>k.style.gridRow.split('/').map(Number)),box=scroller.getBoundingClientRect(),byID=new Map(view.messages.map(m=>[m.id,m]));let inView=0;
-  const without=kids.slice(hasRoom?1:0,kids.length-drawn.length).flatMap((row,i)=>{const own=row.querySelector(':scope > [data-part="message"]'),r=own?.getBoundingClientRect();
-   if(!r||r.bottom<=box.top+1||r.top>=box.bottom-1||innerWidth<1024&&byID.get(own.dataset.mid)?.dir==='out')return [];
-   inView++;const line=room+i+1;return spans.some(([from,to])=>from<=line&&line<to)?[]:[own.dataset.mid];});
+ // still has its own sender's, wherever the reader goes, at the first frame there.
+ const looks=new Map(),dirOf=new Map(view.messages.map(m=>[m.id,m.dir]));
+ const faceless=(placed)=>{const kids=[...rowGrid.children],hasRoom=kids[0]?.getAttribute('aria-hidden')==='true',room=hasRoom?Number(/span (\d+)/.exec(kids[0].style.gridRow)?.[1]||0):0;
+  const drawn=kids.filter(k=>k.dataset.part==='message-run'),spans=drawn.map(k=>[...k.style.gridRow.split('/').map(Number),k]),box=scroller.getBoundingClientRect();let inView=0;
+  // Rows are in order: measure only those in view.
+  const rows=kids.slice(hasRoom?1:0,kids.length-drawn.length),first=y=>{let a=0,b=rows.length;while(a<b){const mid=(a+b)>>1;if(rows[mid].getBoundingClientRect().bottom<y)a=mid+1;else b=mid;}return a;},start=first(box.top);
+  const without=rows.slice(start,first(box.bottom)+1).flatMap((row,i)=>{const own=row.querySelector(':scope > [data-part="message"]'),r=own?.getBoundingClientRect(),dir=dirOf.get(own?.dataset.mid);
+   if(!r||r.bottom<=box.top+1||r.top>=box.bottom-1||innerWidth<1024&&dir==='out')return [];
+   inView++;const line=room+start+i+1,run=spans.find(([from,to])=>from<=line&&line<to)?.[2];if(!run)return [own.dataset.mid];
+   const face=run.querySelector('[data-part="message-face"]').innerHTML;if(!looks.has(dir))looks.set(dir,face);
+   assert(looks.get(dir)===face,'a message stands beside another sender\'s face');
+   // It stops at the last bubble, above reactions and the delivery line.
+   if(placed){const tail=row.querySelector('[data-part="message-tail"]'),end=run.firstElementChild.getBoundingClientRect().bottom,wanted=row.getBoundingClientRect().bottom-(tail?.getBoundingClientRect().height||0);assert(Math.abs(end-wanted)<2,'a face reaches '+(end-wanted)+'px past its last bubble');}
+   return [];});
   return {without,inView,drawn:drawn.length};};
- reports.faces=[];const place=scroller.scrollTop;for(const part of [.5,.1,0,.03,.8,1]){scroller.scrollTop=(scroller.scrollHeight-scroller.clientHeight)*part;await frame();await frame();
-  const seen=faceless();reports.faces.push([part,seen.inView,seen.drawn]);assert(seen.inView>0&&!seen.without.length,'at '+part+' of a long chat '+seen.without.length+' of '+seen.inView+' messages in view have no face');
-  assert(seen.drawn<=400,'a long chat draws '+seen.drawn+' faces');}
+ const facesAt=(where,placed)=>{const seen=faceless(placed);reports.faces.push([where,seen.inView,seen.drawn]);
+  assert(seen.inView>0&&!seen.without.length,'at '+where+' of a long chat '+seen.without.length+' of '+seen.inView+' messages in view have no face');
+  assert(seen.drawn<=400,'a long chat draws '+seen.drawn+' faces');};
+ reports.faces=[];const place=scroller.scrollTop;for(const part of [.5,.1,0,.03,.8,1]){scroller.scrollTop=(scroller.scrollHeight-scroller.clientHeight)*part;await frame();facesAt(part);await frame();facesAt(part,true);}
+ assert(innerWidth<1024||looks.size===2&&looks.get('in')!==looks.get('out'),'both senders have the same face');
+ // A window made taller shows more messages without any scroll.
+ scroller.style.height='60px';await frame();await frame();scroller.scrollTop=(scroller.scrollHeight-60)*.5;await frame();await frame();const heldTop=scroller.scrollTop;
+ scroller.style.height='';await frame();await frame();assert(Math.abs(scroller.scrollTop-heldTop)<2,'the taller window scrolled');facesAt('taller',true);
  scroller.scrollTop=place;await frame();await frame();
  if(above)above.style.minHeight='400px';await frame();await frame();reports.bottomResizeGap=Math.abs(scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop);assert(reports.bottomResizeGap<2,'late height change lost bottom pin');
  // Reopen resets the local window. An exact notification expands before
