@@ -15,8 +15,9 @@ tests first, catch ALL the bugs and not one by one wasting days of time on CI
 runs"). Before anything goes to GitHub's checks:
 1. The whole suite, the rendered checks in all three browser engines, the ten
    times larger history and the skins gate run on the Zenbook, or on Colab for
-   Linux. Windows runs in a virtual machine on the Zenbook. A Mac exists only
-   on GitHub.
+   Linux. `scripts/check-changed.sh origin/main` passes too: GitHub asks it of
+   every pull request, the whole suite does not. Windows runs in a virtual
+   machine on the Zenbook. A Mac exists only on GitHub.
 2. The app built from that commit runs on both of Sergey's laptops, installed
    the way "The candidate" step 5 says, and passes the checks named there.
 3. Every run goes to its end. Collect all failures, fix them together, and

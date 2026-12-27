@@ -116,6 +116,20 @@ func (a *Agent) convsDeleted() func(conv string) bool {
 	}
 }
 
+// setHeldLook keeps l as the look under way. The caller holds a.convWork.mu.
+func (a *Agent) setHeldLook(l heldLook) {
+	if l == a.convWork.look {
+		return
+	}
+	a.convWork.look = l
+	raw, _ := json.Marshal(l)
+	// Not setConfig: only this pass reads its place, and telling every other
+	// pass of a change made each look at held messages run them all again.
+	if _, err := a.store.db.Exec(`INSERT INTO config(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v`, heldLookKey, string(raw)); err != nil {
+		a.Logf("keeping the place of the look at held messages: %v", err)
+	}
+}
+
 func jsonList(v []string) string {
 	raw, _ := json.Marshal(v)
 	return string(raw)

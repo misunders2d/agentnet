@@ -2022,9 +2022,10 @@ One question and its answer in the busiest chat made about 60 changes, and each
 woke every pass: about 5 GB read and one core busy for 30 s, little less than
 before. The largest readers are the look for moved messages an invitation has not
 disclosed (1.4 GB, 4 times), the unread count and open chat (0.9 GB) and the
-check for copies of deleted turns (0.6 GB, 52 times). The first repeat of the ten-minute check ran into such a conversation and measured 41 MB/s
-on ThinkPad and 14 MB/s on Zenbook. That is use, not idling; the check is
-repeated in a window without messages, and says so.
+check for copies of deleted turns (0.6 GB, 52 times). The first repeat of the
+ten-minute check ran into such a conversation and measured 41 MB/s on ThinkPad
+and 14 MB/s on Zenbook. That is use, not idling; the check is repeated in a
+window without messages, and says so.
 
 ## December 27, 2026 — held messages ask the relay once per page (v0.11.46)
 

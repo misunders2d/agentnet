@@ -111,20 +111,6 @@ func (a *Agent) heldLookNow() heldLook {
 	return w.look
 }
 
-// setHeldLook keeps l as the look under way. The caller holds a.convWork.mu.
-func (a *Agent) setHeldLook(l heldLook) {
-	if l == a.convWork.look {
-		return
-	}
-	a.convWork.look = l
-	raw, _ := json.Marshal(l)
-	// Not setConfig: only this pass reads its place, and telling every other
-	// pass of a change made each look at held messages run them all again.
-	if _, err := a.store.db.Exec(`INSERT INTO config(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v`, heldLookKey, string(raw)); err != nil {
-		a.Logf("keeping the place of the look at held messages: %v", err)
-	}
-}
-
 // heldEvidence notes new evidence for held messages: a look under way is
 // followed by another full one; with none under way the next starts at the
 // first row anyway.
