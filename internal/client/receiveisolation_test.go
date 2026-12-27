@@ -526,25 +526,6 @@ func TestDaemonSelfWakeStartsNoHeldLook(t *testing.T) {
 	defer cli.Close()
 	cli.store.onJobReady()
 	eventually(t, "another process's wake", func() bool { return a.convWork.bits.Load()&convRetry != 0 })
-	// Every assistant's hook wakes the daemon. One that stored nothing a proof
-	// reads looks at the held messages again, and leaves deferred history alone.
-	eventually(t, "the wake served", func() bool { return a.convWork.bits.Load()&convPublish != 0 })
-	wake := func(what, write string) uint32 {
-		t.Helper()
-		a.convWork.take()
-		if _, err := cli.store.db.Exec(write); err != nil {
-			t.Fatal(err)
-		}
-		cli.store.onJobReady()
-		eventually(t, what, func() bool { return a.convWork.bits.Load()&convPublish != 0 })
-		return a.convWork.take()
-	}
-	if work := wake("a wake that stored nothing of a chat", `INSERT INTO approvals(address,added_at) VALUES('someone/else',1)`); work&convRetry != 0 || work&convRetryHeld == 0 {
-		t.Fatalf("a wake without evidence restarted deferred history: %b", work)
-	}
-	if work := wake("a wake that stored evidence", `INSERT INTO group_known_heads(conv,bootstrap,seq,hash) VALUES('some-chat','b',1,'x')`); work&convRetry == 0 {
-		t.Fatalf("a wake with evidence did not restart deferred history: %b", work)
-	}
 }
 
 // FLOOD-6: a conversation history copy never goes back to the own device

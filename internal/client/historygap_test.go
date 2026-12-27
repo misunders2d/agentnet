@@ -80,3 +80,40 @@ func TestHistoryCatchupGapWaitsForItsChat(t *testing.T) {
 		t.Fatalf("a gap stood through a person's change: %v", err)
 	}
 }
+
+// A connecting device or a session's hook asks for a new sweep each time; one
+// starts only when something a proof reads was stored, or after an hour.
+func TestDeferredHistoryRestartNeedsEvidence(t *testing.T) {
+	w := newWorld(t, "")
+	a := w.alice
+	exec := func(q string) {
+		t.Helper()
+		if _, err := a.store.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now()
+	if !a.historyEvidence(now) || !a.historyEvidence(now) {
+		t.Fatal("without a stream every restart happens, as before")
+	}
+	a.kickMu.Lock()
+	a.kick = func() {}
+	a.kickMu.Unlock()
+	a.convWork.sweepRestarted = now
+	exec(`INSERT INTO group_known_heads(conv,bootstrap,seq,hash) VALUES('some-chat','b',1,'h')`)
+	if !a.historyEvidence(now) {
+		t.Fatal("a changed chat is evidence")
+	}
+	exec(`INSERT INTO approvals(address,added_at) VALUES('someone/else',1)`)
+	exec(`INSERT INTO history_deferred(recipient_fp,dir,id) VALUES('f','in','i')`)
+	if a.historyEvidence(now.Add(59 * time.Minute)) {
+		t.Fatal("copying's own progress restarted it")
+	}
+	if !a.historyEvidence(now.Add(time.Hour)) {
+		t.Fatal("a failed copy would wait for ever")
+	}
+	exec(`INSERT INTO person_devices(address,person,fingerprint,added) VALUES('someone/new','p','f',1)`)
+	if !a.historyEvidence(now) {
+		t.Fatal("a changed person is evidence")
+	}
+}

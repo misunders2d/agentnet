@@ -1969,6 +1969,12 @@ chats whose proof can never come (40 s, 0.9 GB). A held message is now written
 only when something about it changed, and a deferred one is checked again only
 when its chat or a person's record did (`internal/client/historygap.go`).
 
+Every device that comes online started the same work, through the relay's member
+list. The sweep of deferred messages now starts only when a chat, a person or a
+device changed since the last one, or after an hour, and the check for
+organization shares to pass on reads only chats that changed since it last
+looked (`organizationgrants.go`; it read 390 MB each time).
+
 The full run on c0739a12 was repeated unchanged for two causes outside AgentNet:
 - Two Mac jobs never got a machine ("not acquired by Runner", no steps ran).
 - One Linux job lost its WebKit page while a phone-width page slid in. That is

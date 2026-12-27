@@ -1,6 +1,9 @@
 package client
 
-import "slices"
+import (
+	"slices"
+	"time"
+)
 
 // historyGap is a proof gap as last found: the ref's chat, and view_dirty's
 // mark from before the check. Whatever the check reads (the chat's own rows,
@@ -45,17 +48,25 @@ func (a *Agent) historyGapStands(fp, ref string) (bool, error) {
 	return err == nil && !moved, err
 }
 
-// storedEvidence reports whether a chat, a person or a device changed since it
-// was last asked: what deferred own-device history can wait for (historyGap).
-// History copying's own progress and state no proof reads ("h", "vh", "v*": an
-// assistant's session, a mute) is none.
-func (w *convWork) storedEvidence(a *Agent) bool {
+// evidenceFreeSweep is how often a deferred sweep restarts with nothing new
+// stored: a copy whose carrier failed or expired is queued again by a restart.
+const evidenceFreeSweep = time.Hour
+
+// historyEvidence reports whether a deferred sweep could end otherwise than the
+// last one: a chat, a person or a device changed since this was last asked
+// (what a gap's check reads), or an hour passed. Every device that connects and
+// every assistant's session asks; most of them stored nothing. Copying's own
+// progress and state no proof reads ("h", "vh", "v*": a session, a mute) is no
+// evidence.
+func (a *Agent) historyEvidence(now time.Time) bool {
+	w := &a.convWork
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	keys, next, err := a.ViewDirtySince(w.evidenceMark)
-	if err != nil {
+	if err != nil || !a.pacedSync() {
 		return true
 	}
 	w.evidenceMark = next
-	return slices.ContainsFunc(keys, func(k string) bool { return k != "h" && k != "vh" && k != "v*" })
+	return now.Sub(w.sweepRestarted) >= evidenceFreeSweep ||
+		slices.ContainsFunc(keys, func(k string) bool { return k != "h" && k != "vh" && k != "v*" })
 }

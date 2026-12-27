@@ -65,7 +65,8 @@ type historyCatchupWork struct {
 	// fingerprint, then "dir/id". A restarted sweep passes over one until its
 	// chat or a person's record changes (historyGap).
 	historyGaps   map[string]map[string]historyGap
-	evidenceMark  int64 // view_dirty's mark at the last wake from another process (storedEvidence)
+	evidenceMark  int64 // view_dirty's mark when evidence was last asked for (historyEvidence)
+	grants        grantLook
 	historySeeds  atomic.Int64
 	historyChecks atomic.Int64
 }

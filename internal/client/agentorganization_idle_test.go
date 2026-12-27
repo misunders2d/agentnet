@@ -3,6 +3,7 @@ package client
 import (
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
 )
@@ -58,4 +59,56 @@ func TestOrganizationGrantRetrySkipsFullyDisclosedHistory(t *testing.T) {
 	if afterBytes-bytes > 256*1024 {
 		t.Fatal("settled checks read retained history")
 	}
+}
+
+// A later look reads only the chats that changed, and keeps what the others
+// had: with nothing changed it asks the store for no chat's history.
+func TestOrganizationGrantLookReadsOnlyChangedChats(t *testing.T) {
+	w := newWorld(t, "")
+	a := w.alice
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := a.store.db.Exec(query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	move := `{"moves":[{"lid":"selected","author":"peer"}]}`
+	invite := func(conv string) {
+		exec(`INSERT INTO participation_events(hash,conv,pid,type,author,event,received_at) VALUES('invite-'||?1,?1,'pid-'||?1,'invite',?2,json_object('author',json_object('address',?3),'group',json('{}'),'grant',json('[{"lid":"selected","fingerprint":"peer"}]')),1)`,
+			conv, a.Self().Fingerprint(), a.Address)
+	}
+	moved := func(conv string) {
+		exec(`INSERT INTO inbox(id,sender,ts,kind,body,received_at,state,conv,acked,origin,pid,topic_event) VALUES('m-'||?1,'syn/peer',1,'message','x',1,'received',?1,1,'agent:organization','pid-'||?1,?2)`, conv, move)
+	}
+	look := func(want ...string) {
+		t.Helper()
+		subjects, err := a.organizationGrantSubjects()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, s := range subjects {
+			got = append(got, s.conv)
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			t.Fatalf("chats with an undisclosed move: %v, want %v", got, want)
+		}
+	}
+	invite("one")
+	invite("two")
+	moved("one")
+	look("one")
+	look("one") // still undisclosed: kept without a read
+	moved("two")
+	look("one", "two")
+	exec(`INSERT INTO participation_events(hash,conv,pid,type,author,event,received_at,prev) VALUES('share','one','pid-one','share','fp','{"grant":[{"lid":"selected","fingerprint":"peer"}]}',1,'invite-one')`)
+	look("one", "two") // a share that is not counted discloses nothing
+	exec(`INSERT INTO room_membership_events VALUES('share','one','pid-one')`)
+	look("two")
+	// No chat changed: the kept answer, whatever the rows now say.
+	exec(`DROP TRIGGER view_inbox_out`)
+	exec(`DELETE FROM inbox WHERE id='m-two'`)
+	exec(`INSERT INTO approvals(address,added_at) VALUES('someone/else',1)`)
+	look("two")
 }

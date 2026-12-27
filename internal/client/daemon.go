@@ -1057,15 +1057,8 @@ func (a *Agent) startWorker(ctx context.Context) (func(), error) {
 			a.changes.bump()
 			a.store.continuityDirty.Store(true)
 			a.freshReads.due.Store(true) // another process may have marked messages read
-			// A local participation record shares its public scope with guests
-			// now. Deferred history is swept again only when something it could
-			// wait for was stored: every assistant's hook wakes this too.
-			if a.convWork.storedEvidence(a) {
-				work |= convRetry
-			} else {
-				work |= convRetryHeld
-			}
-			a.held.wake() // or scheduled, changed or cancelled one
+			work |= convRetry            // a local participation record shares its public scope with guests now
+			a.held.wake()                // or scheduled, changed or cancelled one
 		}
 		a.convWork.due(work)
 		// A responder or named agent was set or removed: say so.

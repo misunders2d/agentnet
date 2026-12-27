@@ -422,13 +422,20 @@ var errOrganizationGrantProof = errors.New("organization waits for its inviter's
 // already disclosed refs; only a missing exact ref reaches full verification.
 // Find undisclosed refs before looking for retained moves. Fully disclosed
 // conversations skip history entirely, and other conversations scan once.
-const organizationGrantCandidatesSQL = `WITH outstanding AS MATERIALIZED (
+const organizationGrantCandidatesSQL = organizationGrantHead + organizationGrantTail
+
+// organizationGrantMovedSQL reads the same for a list of conversations only.
+const organizationGrantMovedSQL = organizationGrantHead + ` AND i.conv IN (SELECT value FROM json_each(?))` + organizationGrantTail
+
+const organizationGrantHead = `WITH outstanding AS MATERIALIZED (
  SELECT i.conv,i.pid,json_extract(grant.value,'$.lid') AS lid,
  json_extract(grant.value,'$.fingerprint') AS fingerprint
  FROM participation_events i JOIN json_each(i.event,'$.grant') grant
  WHERE i.type='invite' AND i.author=?
  AND json_extract(i.event,'$.author.address')=? AND json_type(i.event,'$.group')='object'
- AND json_array_length(json_extract(i.event,'$.grant'))>0
+ AND json_array_length(json_extract(i.event,'$.grant'))>0`
+
+const organizationGrantTail = `
  AND NOT EXISTS (
   SELECT 1 FROM participation_events s JOIN room_membership_events counted ON counted.hash=s.hash
   JOIN json_each(s.event,'$.grant') disclosed
@@ -449,20 +456,7 @@ JOIN json_each(m.topic_event,'$.moves') move
  AND json_extract(move.value,'$.author')=i.fingerprint`
 
 func (a *Agent) discloseOrganizationGrants(ctx context.Context) int {
-	rows, err := a.store.db.Query(organizationGrantCandidatesSQL, a.Self().Fingerprint(), a.Address)
-	if err != nil {
-		return 0
-	}
-	type subject struct{ conv, pid string }
-	var subjects []subject
-	for rows.Next() {
-		var s subject
-		if rows.Scan(&s.conv, &s.pid) == nil {
-			subjects = append(subjects, s)
-		}
-	}
-	err = rows.Err()
-	rows.Close()
+	subjects, err := a.organizationGrantSubjects()
 	if err != nil {
 		return 0
 	}

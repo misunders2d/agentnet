@@ -207,7 +207,7 @@ func (a *Agent) convSync(ctx context.Context) {
 		if work&convRetry != 0 {
 			// New evidence may admit deferred own-device history: sweep it again,
 			// but not more often than the sweep's own cost allows.
-			if a.restartDeferredHistory(time.Now()) {
+			if now := time.Now(); a.historyEvidence(now) && a.restartDeferredHistory(now) {
 				work |= convHistory
 			}
 		}
