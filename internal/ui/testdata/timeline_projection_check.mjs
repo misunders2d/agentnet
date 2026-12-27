@@ -6,7 +6,7 @@ import {stripTypeScriptTypes} from 'node:module';
 import {groupedSends} from '../static/optimistic.mjs';
 
 const source=readFileSync(new URL('../web/src/features/Conversation.timeline.tsx',import.meta.url),'utf8');
-const body=stripTypeScriptTypes(source.slice(source.indexOf('function build('),source.indexOf('function flash(')));
+const body=stripTypeScriptTypes(source.slice(source.indexOf('function build('),source.indexOf('const FACES_ALL')));
 const NativeDate=Date,zone=process.env.TZ;
 let parses=0;
 const CountingDate=new Proxy(NativeDate,{construct(target,args){parses++;return Reflect.construct(target,args);}});
