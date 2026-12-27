@@ -728,8 +728,9 @@ func (b *agyACPBridge) promptResponseLocked(id int64, result json.RawMessage, e 
 			return
 		}
 		// agy ended the request for this correction: its error (sign-in,
-		// quota) is the request's outcome, below.
-		s.resolveLocked(steerUnknown)
+		// quota) is the request's outcome, below. A reply to the correction
+		// proves agy read it, even before its write returned here.
+		b.acceptLocked(s)
 	}
 	if e != nil {
 		if b.errorLocked(e, "Antigravity refused the request") {

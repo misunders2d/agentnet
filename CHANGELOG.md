@@ -31,6 +31,9 @@ This record starts with v0.8.1; earlier releases remain on the
   the app reread its chats each time.
 - Opening the app and refreshing long chats read about half as much stored
   history as before.
+- A correction sent to a working Antigravity is no longer shown as "unknown"
+  when Antigravity answers it very quickly with an error, such as an expired
+  sign-in.
 - Telling your other devices what you have read takes one request less.
 - Going back to your chats from a very long one is quick again on phones.
   0.11.44 could take over a second to do it.
