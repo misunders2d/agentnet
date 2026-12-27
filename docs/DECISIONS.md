@@ -1984,6 +1984,29 @@ The full run on c0739a12 was repeated unchanged for two causes outside AgentNet:
   it at the same place. The Linux app bundles WebKitGTK 2.50.4, which has no
   such code.
 
+## December 27, 2026 — what one wake costs with a long history (v0.11.46)
+
+The idle check failed on ThinkPad with the candidate installed: 16 MB/s over ten
+minutes, the limit is 1 MiB/s. Its store is 690 MB. Recording each statement's
+reads showed three causes, all ours:
+
+- **Every connection to the relay marked every group chat changed.** The relay
+  tells all group heads again, and `NoteGroupHead` rewrote each one unchanged.
+  A changed chat is evidence, so 2,664 deferred history copies were proved
+  again: 3 to 5 GB. An unchanged head now writes nothing.
+- **A look at held messages told every other pass of a change.** It saved its
+  own place with `setConfig`, which signals. Each wake then ran the worker, the
+  chat list and the erase check two or three times. The place is now saved
+  without a signal; nothing else reads it.
+- **SQLite kept 2 MiB of pages**, its default, so passes over the same indexes
+  reread them each time. Both connections now keep up to 32 MiB.
+
+Measured on that laptop, before and after: one wake with nothing new 440 to
+525 MB, now 130 to 150 MB; the regular check 40 MB, now 8 MB; the first
+minutes after a start about 15 GB, now 2.4 GB. The process holds about 220 MB of
+memory at rest. A wake still walks much of the store; making each pass read only
+what changed is later work (MEL-968).
+
 ## December 27, 2026 — held messages ask the relay once per page (v0.11.46)
 
 Found by sending a message between two laptops with the candidate installed. An

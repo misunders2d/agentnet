@@ -904,7 +904,9 @@ func (a *Agent) NoteGroupHead(h protocol.GroupHead) error {
 	if root.Creator.Fingerprint != h.Bootstrap {
 		return errors.New("group: foreign bootstrap hint")
 	}
-	_, err = a.store.db.Exec("INSERT INTO group_known_heads(conv,bootstrap,seq,hash)VALUES(?,?,?,?) ON CONFLICT(conv)DO UPDATE SET seq=excluded.seq,hash=excluded.hash WHERE excluded.seq>=group_known_heads.seq", h.Conv, h.Bootstrap, h.Seq, h.Hash)
+	// The relay tells every head again on each connection. One already noted writes
+	// nothing: a write marks the chat changed, and every such chat was read again.
+	_, err = a.store.db.Exec("INSERT INTO group_known_heads(conv,bootstrap,seq,hash)VALUES(?,?,?,?) ON CONFLICT(conv)DO UPDATE SET seq=excluded.seq,hash=excluded.hash WHERE excluded.seq>group_known_heads.seq OR (excluded.seq=group_known_heads.seq AND excluded.hash<>group_known_heads.hash)", h.Conv, h.Bootstrap, h.Seq, h.Hash)
 	return err
 }
 func (a *Agent) groupWithdrawals(conv string) ([]protocol.GroupWithdrawal, error) {

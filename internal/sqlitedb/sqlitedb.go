@@ -16,6 +16,12 @@ import (
 	"github.com/misunders2d/agentnet/internal/secfile"
 )
 
+// pageCache lets a connection keep up to 32 MiB of the pages it read, instead
+// of SQLite's 2 MiB. The daemon's checks walk the same indexes again and again;
+// on a 690 MB store they dropped and reread every page, about 450 MB for each
+// look. Memory is taken only as pages are read, so a small store stays small.
+const pageCache = "_pragma=cache_size(-32768)"
+
 // Open opens path and brings its schema up to date. steps[i] is the SQL that
 // moves a database from version i to i+1; all missing steps run in one
 // transaction, so a failure leaves the previous version intact. Databases
@@ -38,7 +44,7 @@ func Open(path string, steps []string) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	dsn, err := FileURI(path, "_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_txlock=immediate")
+	dsn, err := FileURI(path, "_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_txlock=immediate&"+pageCache)
 	if err != nil {
 		return nil, err
 	}
@@ -92,7 +98,7 @@ func Open(path string, steps []string) (*sql.DB, error) {
 // everything connection-scoped (total_changes, transactions that write) stays
 // on the writer.
 func OpenReader(path string, conns int) (*sql.DB, error) {
-	dsn, err := FileURI(path, "_pragma=busy_timeout(5000)&_pragma=query_only(1)")
+	dsn, err := FileURI(path, "_pragma=busy_timeout(5000)&_pragma=query_only(1)&"+pageCache)
 	if err != nil {
 		return nil, err
 	}

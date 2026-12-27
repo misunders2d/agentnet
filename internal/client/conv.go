@@ -118,7 +118,9 @@ func (a *Agent) setHeldLook(l heldLook) {
 	}
 	a.convWork.look = l
 	raw, _ := json.Marshal(l)
-	if err := a.store.setConfig(map[string]string{heldLookKey: string(raw)}); err != nil {
+	// Not setConfig: only this pass reads its place, and telling every other
+	// pass of a change made each look at held messages run them all again.
+	if _, err := a.store.db.Exec(`INSERT INTO config(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v`, heldLookKey, string(raw)); err != nil {
 		a.Logf("keeping the place of the look at held messages: %v", err)
 	}
 }

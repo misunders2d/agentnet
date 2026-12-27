@@ -142,6 +142,45 @@ func TestGroupPublicationResponseLossAndRecovery(t *testing.T) {
 }
 func stateHash(p GroupContext) string { return p.State.Hash() }
 
+// The relay tells every head again on each connection: one already noted moves
+// no chat; a later one, or the same number with another hash, still does.
+func TestNoteGroupHeadAgainChangesNothing(t *testing.T) {
+	w, packet, commit := newGroupPublicationFixture(t)
+	if _, err := w.alice.PublishGroup(tctx(t), commit, packet); err != nil {
+		t.Fatal(err)
+	}
+	conv := packet.Root.ID()
+	note := func(seq int64, hash string) (moved bool) {
+		t.Helper()
+		_, mark, err := w.alice.ViewDirtySince(0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = w.alice.NoteGroupHead(protocol.GroupHead{Bootstrap: packet.Root.Creator.Fingerprint, Conv: conv, Seq: seq, Hash: hash}); err != nil {
+			t.Fatal(err)
+		}
+		keys, _, err := w.alice.ViewDirtySince(mark)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(keys) > 0
+	}
+	other := strings.Repeat("e", 64)
+	note(packet.State.Seq, packet.State.Hash())
+	if note(packet.State.Seq, packet.State.Hash()) {
+		t.Error("a head told again marked its chat changed")
+	}
+	if !note(packet.State.Seq, other) {
+		t.Error("the same number with another hash was not noted")
+	}
+	if !note(packet.State.Seq+1, other) {
+		t.Error("a later head was not noted")
+	}
+	if note(packet.State.Seq, packet.State.Hash()) {
+		t.Error("an earlier head was noted over a later one")
+	}
+}
+
 func TestGroupContextMonotoneTransaction(t *testing.T) {
 	db, err := sqlitedb.Open(filepath.Join(t.TempDir(), "context.db"), []string{GroupClientSchema})
 	if err != nil {

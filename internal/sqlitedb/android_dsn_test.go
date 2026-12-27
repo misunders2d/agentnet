@@ -11,7 +11,7 @@ func TestAndroidSQLiteDSNPreservesStoreAndReadonlySettings(t *testing.T) {
 		dsn  string
 		want map[string]string
 	}{
-		{"file:/private/agent.db?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_txlock=immediate", map[string]string{"_journal_mode": "WAL", "_busy_timeout": "5000", "_foreign_keys": "1", "_txlock": "immediate"}},
+		{"file:/private/agent.db?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_txlock=immediate&" + pageCache, map[string]string{"_cache_size": "-32768", "_journal_mode": "WAL", "_busy_timeout": "5000", "_foreign_keys": "1", "_txlock": "immediate"}},
 		{"file:/private/agent.db?mode=ro&_pragma=busy_timeout(2000)", map[string]string{"mode": "ro", "_busy_timeout": "2000"}},
 		{"file:/private/snapshot.db?mode=ro&immutable=1", map[string]string{"mode": "ro", "immutable": "1"}},
 		{"file:/private/agent.db?_pragma=busy_timeout(0)", map[string]string{"_busy_timeout": "0"}},
@@ -45,7 +45,7 @@ func TestAndroidSQLiteDSNRejectsUnsupportedOrWeakenedSettings(t *testing.T) {
 	for _, query := range []string{
 		"_pragma=synchronous(OFF)", "_pragma=unknown(1)", "_pragma=foreign_keys(0)", "_pragma=query_only(0)",
 		"_pragma=journal_mode(DELETE)", "_pragma=busy_timeout(-1)", "_pragma=busy_timeout(99999999999999)",
-		"_pragma=busy_timeout", "_pragma=busy_timeout(1)&_busy_timeout=2", "_synchronous=NORMAL", "_sync=OFF", "%broken=value",
+		"_pragma=busy_timeout", "_pragma=cache_size(x)", "_pragma=busy_timeout(1)&_busy_timeout=2", "_synchronous=NORMAL", "_sync=OFF", "%broken=value",
 	} {
 		if _, err := androidSQLiteDSN("file:/private/agent.db?" + query); err == nil {
 			t.Fatalf("accepted unsupported Android SQLite query%q", query)

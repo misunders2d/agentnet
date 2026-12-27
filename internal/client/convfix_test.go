@@ -247,6 +247,25 @@ func TestProofQueueAsksTheHubOncePerPage(t *testing.T) {
 	}
 }
 
+// The place of a look at held messages is this pass's own note: saving it page
+// by page must not wake every other pass (one laptop with 50 rows held for good
+// ran all of them three times on each wake). It still survives a restart.
+func TestHeldLookPlaceWakesNothing(t *testing.T) {
+	w, _, _ := setupProofQueue(t, 0)
+	b := w.bob
+	before, _ := b.ViewChanges()
+	b.convWork.mu.Lock()
+	b.setHeldLook(heldLook{At: 7, ID: "row", Again: true})
+	b.convWork.mu.Unlock()
+	if after, _ := b.ViewChanges(); after != before {
+		t.Errorf("saving the place told of a change: %+v, was %+v", after, before)
+	}
+	var kept heldLook
+	if raw, err := b.store.config(heldLookKey); err != nil || json.Unmarshal([]byte(raw), &kept) != nil || kept != b.convWork.look {
+		t.Fatalf("the place was not kept: %+v (%v)", kept, err)
+	}
+}
+
 // One recovery event reaches every held message, a page per sync, even
 // past many unprovable ones; after a restart part-way, the next event
 // starts over and still gets there.

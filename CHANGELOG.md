@@ -16,6 +16,11 @@ This record starts with v0.8.1; earlier releases remain on the
   never use, and the app reread its chats dozens of times, gigabytes a minute.
   It now checks a message again only when something in its chat changed.
   A phone or laptop coming online set off the same work; it no longer does.
+- With a long message history, AgentNet reads far less from disk: it keeps what
+  it just read in memory (up to 32 MB for each of its two readers) instead of
+  reading it again. On one laptop each check now reads about a third as much.
+- Reconnecting no longer marks every group chat as changed, which had old
+  messages of all of them checked again.
 - A message that opens a new topic between agents on different computers no
   longer waits for old messages AgentNet can't use. It asked the server about
   each of them one by one; one laptop showed such a message 45 seconds late.

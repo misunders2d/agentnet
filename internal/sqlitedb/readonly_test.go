@@ -80,3 +80,23 @@ func TestReaderReadsBesideAHeldWriteAndRefusesWrites(t *testing.T) {
 		t.Fatalf("committed write unseen: value=%q err=%v", value, err)
 	}
 }
+
+func TestOpenedStoresKeepMorePagesThanTheDefault(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "store.db")
+	writer, err := Open(path, []string{`CREATE TABLE v(value TEXT)`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	reader, err := OpenReader(path, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	for name, db := range map[string]*sql.DB{"writer": writer, "reader": reader} {
+		var size int
+		if err := db.QueryRow(`PRAGMA cache_size`).Scan(&size); err != nil || size != -32768 {
+			t.Errorf("%s keeps cache_size %d (%v), want -32768", name, size, err)
+		}
+	}
+}
