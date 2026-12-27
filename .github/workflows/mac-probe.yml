@@ -3,7 +3,7 @@ on: {push: {branches: ['probe/**']}}
 permissions: {contents: read}
 jobs:
   probe:
-    strategy: {fail-fast: false, matrix: {os: [macos-latest, macos-15]}}
+    strategy: {fail-fast: false, matrix: {os: [macos-26-intel, macos-15-intel]}}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
