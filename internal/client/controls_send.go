@@ -496,11 +496,13 @@ func (a *Agent) sendConvControl(
 			if !ok {
 				continue
 			}
+			myPerson := person.has(a.Address, a.Self().Fingerprint())
 			fan = append(fan, envelope.Fan{Person: person.info.Person, Roster: person.info.Roster})
 			for _, d := range person.roster.Devices {
 				if !seen[d.Address] {
 					devices = append(devices, d)
 					seen[d.Address] = true
+					own[d.Address] = myPerson
 				}
 			}
 		}

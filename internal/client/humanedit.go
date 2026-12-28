@@ -32,7 +32,7 @@ func (a *Agent) capturedHumanEdit(q dbq, ref ControlRef) (*envelope.HumanTurn, b
 	if e = json.Unmarshal([]byte(raw), &original); e != nil {
 		return nil, true, e
 	}
-	if !humanGuestScope(&original) || root.Kind != protocol.ConvKindGroup && original.AuthorPID == "" {
+	if !humanGuestScope(&original) {
 		return nil, false, nil
 	}
 	if original.AgentAuthor() || envelope.AgentOrigin(origin) {
@@ -120,7 +120,7 @@ func (a *Agent) mayDeliverCapturedHumanEdit(env envelope.Envelope) (bool, bool, 
 		if err != nil {
 			return true, false, err
 		}
-		if externalDM(members.root) && h.AuthorPID != "" {
+		if externalDM(members.root) {
 			original, err := dmGuestRevisionReader(a.store.db, ControlRef{Conv: conv, ID: refID, Fingerprint: refFP}, env.To, fp)
 			if err != nil {
 				return true, false, err

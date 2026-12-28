@@ -225,6 +225,63 @@ func TestGuestHistoryBackfillsEverythingReadOnly(t *testing.T) {
 }
 
 // A guest invited to one topic: the linked device gets that topic, no other.
+func TestGuestHistoryMemberEditsInDM(t *testing.T) {
+	w, guest, conv, _, _ := humanWorld(t)
+	pid := guestAccepted(t, w.alice, guest, conv, nil, nil)
+	phone := humanLinked(t, guest)
+	edited := guestPost(t, w.alice, conv, "member draft", ConvOutgoing{})
+	removed := guestPost(t, w.alice, conv, "member deletes this", ConvOutgoing{})
+	after := guestPost(t, w.alice, conv, "member edits after visit", ConvOutgoing{})
+	eventually(t, "originals at both guest devices", func() bool {
+		return humanBodyCount(t, guest, conv, "member draft") == 1 &&
+			humanBodyCount(t, phone, conv, "member draft") == 1 &&
+			humanBodyCount(t, phone, conv, "member deletes this") == 1
+	})
+	late := mustJoin(t, filepath.Join(t.TempDir(), "late-guest"), w.aliceInvites("late-guest"), "late")
+	runAgent(t, late)
+	persons(t, late)
+	fakeNotify(late)
+	humanTestCaps(t, late)
+	guestAccepted(t, w.alice, late, conv, nil, nil)
+	ref := func(sent ConvSent) ControlRef {
+		return ControlRef{Conv: conv, ID: sent.LID, Fingerprint: w.alice.Self().Fingerprint()}
+	}
+	if _, err := w.alice.Revise(tctx(t), ref(edited), "corrected for original readers"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.alice.Retract(tctx(t), ref(removed), ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, dev := range []*Agent{guest, phone} {
+		eventually(t, "member edit and deletion at "+dev.Address, func() bool {
+			rows, err := dev.ConversationMessages(conv)
+			if err != nil {
+				return false
+			}
+			return slices.ContainsFunc(rows, func(m ConvMessage) bool {
+				return m.LID == edited.LID && m.Edited && m.Text == "corrected for original readers"
+			}) && slices.ContainsFunc(rows, func(m ConvMessage) bool {
+				return m.LID == removed.LID && m.Deleted && m.Body == ""
+			})
+		})
+	}
+	if _, err := w.alice.DismissParticipation(tctx(t), pid); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the guest is dismissed", func() bool { return stateAt(t, guest, pid).State == PartDismissed })
+	if _, err := w.alice.Revise(tctx(t), ref(after), "not for the ended visit"); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []struct{ addr, lid string }{
+		{late.Address, edited.LID}, {late.Address, removed.LID}, {late.Address, after.LID},
+		{guest.Address, after.LID}, {phone.Address, after.LID},
+	} {
+		if n := guestOutbox(t, w.alice, `conv=? AND ref_id=? AND recipient=?`, conv, want.lid, want.addr); n != 0 {
+			t.Fatalf("control copy outside original live audience: %d", n)
+		}
+	}
+}
+
 func TestGuestHistoryKeepsTopicScope(t *testing.T) {
 	w, guest, conv, _, _ := humanWorld(t)
 	topic := protocol.NewID()

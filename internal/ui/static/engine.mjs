@@ -12836,7 +12836,7 @@ export class Engine {
     const me = (await this.groupRead(checks, "kv", "person")) || this.me;
     const guest = original && this.dmGuestAuthor(original);
     let captured, devices, fan;
-    if (guest) {
+    if (guest || ref.fingerprint === this.fp && original?.human?.proof.some(e => e.role === "human")) {
       const stored = await this.store.get("outbox", original.id);
       checks.push({ s: "outbox", k: original.id, v: authorityValue("outbox", stored), authority: true });
       if (!stored || stored.conv !== c.id || stored.lid !== ref.id || ref.fingerprint !== this.fp ||
@@ -12844,19 +12844,24 @@ export class Engine {
           (stored.origin || "").startsWith("agent:") || this.dmGuestAuthor(stored) !== guest)
         throw Error("Only the sending guest device can edit or delete this message.");
       captured = await this.capturedHumanEdit(convRow, stored.human, ref, sub, checks);
-      if (!captured) throw Error("Captured guest author is no longer active.");
-      const persons = [...captured.evidence.members.values()];
-      fan = persons.map(p => ({ person: p.person, roster: p.hash }));
-      const hosts = [...captured.evidence.scopes.values()].flatMap(p =>
-        (p.host.devices || []).filter(d => d.address === p.host.address && d.fingerprint === p.host.fingerprint));
-      devices = [...new Map([...persons.flatMap(p => p.devices), ...hosts]
-        .filter(d => d.address !== this.address).map(d => [d.address, d])).values()];
-    } else {
-      const peer = await this.groupRead(checks, "persons", convRow.peer);
+      if (guest && !captured) throw Error("Captured guest author is no longer active.");
+    }
+    let peer;
+    if (!guest) {
+      peer = await this.groupRead(checks, "persons", convRow.peer);
       if (peer && await this.groupRead(checks, "kv", "deleted-account/" + peer.person)) throw new Error(deletedAccountFrozen);
       const { why: stop } = await this.gate(convRow);
       if (stop) throw new Error(stop);
       if (!me || !peer) throw new Error("Conversation member record is unavailable.");
+    }
+    if (captured) {
+      const persons = [...captured.evidence.members.values()];
+      fan = persons.map(p => ({ person: p.person, roster: p.hash }));
+      const hosts = [...captured.evidence.scopes.values()].flatMap(p =>
+        (p.host.devices || []).filter(d => d.address === p.host.address && d.fingerprint === p.host.fingerprint));
+      devices = [...new Map([...persons.flatMap(p => p.devices.map(d => ({ ...d, own: p.person === me.person }))), ...hosts]
+        .filter(d => d.address !== this.address).map(d => [d.address, d])).values()];
+    } else {
       devices = [...peer.devices.map(d => ({ ...d, own: false })), ...me.devices.filter(d => d.address !== this.address).map(d => ({ ...d, own: true }))];
       fan = [{ person: me.person, roster: me.hash }, { person: peer.person, roster: peer.hash }];
     }
@@ -13806,7 +13811,7 @@ export class Engine {
       if (!c || !rec.human) throw new Error("Captured human conversation is missing.");
       const pin = await this.groupRead(checks, "pins", rec.to);
       if (!pin || pin.pending || pin.fingerprint !== rec.recipient_fp) throw new Error("Human recipient key changed.");
-      if (c.kind !== "group" && this.dmGuestAuthor(rec) && rec.sub === wire.SubRevision && wire.revisionFilesCopy(rec)) {
+      if (c.kind !== "group" && rec.sub === wire.SubRevision && wire.revisionFilesCopy(rec)) {
         const originals = await this.authorityRows({ transfer_lid: [c.id, rec.ref.id] }, checks);
         if (!originals.some(r => !r.history && !r.forwarded && !r.control && !r.aside && !r.sub &&
           r.to === rec.to && r.recipient_fp === rec.recipient_fp))

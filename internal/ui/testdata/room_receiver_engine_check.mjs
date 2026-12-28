@@ -143,6 +143,26 @@ for (const [what, fields, sub] of [
   }
 }
 
+// A member's control reaches the original visiting reader.
+const memberTurn = await alice.sendHumanTurn(c, { body: 'member original' }, human('', G));
+const memberCopies = (await alice.store.all('outbox')).filter(r => r.lid === memberTurn.lid);
+const memberOriginal = memberCopies.find(r => r.to === carol.address);
+await receive(memberOriginal.envelope, carol);
+for (const [what, fields, sub] of [
+  ['edit', { text: 'member correction', files: [] }, wire.SubRevision],
+  ['delete', {}, wire.SubRetraction],
+]) {
+  await alice.messageControl(what, { conv, dir: 'out', id: memberOriginal.id, ...fields });
+  const copies = (await alice.store.all('outbox')).filter(r => r.sub === sub && r.ref?.id === memberTurn.lid);
+  const guestCopy = copies.find(r => r.to === carol.address);
+  check(guestCopy?.human?.audience.length === 1 && guestCopy.human.audience[0].pid === G.pid,
+    'member control retains the original guest scope');
+  await receive(guestCopy.envelope, carol);
+  const row = (await carol.dm(conv)).messages.find(r => r.lid === memberTurn.lid);
+  check(what === 'edit' ? row.edited && row.text === fields.text : row.deleted && !row.can.length,
+    'guest sees the member ' + what);
+}
+
 // ---- delivery (ROOM_V1 §2.5): a room shape keeps its primary requirement
 // and needs rm1 besides it at its reader; anything else is unchanged.
 check(wire.agentRequirement({ sub: 'event', body: wire.eventJSON(F.inv) }) === wire.CapHumanParticipation, "a DM room event's primary is hgp1");
