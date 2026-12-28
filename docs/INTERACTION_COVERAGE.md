@@ -68,13 +68,18 @@ same hold. Link holds and the active edit field keep their own gestures.
 touch input past the native hold threshold in Comic and Office, in DMs and
 groups at 390 px. It checks one sheet, Copy text, no Quote and no selected
 text while held and after release. Closing the sheet restores selection.
-The same suite exercises intentional selection and Quote via desktop
-message actions. Android WebView selection handles still need a device check.
+The same suite confirms that an existing selected range can still be quoted
+from desktop message actions. Chromium phone-width checks and the Android 16
+WebView emulator (Comic and dark Pulp) showed one sheet with Copy text and no
+stray Quote or visible handles on both the baseline and candidate. Neither
+setup reproduced the original handles. In Chromium, long-press and double-tap
+did not establish a touch-only route to intentionally select and quote part
+of a message on either build. The reporting phone remains unverified.
 
 ## Editing or deleting your guest message in a DM
 
 The existing message menu and inline editor from MEL-811 apply to an accepted
-human guest's own message, including messages with an agent mention. The menu
+human guest's own message, including messages with a person mention. The menu
 reuses the existing Slack-style Edit and Delete actions and their shared
 pending, confirm and recovery flows. Only the original signing guest device
 gets those actions while its captured participation is active. Copies use the
@@ -88,9 +93,24 @@ fanout and use the existing stale-edit and kept-file checks.
 | Changed key or author, wider audience, ended guest, asserted replica | `TestRoomEditsInADM`, `TestGuestMessageControlsInADM` and the browser receiver fixture verify refusal. |
 | Text edit preserves files, stale file edit refused, explicit removal propagates | `TestGuestMessageControlsInADM`; browser fixture also sends an explicit file revision to the original recipient devices. |
 
-Synthetic native and browser-engine coverage only. Rendered menus, delayed
-and failing writes for this guest scenario, and Android on-device behavior
-remain to be qualified on the release candidate.
+A rendered Comic fixture used a synthetic guest message from the browser
+engine at 390 px and 1440 px in light and dark. All four runs showed Edit and
+Delete, immediate feedback during held writes, restoration after rejected
+writes, and confirmation on retry. The phone long-press preview and editor
+displayed the person mention by name. Editing outside it preserved the exact
+encoded target on Save and retry. The renderer used simulated write outcomes.
+Guest editing on a physical phone remains unverified.
+
+## Topic clock for active work
+
+Main and named topics show a work clock for acknowledged queue or running
+states. Requests awaiting a decision remain pending without a work clock.
+An unanswered request without confirmed execution remains unconfirmed.
+
+`TestMainTopicHistoricalDecisionAndActiveWork`, the shared topic vectors,
+and the browser topic engine fixture cover historical and current requests
+awaiting decisions, unconfirmed work, and acknowledged queue and running
+states. This evidence covers state projection.
 
 ## Editing a message at every stage of sending, December 23, 2026
 

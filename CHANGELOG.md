@@ -8,6 +8,14 @@ This record starts with v0.8.1; earlier releases remain on the
 
 ## [0.11.46] — 2026-12-27
 
+- During an active DM visit, guests can edit or delete their own messages
+  from the device that sent them.
+- Pasted AgentNet links open the exact chat, topic, or message you can
+  already access. Sharing a link grants no access.
+- The topic clock appears only for active work, including work accepted
+  into a queue. Requests waiting for your decision still show as pending.
+- On mobile, holding a message opens its actions without treating the
+  pressed word as a text selection.
 - The background service does far less work while idle. Its regular check for
   waiting work reread much of a long message history each time; now it reads
   only what is waiting.
