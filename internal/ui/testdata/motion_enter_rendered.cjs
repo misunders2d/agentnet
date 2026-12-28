@@ -43,15 +43,15 @@ const server=http.createServer((req,res)=>{if(req.url==='/entry.mjs'){res.setHea
    // sides of the long-log cutoff and the same scroller on quick return.
    const result=await page.evaluate(async()=>{
     const card=document.createElement('div'),scroll=document.createElement('div'),log=document.createElement('div'),rows=document.createElement('div');
-    card.dataset.card='';scroll.style.cssText='height:360px;overflow:auto';log.dataset.part='timeline';
+    card.dataset.card='';scroll.style.cssText='height:360px;overflow:auto';log.dataset.part='timeline';scroll.className='dots';
     rows.dataset.part='message-rows';rows.innerHTML='<p>Retained message</p>'.repeat(500);
     log.append(rows);scroll.append(log);card.append(scroll);document.getElementById('app').prepend(card);
     scroll.scrollTop=1756;card.inert=true;
     const short=getComputedStyle(card).visibility;
     rows.append(rows.firstChild.cloneNode(true));
-    rows.dataset.long='true'; // as the timeline marks more than 500; latency_fixture.mjs checks that on real rows
+    rows.dataset.long=scroll.dataset.long='true'; // as the timeline marks more than 500; latency_fixture.mjs checks that on real rows
     await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
-    const style=getComputedStyle(card),skipped=style.display==='none'||style.contentVisibility==='hidden';
+    const style=getComputedStyle(card),skipped=style.display==='none'||style.visibility==='hidden'&&style.contentVisibility==='visible'&&getComputedStyle(scroll).contentVisibility==='hidden';
     card.inert=false;const restored=scroll.scrollTop;card.remove();
     return {short,skipped,restored};
    });

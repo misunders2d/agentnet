@@ -625,11 +625,12 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
   const anchored = visible.findIndex(it => it.type === "msg");
   rowAnchor.current = anchored < 0 ? null : { key: visible[anchored].key, row: above + anchored };
   const faces = runs(visible, above);
+  const long = visible.length + faces.length > 500 || undefined; // styles.css skips it as the chat leaves
 
   return (
     <div className="relative min-h-0 flex-1">
       <MessageRail items={railItems} ctx={ctx} box={box} log={inner} onSelect={railJump} />
-      <div ref={box} onWheel={releaseFocusScroll} onTouchMove={releaseFocusScroll} onPointerDown={releaseEntry} onKeyDown={releaseEntry} onScroll={leaving ? undefined : onScroll} className="dots @container/chat h-full overflow-y-auto overscroll-contain">
+      <div ref={box} onWheel={releaseFocusScroll} onTouchMove={releaseFocusScroll} onPointerDown={releaseEntry} onKeyDown={releaseEntry} onScroll={leaving ? undefined : onScroll} data-long={long} className="dots @container/chat h-full overflow-y-auto overscroll-contain">
         <div ref={inner} role="log" aria-live="polite" aria-relevant="additions" aria-label="Messages" data-part="timeline" onKeyDownCapture={keyboard} className="mx-auto flex min-h-full w-full max-w-[var(--an-timeline-max,880px)] flex-col justify-end pb-6 pt-3 data-[rail=pad]:pl-10 [&_[data-mid]]:[contain:layout_style] [&_[data-send-group]]:[contain:layout_style]"
           style={reserve || hasLater ? { paddingBottom: reserve + (hasLater ? 80 : 24) } : undefined}>
           {items.length === 0 && empty}
@@ -639,7 +640,7 @@ export function Timeline({ ctx, messages, focus, focusSeq, unread, readVisit, se
           {begin > 0 && visible[0]?.type !== "day" && groups[from] && <DayChip label={dayLabel(groups[from].m.at)} />}
           <PictureLayout.Provider value={layoutPicture}>
           {/* One column of rows, and beside it each run's face over the rows it is for. */}
-          <div data-part="message-rows" data-long={visible.length + faces.length > 500 || undefined} className="grid shrink-0 grid-cols-[0_minmax(0,1fr)]">
+          <div data-part="message-rows" data-long={long} className="grid shrink-0 grid-cols-[0_minmax(0,1fr)]">
           {/* A row is its own layer: the one whose controls are open lies over the next. */}
           {above > 0 && <div key="above" aria-hidden="true" className="col-start-2" style={{ gridRow: "span " + above }} />}
           {visible.map(it => <div key={it.key} className="col-start-2 min-w-0 has-[[data-part=message-tools][data-open]]:z-20">{
@@ -850,19 +851,21 @@ const FACES_ROOM = 40; // rows that may arrive above or below before the next lo
  *  grid, and in a very long chat they cost as much as the messages, for each
  *  older page. There, only those some screens around the view are drawn. */
 function Faces({ runs, moved, above, count, box, ctx, selecting }: { runs: Run[]; moved: number; above: number; count: number; box: RefObject<HTMLDivElement | null>; ctx: Ctx; selecting: boolean }) {
-  const long = runs.length > FACES_ALL;
+  const long = runs.length > FACES_ALL, leaving = useLeaving();
   const [seen, setNear] = useState<{ from: number; to: number; last: number } | null>(null); // grid rows, as numbered at first; to may be endless, last is where the chat ended
   const near = seen && { from: seen.from + moved, to: seen.to + moved, last: seen.last + moved };
-  const now = useRef({ above, count, moved, near });
-  now.current = { above, count, moved, near };
+  const now = useRef({ above, count, moved, near, leaving });
+  now.current = { above, count, moved, near, leaving };
   const rowAt = useCallback((grid: Element, row: number) => {
     const { above, count } = now.current, i = row - above - 1;
     return i >= 0 && i < count ? grid.children[i + (above > 0 ? 1 : 0)] : undefined;
   }, []);
   const looked = useRef(-1);
   const look = useCallback((sync: boolean) => {
-    const el = box.current, grid = el?.querySelector('[data-part="message-rows"]'), { above, count, moved, near } = now.current;
-    if (!el || !grid || !count) return;
+    const el = box.current, grid = el?.querySelector('[data-part="message-rows"]'), { above, count, moved, near, leaving } = now.current;
+    // A chat on its way out is skipped by the browser: one measurement in it
+    // styles every message again, over a second on a slow phone.
+    if (!el || !grid || !count || leaving) return;
     const view = el.getBoundingClientRect(), first = above + 1, last = above + count;
     if (!view.height) return; // not displayed
     looked.current = el.scrollTop;
@@ -889,7 +892,7 @@ function Faces({ runs, moved, above, count, box, ctx, selecting }: { runs: Run[]
     size.observe(el); if (grid) size.observe(grid);
     return () => { size.disconnect(); el.removeEventListener("scroll", on); };
   }, [long]);
-  useEffect(() => { if (long) look(false); }); // rows came or went, or the window changed
+  useEffect(() => { if (long) look(false); }); // rows came or went, the window changed, or the chat came back
   return <>{runs.map(run => long && near && (run.to < near.from || run.from > near.to) ? null
     : <RunFace key={"face:" + run.first.key} m={run.first.m} lastID={run.last.m.id} lastRow={run.to} rowAt={rowAt} rows={run.from + " / " + (run.to + 1)} ctx={ctx} selecting={selecting} />)}</>;
 }

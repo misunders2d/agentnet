@@ -9232,6 +9232,7 @@ Found by the desktop checks for v0.11.45 at normal and 10x history.
 | "Earlier messages" with thousands open | Faces keep their grid rows, so a page redraws only what arrived. 4,000 messages at 1440 px on one laptop: 49 pages took 8.0 s in Firefox and 9.6 s in WebKit, now 4.6 s and 5.1 s |
 | The senders' faces in such a chat | Past 300 of them only those some screens around the view are drawn; each was an item of the grid and cost as much as its message. The 50th page at 1440 px, WebKit: 227 ms, now 143 ms; Firefox 176 to 90 ms, Chromium 140 to 76 ms |
 | Leaving a chat with 4,000 messages open, Firefox at 1440 px | 530 ms, now 150 ms |
+| Leaving such a chat on a phone, Android emulator | 480 to 1,259 ms, now 84 to 114 ms: the faces' code measured the chat once more while it left, and form filling looked inside it. The history workload counts such measurements |
 | Clearing such a chat away, WebKit | One pause of 590 ms, now 115 ms (two processors): a style rule that asked for the 501st row counted all rows again for each one that went |
 | A message's menu | 32 px rows with a mouse, 44 px on touch and hybrid devices |
 

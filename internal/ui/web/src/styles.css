@@ -98,10 +98,11 @@
      WebKit also needs display:none, which loses the position in Firefox.
      Never count the rows here (:nth-child): WebKit then counts them all again
      for each row that goes. */
-  [data-card][inert]:has([data-part=message-rows][data-long]) {
-    content-visibility: hidden;
-    visibility: hidden;
-  }
+  [data-card][inert]:has([data-part=message-rows][data-long]) { visibility: hidden; }
+  /* Skip the messages alone, not the whole card: a browser's form filling
+     looks at the message box as the chat leaves, and one look inside what is
+     skipped styles all of it again. */
+  [data-card][inert] .dots[data-long] { content-visibility: hidden; }
   @supports (-webkit-nbsp-mode: space) {
     .an-swap-gone, [data-card][inert]:has([data-part=message-rows][data-long]) { display: none !important; }
   }

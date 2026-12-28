@@ -2111,6 +2111,29 @@ Firefox 155 took 450, both measured on a page without AgentNet. The check follow
 the same kind and now does for Firefox. It had not been run in Firefox at home:
 a change of the test browsers needs every engine variant of `native-rendered`.
 
+On 632840c2 one check failed, Android at ten times history, and said only that
+its report was too large. **A fault of the app:** leaving a chat with 4,000
+messages open took more than the 1,100 ms allowed. While such a chat is on its
+way out, the code that decides which senders' faces to draw measured it once
+more (`Faces`, `Conversation.timeline.tsx`, new since 3fefe703). One measurement
+there makes the browser style all 46,000 elements of the old chat again. GitHub's
+emulator needed 440 to 790 ms in 48 repeats, one at home up to 1,259; now 84 to
+114 at home. A leaving chat is no longer measured, and the
+history workload counts such measurements: the old code makes four.
+- That check first switches the old chat off and on to read a style rule, which
+  styles every message anew. It now lets that finish before it times the leaving;
+  the bound is unchanged.
+- A failed report listed every button of the page, thousands here, so it passed
+  Android's bound and the reason was lost. It now lists those on screen, and the
+  Android runner prints the reason even if a report is too large.
+- The same restyling came a second time from outside: Android's form filling
+  looks at the message box 100 ms after the change, and that box was inside the
+  part the browser skipped. On a slow phone it fell into the same moment (1,614 ms
+  once, in an emulator short of memory). Only the messages are skipped now, not
+  the whole card (`styles.css`), and no restyling is left.
+- Android had never been run at home. All its workloads now ran on the Zenbook's
+  emulator first.
+
 The held-write checks took 65 to 75 of the desktop job's two hours, one group
 after another, though they need only the browsers. They are now a job of their
 own (`desktop / held`), in three parts per system beside the app's. Every

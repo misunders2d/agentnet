@@ -1800,15 +1800,26 @@ try {
  const phoneCard=retained.closest('[data-card]');
  const phoneRows=retained.querySelector(':scope > [data-part="message-rows"]');
  if(phoneCard&&(phoneRows.childElementCount>500||phoneRows.hasAttribute('data-long'))){
-  phoneCard.inert=true;const style=getComputedStyle(phoneCard),skipped=style.display==='none'||style.contentVisibility==='hidden';phoneCard.inert=false;
+  phoneCard.inert=true;const skipped=getComputedStyle(phoneCard).display==='none'||getComputedStyle(retained.parentElement).contentVisibility==='hidden'&&getComputedStyle(phoneCard).contentVisibility==='visible';phoneCard.inert=false;
   assert(skipped,'a long phone chat still takes part in layout while it leaves');
+  // Switching it off and on again here has every message styled anew: this
+  // check's own work, done before the leaving is timed.
+  await frame();await frame();
  }
- const closeStart=performance.now();
+ // One measurement inside the leaving chat makes the browser style all of its
+ // messages again. Count them: time alone shows it only on a slow machine.
+ const plainRect=Element.prototype.getBoundingClientRect;let leavingReads=0;
+ Element.prototype.getBoundingClientRect=function(...args){if(retained.closest('[inert]')?.contains(this))leavingReads++;return plainRect.apply(this,args);};
+ performance.mark('latency:leaving');const closeStart=performance.now();
+ try{
  openTarget('','channel');
  await until(()=>initialChat()&&(!retained.isConnected||retained.closest('[inert]')),'chat list after long history');
  await frame();await frame();
- reports.historyCloseMs=performance.now()-closeStart;
+ }finally{Element.prototype.getBoundingClientRect=plainRect;}
+ reports.leavingReads=leavingReads;
+ reports.historyCloseMs=performance.now()-closeStart;performance.mark('latency:left');
  assert(reports.historyCloseMs<1100,'leaving long history took '+reports.historyCloseMs+'ms');
+ assert(!leavingReads,'a leaving long chat was measured '+leavingReads+' times');
  // Swap deliberately retains this exact pane (and its window) if reopened
  // during exit. Wait for retirement before asserting a fresh mount.
  await until(()=>!root.querySelector('[data-part="timeline"]'),'departed pane retired');
@@ -3457,7 +3468,11 @@ try {
  // With every write held, each control that writes still changes on screen in time.
  if(writeDelay)assert(!(reports.writeRows||[]).some(r=>!(r.firstStructuralMs<1000)),'Silent while the server is slow: '+(reports.writeRows||[]).filter(r=>!(r.firstStructuralMs<1000)).map(r=>r.id).join(', '));
  assert(reports.pageErrors.length===0,'Runtime errors: '+reports.pageErrors.join('; '));return {ok:true,...reports};
- }catch(e){reports.failureSnapshot={html:document.querySelector('#fixture')?.shadowRoot?.innerHTML.slice(-32000),topicBars:[...(document.querySelector('#fixture')?.shadowRoot?.querySelectorAll('[data-part="topic-bar"]')||[])].map(nav=>({rect:nav.getBoundingClientRect().toJSON(),clientWidth:nav.clientWidth,scrollWidth:nav.scrollWidth,padding:getComputedStyle(nav).padding,columnGap:getComputedStyle(nav).columnGap,controls:[...nav.querySelectorAll('button')].map(button=>({label:button.getAttribute('aria-label')||button.textContent,topic:button.dataset.topic,current:button.getAttribute('aria-current'),pressed:button.getAttribute('aria-pressed'),width:button.offsetWidth,rect:button.getBoundingClientRect().toJSON(),font:getComputedStyle(button).font}))})),controls:[...(document.querySelector('#fixture')?.shadowRoot?.querySelectorAll('button,[role=alert]')||[])].filter(el=>el.getClientRects().length).map(el=>({label:el.getAttribute('aria-label')||el.textContent,ariaHidden:el.getAttribute('aria-hidden'),inert:!!el.closest('[inert]'),rect:el.getBoundingClientRect().toJSON()}))};return {ok:false,error:String(e.message||e)+'\n'+String(e.stack||''),...reports};}
+ }catch(e){
+  // Only what is on screen: a chat with 4,000 messages drawn has so many buttons
+  // that the report grew past Android's bound and the reason itself was lost.
+  const onView=el=>{const r=el.getBoundingClientRect();return el.getClientRects().length>0&&r.bottom>0&&r.right>0&&r.top<innerHeight&&r.left<innerWidth;};
+  reports.failureSnapshot={html:document.querySelector('#fixture')?.shadowRoot?.innerHTML.slice(-32000),topicBars:[...(document.querySelector('#fixture')?.shadowRoot?.querySelectorAll('[data-part="topic-bar"]')||[])].map(nav=>({rect:nav.getBoundingClientRect().toJSON(),clientWidth:nav.clientWidth,scrollWidth:nav.scrollWidth,padding:getComputedStyle(nav).padding,columnGap:getComputedStyle(nav).columnGap,controls:[...nav.querySelectorAll('button')].map(button=>({label:button.getAttribute('aria-label')||button.textContent,topic:button.dataset.topic,current:button.getAttribute('aria-current'),pressed:button.getAttribute('aria-pressed'),width:button.offsetWidth,rect:button.getBoundingClientRect().toJSON(),font:getComputedStyle(button).font}))})),controls:[...(document.querySelector('#fixture')?.shadowRoot?.querySelectorAll('button,[role=alert]')||[])].filter(el=>onView(el)).slice(0,150).map(el=>({label:(el.getAttribute('aria-label')||el.textContent).slice(0,200),ariaHidden:el.getAttribute('aria-hidden'),inert:!!el.closest('[inert]'),rect:el.getBoundingClientRect().toJSON()}))};return {ok:false,error:String(e.message||e)+'\n'+String(e.stack||''),...reports};}
 }
 
 window.latencyReport=null;
