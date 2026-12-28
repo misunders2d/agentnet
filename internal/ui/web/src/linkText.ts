@@ -44,16 +44,41 @@ function portableAddress(source: string, start: number): string | undefined {
   if (portableLink(href)) return href;
 }
 
-function startPortable(source: string): number {
-  // Do not split Marked's text token at rejected candidates. That would make
-  // the lexer process and merge a new text fragment for every false positive.
-  for (let at = source.indexOf(portableStart); at !== -1; at = source.indexOf(portableStart, at + portableStart.length)) {
-    // Marked passes source.slice(1) to startInline. The tokenizer checks
-    // the full preceding text again, including the missing first character.
-    const clippedBoundary = (at === 4 && /^ink:/i.test(source)) ||
-      (at <= 2 && /^[\uDC00-\uDFFF]\uFE0F?$/.test(source.slice(0, at)));
-    if ((clippedBoundary || portablePrefix(source, at)) && portableAddress(source, at)) return at;
+type PortableScan = { source: string; next: number; cursor: number };
+const portableScans = new WeakMap<Lexer, PortableScan>();
+
+class LinkLexer extends Lexer {
+  inlineTokens(source: string, tokens?: Token[]): Token[] {
+    if (!this.options.extensions?.startInline?.includes(startPortable)) return super.inlineTokens(source, tokens);
+    // Each nested Markdown span has its own source and cursor. Restore the
+    // enclosing scan when Marked returns to that span.
+    const parent = portableScans.get(this);
+    portableScans.set(this, {source, next: -1, cursor: 0});
+    try {
+      return super.inlineTokens(source, tokens);
+    } finally {
+      if (parent) portableScans.set(this, parent);
+      else portableScans.delete(this);
+    }
   }
+}
+
+function startPortable(this: { lexer: Lexer }, remaining: string): number {
+  const scan = portableScans.get(this.lexer);
+  if (!scan) return -1;
+  // Marked passes source.slice(1). Its length identifies the current offset
+  // within this inline span. Advance over each rejected candidate only once.
+  const offset = scan.source.length - remaining.length;
+  if (scan.next >= offset) return scan.next - offset;
+  scan.cursor = Math.max(offset, scan.cursor);
+  for (let at = scan.source.indexOf(portableStart, scan.cursor); at !== -1; at = scan.source.indexOf(portableStart, scan.cursor)) {
+    scan.cursor = at + portableStart.length;
+    if (portablePrefix(scan.source, at) && portableAddress(scan.source, at)) {
+      scan.next = at;
+      return at - offset;
+    }
+  }
+  scan.cursor = scan.source.length;
   return -1;
 }
 
@@ -82,12 +107,12 @@ const markdownExtensions = (text: string) => text.includes(portableStart)
   : (text.includes("^^") ? underlineOnly : undefined);
 
 export function markdownInlineTokens(text: string): Token[] {
-  return new Lexer({ ...markdownOptions, extensions: markdownExtensions(text) }).inlineTokens(text);
+  return new LinkLexer({ ...markdownOptions, extensions: markdownExtensions(text) }).inlineTokens(text);
 }
 
 export function markdownTokens(text: string, spoilers: SpoilerMode = "mask"): Token[] {
   if (!text.includes("||") || spoilers === "literal") {
-    return new Lexer({ ...markdownOptions, extensions: markdownExtensions(text) }).lex(text);
+    return new LinkLexer({ ...markdownOptions, extensions: markdownExtensions(text) }).lex(text);
   }
   if (spoilers === "mask") return markdownTokens(maskSpoilers(text), "literal");
   const ranges = spoilerRanges(text);
@@ -124,7 +149,7 @@ export function markdownTokens(text: string, spoilers: SpoilerMode = "mask"): To
     }
     return source + text.slice(at);
   }
-  const lex = (source: string) => new Lexer({ ...markdownOptions, extensions }).lex(source);
+  const lex = (source: string) => new LinkLexer({ ...markdownOptions, extensions }).lex(source);
   const tokens = lex(shield());
   if (seen.size === ranges.length) return tokens;
   // GFM can consume a marker as literal code, HTML or a link destination.
@@ -235,7 +260,7 @@ export function rawLinkParts(text: string): LinkPart[] {
       }
     }
   }
-  scan(text, new Lexer({ gfm: true, extensions: text.includes(portableStart) ? portableExtensions : undefined }).lex(text), 0);
+  scan(text, new LinkLexer({ gfm: true, extensions: text.includes(portableStart) ? portableExtensions : undefined }).lex(text), 0);
   const parts: LinkPart[] = [];
   let cursor = 0;
   for (const link of links) {
