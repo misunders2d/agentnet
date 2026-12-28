@@ -30,6 +30,7 @@ func TestGroupGuestPublicJourney(t *testing.T) {
 	oldCaps := slices.DeleteFunc(slices.Clone(ownCaps), func(c string) bool { return c == protocol.CapGroupHumanParticipation })
 	for _, legacy := range []*Agent{guest} {
 		signCapsAfter(t, legacy, oldCaps)
+		capsSeenBy(t, legacy, carol)
 		support, err := carol.HumanInviteSupport(tctx(t), conv, guest.Address)
 		if err != nil {
 			t.Fatal(err)
@@ -45,6 +46,7 @@ func TestGroupGuestPublicJourney(t *testing.T) {
 			t.Fatal("legacy group guest invitation succeeded")
 		}
 		roomReader(t, legacy)
+		capsSeenBy(t, legacy, carol)
 	}
 	old, err := carol.SendConv(tctx(t), conv, ConvOutgoing{Body: "selected earlier context"})
 	if err != nil {
@@ -108,6 +110,7 @@ func TestGroupGuestPublicJourney(t *testing.T) {
 	runAgent(t, other)
 	publishGroupFixtureCaps(t, other, true)
 	roomReader(t, other)
+	capsSeenBy(t, other, w.bob)
 	second, err := w.bob.InviteHuman(tctx(t), conv, other.Address, nil, "")
 	if err != nil {
 		t.Fatal(err)
@@ -155,6 +158,7 @@ func TestGroupGuestPublicJourney(t *testing.T) {
 	}
 	// A late legacy session holds the exact signed end until its reader updates.
 	signCapsAfter(t, guest, oldCaps)
+	capsSeenBy(t, guest, w.bob)
 	if _, err = w.bob.DismissParticipation(tctx(t), p.PID); err != nil {
 		t.Fatal(err)
 	}
@@ -169,6 +173,7 @@ func TestGroupGuestPublicJourney(t *testing.T) {
 		t.Fatalf("unsupported guest received end: %+v %v", x, e)
 	}
 	roomReader(t, guest)
+	capsSeenBy(t, guest, w.bob)
 	features, e := w.bob.relayFeatures(tctx(t))
 	if e != nil {
 		t.Fatal(e)

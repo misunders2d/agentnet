@@ -262,6 +262,7 @@ func TestGroupGuestCancelledInvitationAcceptedUnaware(t *testing.T) {
 		roomReader(t, a)
 	}
 	inviter, guest, conv := w.alice, w.bob, p.Root.ID()
+	capsSeenBy(t, guest, inviter)
 	first, err := inviter.InviteHuman(tctx(t), conv, guest.Address, nil, "first")
 	if err != nil {
 		t.Fatal(err)
@@ -279,6 +280,10 @@ func TestGroupGuestCancelledInvitationAcceptedUnaware(t *testing.T) {
 		t.Fatalf("stale accept revived cancelled invitation at inviter: %+v", ip)
 	}
 	eventually(t, "guest learns cancellation", func() bool { p, e := guest.Participation(first.PID); return e == nil && p.State == PartDismissed })
+	// The restarted guest is a new session: it can be connected, and learn the
+	// cancellation, before it has said what it reads.
+	roomReader(t, guest)
+	capsSeenBy(t, guest, inviter)
 	second, err := inviter.InviteHuman(tctx(t), conv, guest.Address, nil, "second")
 	if err != nil {
 		t.Fatal(err)
