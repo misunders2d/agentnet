@@ -11,6 +11,9 @@ import (
 // web/CONTRACTS.md, "Theme check"). AGENTNET_THEME_SKINS=id=DIR,... adds
 // packages from elsewhere, such as Pulp from agentnet-skins.
 func TestThemeScreensRendered(t *testing.T) {
+	t.Run("clock across pages", func(t *testing.T) {
+		t.Log(browserCheck(t, "testdata/theme_clock_check.cjs"))
+	})
 	skins := []string{"office", "comic"}
 	for _, extra := range strings.Split(os.Getenv("AGENTNET_THEME_SKINS"), ",") {
 		if id, _, ok := strings.Cut(extra, "="); ok {
@@ -25,8 +28,4 @@ func TestThemeScreensRendered(t *testing.T) {
 			})
 		}
 	}
-}
-
-func TestThemeClockAcrossPagesRendered(t *testing.T) {
-	t.Log(browserCheck(t, "testdata/theme_clock_check.cjs"))
 }
