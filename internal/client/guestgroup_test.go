@@ -16,17 +16,17 @@ import (
 )
 
 // groupGuestWorld is a running group of three with an outside person.
-func groupGuestWorld(t *testing.T) (w *world, carol, guest *Agent, conv string) {
+func groupGuestWorld(t *testing.T) (w *world, carol, guest *Agent, conv string, stopGuest func()) {
 	t.Helper()
 	w, carol, packet, _ := groupTurnsFixture(t)
 	guest = proofReader(t, w, "guest")
-	runAgent(t, guest)
+	stopGuest = runAgent(t, guest)
 	publishGroupFixtureCaps(t, guest, true)
 	for _, a := range []*Agent{w.alice, w.bob, carol, guest} {
 		fakeNotify(a)
 		roomReader(t, a)
 	}
-	return w, carol, guest, packet.State.Conv
+	return w, carol, guest, packet.State.Conv, stopGuest
 }
 
 // groupGuestDevice links one more human device to the guest and runs it.
@@ -61,7 +61,7 @@ func groupGuestAccepted(t *testing.T, w *world, carol, guest *Agent, conv string
 // selected excerpt, members' posts and the guest's own, with files; and it
 // stops at the end of the visit.
 func TestGuestHistoryOfGroup(t *testing.T) {
-	w, carol, guest, conv := groupGuestWorld(t)
+	w, carol, guest, conv, _ := groupGuestWorld(t)
 	phone := groupGuestDevice(t, guest, "phone")
 	old := guestPost(t, carol, conv, "selected earlier", ConvOutgoing{})
 	guestPost(t, carol, conv, "private earlier", ConvOutgoing{})
@@ -155,7 +155,7 @@ func TestGuestHistoryOfGroup(t *testing.T) {
 // nothing else, keeps following when the group changes, and the group's
 // proof, context and history are believed from the guest device alone.
 func TestGuestHistoryOfGroupLateDevice(t *testing.T) {
-	w, carol, guest, conv := groupGuestWorld(t)
+	w, carol, guest, conv, stopGuest := groupGuestWorld(t)
 	topic := protocol.NewID()
 	guestPost(t, carol, conv, "opens the topic", ConvOutgoing{Topic: topic})
 	eventually(t, "topic at a member", func() bool { return humanBodyCount(t, w.bob, conv, "opens the topic") == 1 })
@@ -273,5 +273,45 @@ func TestGuestHistoryOfGroupLateDevice(t *testing.T) {
 	}
 	if err := phone.acceptGroupVisitorContext(tctx(t), packet, envelope.Inner{Conv: conv, PID: pid}, guest.Self(), phone.groupVisitorReader(packet.Root, pid, guest.Self())); err != nil {
 		t.Fatalf("the guest device's own context: %v", err)
+	}
+
+	// While the group's context is missing nobody can tell who may read, so a
+	// file's bytes wait and an offer is not taken for an ordinary member's.
+	file := filepath.Join(t.TempDir(), "own.txt")
+	if err := os.WriteFile(file, []byte("SYNTHETIC GROUP FILE"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	sent := guestPost(t, guest, conv, "a file", ConvOutgoing{PID: pid, Topic: topic, Files: []OutgoingFile{{Path: file}}})
+	eventually(t, "the file's message", func() bool { return humanBodyCount(t, phone, conv, "a file") == 1 })
+	guestSettled(t, guest)
+	var sha, id, raw string
+	if err := guest.store.db.QueryRow(`SELECT sha256 FROM sent_attachments WHERE name='own.txt' LIMIT 1`).Scan(&sha); err != nil {
+		t.Fatal(err)
+	}
+	if err := guest.serveFile(tctx(t), phone.Address, conv, sent.LID, sha); err != nil {
+		t.Fatal(err)
+	}
+	if err := guest.store.db.QueryRow(`SELECT id,envelope FROM outbox WHERE sub='file' AND recipient=? ORDER BY rowid DESC LIMIT 1`, phone.Address).Scan(&id, &raw); err != nil {
+		t.Fatal(err)
+	}
+	var offer envelope.Envelope
+	if err := json.Unmarshal([]byte(raw), &offer); err != nil {
+		t.Fatal(err)
+	}
+	stopGuest()
+	if _, err := guest.store.db.Exec(`UPDATE outbox SET state='queued' WHERE id=?`, id); err != nil {
+		t.Fatal(err)
+	}
+	if handled, allowed, err := guest.mayDeliverGuestFile(offer); err != nil || !handled || !allowed {
+		t.Fatalf("with the context: handled=%v allowed=%v err=%v", handled, allowed, err)
+	}
+	if _, err := guest.store.db.Exec(`DELETE FROM group_context WHERE conv=?`, conv); err != nil {
+		t.Fatal(err)
+	}
+	if handled, allowed, err := guest.mayDeliverGuestFile(offer); err != nil || !handled || allowed {
+		t.Fatalf("without the context: handled=%v allowed=%v err=%v", handled, allowed, err)
+	}
+	if n := guestOutbox(t, guest, `id=? AND state='queued'`, id); n != 1 {
+		t.Fatal("the offer was given up instead of waiting")
 	}
 }

@@ -2,6 +2,7 @@ package client
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -589,5 +590,114 @@ func TestGuestHistoryRefusedBeforeUpdate(t *testing.T) {
 	eventually(t, "the refused copy after the update", func() bool { return humanBodyCount(t, phone, conv, "refused by the old build") == 1 })
 	if reason := heldReason(t, phone, id); reason != "" {
 		t.Fatalf("still held: %s", reason)
+	}
+}
+
+// A second visit to the same chat opens nothing of the first, which ended:
+// neither a file asked for now, nor one already on its way, at either end.
+func TestGuestHistoryFilesStayWithTheirVisit(t *testing.T) {
+	w, guest, conv, _, _ := humanWorld(t)
+	phone := humanLinked(t, guest)
+	first := guestAccepted(t, w.alice, guest, conv, nil, nil)
+	file := filepath.Join(t.TempDir(), "first.txt")
+	if err := os.WriteFile(file, []byte("SYNTHETIC FIRST VISIT"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	sent := guestPost(t, w.alice, conv, "file of the first visit", ConvOutgoing{Files: []OutgoingFile{{Path: file}}})
+	eventually(t, "the message on the linked device", func() bool { return humanBodyCount(t, phone, conv, "file of the first visit") == 1 })
+	guestSettled(t, guest)
+	var sha string
+	if err := w.alice.store.db.QueryRow(`SELECT sha256 FROM sent_attachments LIMIT 1`).Scan(&sha); err != nil {
+		t.Fatal(err)
+	}
+	if err := guest.serveFile(tctx(t), phone.Address, conv, sent.LID, sha); err != nil {
+		t.Fatalf("while the visit lasts: %v", err)
+	}
+	var id, raw string
+	if err := guest.store.db.QueryRow(`SELECT id,envelope FROM outbox WHERE sub='file' AND recipient=? ORDER BY rowid DESC LIMIT 1`, phone.Address).Scan(&id, &raw); err != nil {
+		t.Fatal(err)
+	}
+	var offer envelope.Envelope
+	if err := json.Unmarshal([]byte(raw), &offer); err != nil {
+		t.Fatal(err)
+	}
+	handover := func() (bool, bool) {
+		t.Helper()
+		if _, err := guest.store.db.Exec(`UPDATE outbox SET state='queued' WHERE id=?`, id); err != nil {
+			t.Fatal(err)
+		}
+		handled, allowed, err := guest.mayDeliverGuestFile(offer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return handled, allowed
+	}
+	if handled, allowed := handover(); !handled || !allowed {
+		t.Fatalf("an offer of the current visit: handled=%v allowed=%v", handled, allowed)
+	}
+	if err := guestFileReadable(phone.store.db, conv, sent.LID, guest.Self()); err != nil {
+		t.Fatalf("the reader of the current visit: %v", err)
+	}
+
+	if _, err := w.alice.DismissParticipation(tctx(t), first); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range []*Agent{guest, phone, w.bob} {
+		eventually(t, "the first visit's end", func() bool { return pollState(t, a, first).State == PartDismissed })
+	}
+	second := guestAccepted(t, w.alice, guest, conv, nil, nil)
+	eventually(t, "the second visit on the linked device", func() bool { return pollState(t, phone, second).HumanActive() })
+	if err := guest.serveFile(tctx(t), phone.Address, conv, sent.LID, sha); !errors.Is(err, errGuestFile) {
+		t.Fatalf("a file of the ended visit was served: %v", err)
+	}
+	if handled, allowed := handover(); !handled || allowed {
+		t.Fatalf("an offer of the ended visit: handled=%v allowed=%v", handled, allowed)
+	}
+	if err := guestFileReadable(phone.store.db, conv, sent.LID, guest.Self()); !errors.Is(err, errGuestFile) {
+		t.Fatalf("the reader takes a file of the ended visit: %v", err)
+	}
+}
+
+// Someone invited back is a guest again on all their devices, also when their
+// first visit ended before the device was linked, and when copying ran between
+// the new invitation and its acceptance.
+func TestGuestHistoryOfSecondVisit(t *testing.T) {
+	w, guest, conv, lids, _ := humanWorld(t)
+	first := guestAccepted(t, w.alice, guest, conv, nil, nil)
+	guestPost(t, w.alice, conv, "during the first visit", ConvOutgoing{})
+	eventually(t, "guest holds it", func() bool { return humanBodyCount(t, guest, conv, "during the first visit") == 1 })
+	if _, err := w.alice.DismissParticipation(tctx(t), first); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range []*Agent{guest, w.bob} {
+		eventually(t, "the first visit's end", func() bool { return pollState(t, a, first).State == PartDismissed })
+	}
+	phone := humanLinked(t, guest)
+	guestSettled(t, guest)
+	if n := inboxCount(t, phone, `conv=?`, conv); n != 0 {
+		t.Fatalf("%d rows of a visit that ended before the device was linked", n)
+	}
+	p, err := w.alice.InviteHuman(tctx(t), conv, guest.Address, lids[:1], "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "invited back", func() bool { return pollState(t, guest, p.PID).State == PartInvited })
+	guestSettled(t, guest)
+	if n := inboxCount(t, phone, `conv=?`, conv); n != 0 {
+		t.Fatalf("%d rows before the invitation was accepted", n)
+	}
+	if _, err := guest.AcceptParticipation(tctx(t), p.PID); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range []*Agent{w.alice, w.bob, phone} {
+		eventually(t, "a guest again at "+a.Address, func() bool { return pollState(t, a, p.PID).HumanActive() })
+	}
+	guestPost(t, w.bob, conv, "during the second visit", ConvOutgoing{})
+	eventually(t, "the second visit on the linked device", func() bool {
+		return humanBodyCount(t, phone, conv, "during the second visit") == 1 && humanBodyCount(t, phone, conv, "deploy failed at step 3") == 1
+	})
+	guestSettled(t, guest)
+	if humanBodyCount(t, phone, conv, "during the first visit") != 0 {
+		t.Fatal("a message of the ended visit was shared")
 	}
 }

@@ -296,7 +296,11 @@ func (a *Agent) fileCarrier(to identity.Public, conv string, raw []byte, body st
 	if err != nil {
 		return outCopy{}, err
 	}
-	if root, e := protocol.ParseConvRoot(raw); e == nil && root.Kind == protocol.ConvKindGroup && !guest {
+	if guest {
+		copy.recipientFP = to.Fingerprint()
+		return copy, a.bindGuestFile(copy, to)
+	}
+	if root, e := protocol.ParseConvRoot(raw); e == nil && root.Kind == protocol.ConvKindGroup {
 		packet, e := groupTurnPacketIn(a.store.db, conv)
 		if e != nil {
 			return outCopy{}, e

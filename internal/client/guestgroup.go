@@ -36,10 +36,14 @@ func guestContextWaits(err error) bool {
 // verified context held here, and one of their devices is or was its guest.
 func guestGroup(q dbq, conv string, me personRow) (bool, error) {
 	member, known, err := groupMemberHere(q, conv, me)
-	if err != nil || member || !known {
+	if err != nil || member {
 		return false, err
 	}
-	return guestInvited(q, conv, "", me.info.Person)
+	invited, err := guestInvited(q, conv, "", me.info.Person)
+	if err == nil && invited && !known {
+		return false, ErrGroupContextPending
+	}
+	return invited, err
 }
 
 // groupMemberHere reports whether me is a member of group conv; known is
@@ -56,11 +60,11 @@ func groupMemberHere(q dbq, conv string, me personRow) (member, known bool, err 
 }
 
 // guestInvited reports whether a signed invitation held here (pid's, or any)
-// names a device of person as a visiting person guest of group conv.
+// names a device of person as a person guest of conv, visiting a group.
 func guestInvited(q dbq, conv, pid, person string) (bool, error) {
 	var found bool
 	err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM participation_events WHERE conv=? AND (?='' OR pid=?) AND type=?
-		AND json_extract(event,'$.role')=? AND json_extract(event,'$.host.person')=? AND json_extract(event,'$.group.host_role')='visitor')`,
+		AND json_extract(event,'$.role')=? AND json_extract(event,'$.host.person')=? AND coalesce(json_extract(event,'$.group.host_role'),'visitor')='visitor')`,
 		conv, pid, pid, protocol.EventInvite, protocol.RoleHuman, person).Scan(&found)
 	return found, err
 }

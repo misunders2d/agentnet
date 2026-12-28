@@ -30,7 +30,9 @@ import (
 // guest_history_copies is what the host already looked at for each device: the
 // copy carrying a source row, or no carrier for a row that is not the guest's.
 // Rows are found by their absence here, never by a cursor, so guests accepted
-// before this program, or before a device was linked, are copied as well.
+// before this program, or before a device was linked, are copied as well. A row
+// passed over while every visit was over is marked guestHistoryClosed and looked
+// at again once the person is a guest again.
 const guestHistorySchema = `
 CREATE TABLE guest_history_copies(
  recipient_fp TEXT NOT NULL,conv TEXT NOT NULL,source_dir TEXT NOT NULL,source_id TEXT NOT NULL,
@@ -262,6 +264,33 @@ type guestHistoryScope struct {
 	infos []ParticipationInfo
 }
 
+// open reports whether some visit of the scope is not over.
+func (s guestHistoryScope) open() bool {
+	return slices.ContainsFunc(s.infos, func(p ParticipationInfo) bool { return p.State != PartDismissed && p.State != PartDeclined })
+}
+
+// unresolved reports whether item names a visit of this person that the scope
+// does not list: an invitation not accepted yet, or not provable now.
+func (s guestHistoryScope) unresolved(q dbq, item HistoryItem) (bool, error) {
+	var pids []string
+	if item.Sub == envelope.SubEvent || item.Sub == envelope.SubExcerpt {
+		pids = append(pids, item.PID)
+	} else if item.Human != nil {
+		for _, h := range item.Human.Audience {
+			pids = append(pids, h.PID)
+		}
+	}
+	for _, pid := range pids {
+		if pid == "" || slices.ContainsFunc(s.infos, func(p ParticipationInfo) bool { return p.PID == pid }) {
+			continue
+		}
+		if invited, err := guestInvited(q, s.conv, pid, s.infos[0].Host.Person); err != nil || invited {
+			return invited, err
+		}
+	}
+	return false, nil
+}
+
 // guestHistoryScopes lists them from this device's own signed acceptances.
 func (a *Agent) guestHistoryScopes() ([]guestHistoryScope, error) {
 	rows, err := a.store.db.Query(`SELECT DISTINCT conv,pid FROM participation_events WHERE author=? AND type=? ORDER BY conv,pid`, a.Self().Fingerprint(), protocol.EventAccept)
@@ -305,28 +334,27 @@ func (a *Agent) guestHistoryScopes() ([]guestHistoryScope, error) {
 	return out, nil
 }
 
+// guestHistoryOf reports whether an item names participation p: its own signed
+// record or excerpt, or a turn captured for it.
+func guestHistoryOf(item HistoryItem, p ParticipationInfo) bool {
+	if item.Sub == envelope.SubEvent || item.Sub == envelope.SubExcerpt {
+		return item.PID == p.PID
+	}
+	return item.Human != nil && slices.ContainsFunc(item.Human.Audience, func(s envelope.HumanScope) bool { return s.PID == p.PID })
+}
+
 // guestHistoryPID names the own participation a source row belongs to. none
 // reports a row that never will be the guest's: its signed content names no
 // participation of this person that is or may become active.
 func guestHistoryPID(item HistoryItem, infos []ParticipationInfo) (pid string, none bool) {
 	open := false // some own participation is not over
 	for _, p := range infos {
-		ended := p.State == PartDismissed || p.State == PartDeclined
-		match := false
-		switch {
-		case item.Sub == envelope.SubEvent:
-			if match = item.PID == p.PID; match {
-				ended = false // an end is a record too; whether it goes is decided with what went before
-			}
-		case item.Sub == envelope.SubExcerpt:
-			match = item.PID == p.PID
-		case item.Human != nil:
-			match = slices.ContainsFunc(item.Human.Audience, func(s envelope.HumanScope) bool { return s.PID == p.PID })
-		}
-		if match && !ended {
+		over := p.State == PartDismissed || p.State == PartDeclined
+		// An end is a record too; whether it goes is decided with what went before.
+		if guestHistoryOf(item, p) && (!over || item.Sub == envelope.SubEvent) {
 			return p.PID, false
 		}
-		open = open || p.State != PartDismissed && p.State != PartDeclined
+		open = open || !over
 	}
 	if item.Sub != envelope.SubEvent {
 		return "", true
@@ -416,12 +444,25 @@ func (a *Agent) syncGuestHistory(ctx context.Context) (more, waits bool, err err
 	return more, waits, err
 }
 
+// guestHistoryClosed marks (as hash, without a carrier) a row passed over while
+// every visit was over.
+const guestHistoryClosed = "closed"
+
 // guestHistoryUnseen selects the source rows of a conversation that have no
-// entry (or no usable copy) for one device.
-const guestHistoryUnseen = `conv=? AND dir||'/'||id NOT IN (SELECT g.source_dir||'/'||g.source_id FROM guest_history_copies g LEFT JOIN outbox o ON o.id=g.carrier WHERE g.recipient_fp=? AND g.conv=? AND (g.carrier='' OR o.state IN ` + guestHistorySourceState + `))`
+// entry (or no usable copy) for one device; its last argument is what a mark
+// must not be to count.
+const guestHistoryUnseen = `conv=? AND dir||'/'||id NOT IN (SELECT g.source_dir||'/'||g.source_id FROM guest_history_copies g LEFT JOIN outbox o ON o.id=g.carrier WHERE g.recipient_fp=? AND g.conv=? AND (g.carrier='' AND g.hash<>? OR o.state IN ` + guestHistorySourceState + `))`
+
+func (s guestHistoryScope) unseen(dev identity.Public) []any {
+	reopened := "none"
+	if s.open() {
+		reopened = guestHistoryClosed
+	}
+	return []any{s.conv, dev.Fingerprint(), s.conv, reopened}
+}
 
 func (a *Agent) guestHistoryDue(dev identity.Public, scope guestHistoryScope) (bool, error) {
-	rows, err := a.historySourceRows(a.store.db, guestHistoryUnseen, "conv,ms,id", 1, scope.conv, dev.Fingerprint(), scope.conv)
+	rows, err := a.historySourceRows(a.store.db, guestHistoryUnseen, "conv,ms,id", 1, scope.unseen(dev)...)
 	return len(rows) > 0, err
 }
 
@@ -451,7 +492,7 @@ func (a *Agent) guestHistoryPage(ctx context.Context, dev identity.Public, scope
 				break
 			}
 			rows, e := a.historySourceRows(a.store.db, guestHistoryUnseen+" AND "+kind+" AND (ms>? OR ms=? AND id>?)", "conv,ms,id", historyPage,
-				scope.conv, dev.Fingerprint(), scope.conv, at.Ms, at.Ms, at.ID)
+				append(scope.unseen(dev), at.Ms, at.Ms, at.ID)...)
 			if e != nil {
 				return false, e
 			}
@@ -495,6 +536,12 @@ func (a *Agent) prepareGuestHistory(ctx context.Context, dev identity.Public, ra
 	}
 	pid, none := guestHistoryPID(item, scope.infos)
 	if none {
+		if unknown, err := scope.unresolved(a.store.db, item); err != nil || unknown {
+			return nil, err
+		}
+		if !scope.open() {
+			return &guestHistoryCopy{source: it, hash: guestHistoryClosed}, nil
+		}
 		return &guestHistoryCopy{source: it}, nil
 	}
 	if pid == "" {
@@ -923,7 +970,9 @@ func guestHistoryHostPID(q dbq, conv string, item HistoryItem, host identity.Pub
 	}
 	pid, _ := guestHistoryPID(item, infos)
 	if pid == "" {
-		if slices.ContainsFunc(infos, func(p ParticipationInfo) bool { return p.State == PartDismissed }) {
+		// Only what belongs to the ended visit itself: another one's records may
+		// come before its invitation.
+		if slices.ContainsFunc(infos, func(p ParticipationInfo) bool { return p.State == PartDismissed && guestHistoryOf(item, p) }) {
 			return "", guestHistoryNever("this guest's access ended")
 		}
 		return "", guestHistoryWaits("guest history waits for its signed invitation")
@@ -934,6 +983,8 @@ func guestHistoryHostPID(q dbq, conv string, item HistoryItem, host identity.Pub
 // guestConversation reports whether this installation's person can read conv
 // only as a guest: a DM they are no member of, or a group whose verified
 // context does not list them while one of their devices accepted a guest visit.
+// While that context is missing, a person once invited there gets
+// ErrGroupContextPending: unknown is never "no guest".
 func guestConversation(q dbq, conv string) (bool, error) {
 	root, _, found, err := conversationIn(q, conv)
 	if err != nil || !found {
@@ -960,7 +1011,7 @@ func (a *Agent) guestFileAllowed(q dbq, conv, lid string, reader identity.Public
 		return err
 	}
 	rows, err := q.Query(`SELECT g.pid,g.source_dir,g.source_id,g.hash FROM guest_history_copies g WHERE g.recipient_fp=? AND g.conv=? AND g.carrier<>''
-		AND g.source_id IN (SELECT id FROM inbox WHERE conv=? AND lid=? UNION ALL SELECT id FROM outbox WHERE conv=? AND lid=?)`,
+		AND g.source_dir<>'`+guestFileDir+`' AND g.source_id IN (SELECT id FROM inbox WHERE conv=? AND lid=? UNION ALL SELECT id FROM outbox WHERE conv=? AND lid=?)`,
 		reader.Fingerprint(), conv, conv, lid, conv, lid)
 	if err != nil {
 		return err
@@ -993,7 +1044,9 @@ func (a *Agent) admitGuestFile(env envelope.Envelope, in envelope.Inner, sender 
 	if in.Sub != envelope.SubFile {
 		return false, nil
 	}
-	if guest, err := guestConversation(a.store.db, in.Conv); err != nil || !guest {
+	if guest, err := guestConversation(a.store.db, in.Conv); guestContextWaits(err) {
+		return true, hold(reasonProof, err.Error())
+	} else if err != nil || !guest {
 		return false, err
 	}
 	var m fileMsg
@@ -1007,7 +1060,7 @@ func (a *Agent) admitGuestFile(env envelope.Envelope, in envelope.Inner, sender 
 		if m.Type != "offer" || !m.Available {
 			return nil
 		}
-		return guestAccessLasts(q, in.Conv, sender)
+		return guestFileReadable(q, in.Conv, m.LID, sender)
 	}
 	err = a.admitFile(env, in, fromQuarantine, hold, check)
 	if errors.Is(err, errHistoryRecoveryAuthority) || errors.Is(err, errGuestFile) {
@@ -1016,19 +1069,82 @@ func (a *Agent) admitGuestFile(env envelope.Envelope, in envelope.Inner, sender 
 	return true, err
 }
 
+// guestFileReadable requires, at the reading device, that the very visit of
+// host that message lid was shared with still lasts. Another visit to the same
+// conversation says nothing about it.
+func guestFileReadable(q dbq, conv, lid string, host identity.Public) error {
+	infos, err := guestHistoryInfos(q, conv, host)
+	if err != nil {
+		return err
+	}
+	rows, err := q.Query(`SELECT coalesce(sub,''),coalesce(pid,''),coalesce(human,'') FROM inbox WHERE conv=? AND lid=?`, conv, lid)
+	if err != nil {
+		return err
+	}
+	var items []HistoryItem
+	for rows.Next() {
+		var item HistoryItem
+		var human string
+		if err = rows.Scan(&item.Sub, &item.PID, &human); err == nil && human != "" {
+			err = json.Unmarshal([]byte(human), &item.Human)
+		}
+		if err != nil {
+			break
+		}
+		items = append(items, item)
+	}
+	if err = errors.Join(err, rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	for _, item := range items {
+		pid, _ := guestHistoryPID(item, infos)
+		if slices.ContainsFunc(infos, func(p ParticipationInfo) bool { return p.PID == pid && p.HumanActive() }) {
+			return nil
+		}
+	}
+	return errGuestFile
+}
+
+// guestFileDir marks a guest_history_copies entry that binds a file request or
+// offer (source_id and carrier) to its message's logical id (hash).
+const guestFileDir = "file"
+
+// bindGuestFile records which message a guest's file carrier is about, before
+// it is queued: a sealed carrier no longer says so.
+func (a *Agent) bindGuestFile(copy outCopy, to identity.Public) error {
+	var m fileMsg
+	if err := json.Unmarshal([]byte(copy.in.Body), &m); err != nil {
+		return err
+	}
+	_, err := a.store.db.Exec(`INSERT INTO guest_history_copies(recipient_fp,conv,source_dir,source_id,pid,hash,carrier) VALUES(?,?,?,?,'',?,?)`,
+		to.Fingerprint(), copy.in.Conv, guestFileDir, copy.env.ID, m.LID, copy.env.ID)
+	return err
+}
+
 // mayDeliverGuestFile checks again when a file message of a guest's chat is
-// handed over: an offer's encrypted bytes go only while access lasts.
+// handed over: only to the exact device it was made for, and a file's bytes
+// only while the visit its message belongs to lasts.
 func (a *Agent) mayDeliverGuestFile(env envelope.Envelope) (handled, allowed bool, err error) {
-	var conv, state string
-	err = a.store.db.QueryRow(`SELECT coalesce(conv,''),state FROM outbox WHERE id=? AND sub='file'`, env.ID).Scan(&conv, &state)
+	var conv, state, lid, fp string
+	var bound bool
+	err = a.store.db.QueryRow(`SELECT coalesce(o.conv,''),o.state,g.carrier IS NOT NULL,coalesce(g.hash,''),coalesce(g.recipient_fp,'')
+		FROM outbox o LEFT JOIN guest_history_copies g ON g.carrier=o.id AND g.carrier<>'' AND g.source_dir=? WHERE o.id=? AND o.sub='file'`, guestFileDir, env.ID).
+		Scan(&conv, &state, &bound, &lid, &fp)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, false, nil
 	}
 	if err != nil {
 		return true, false, err
 	}
-	if guest, err := guestConversation(a.store.db, conv); err != nil || !guest {
-		return err != nil, false, err
+	guest, err := guestConversation(a.store.db, conv)
+	if guestContextWaits(err) {
+		return true, false, nil // who may read is not known now: it stays queued
+	}
+	if err != nil {
+		return true, false, err
+	}
+	if !guest && !bound {
+		return false, false, nil
 	}
 	if state != stateQueued {
 		return true, false, nil
@@ -1038,10 +1154,12 @@ func (a *Agent) mayDeliverGuestFile(env envelope.Envelope) (handled, allowed boo
 		return true, false, err
 	}
 	dev, listed := me.device(env.To)
-	if !ok || !listed || !me.roster.Human(dev.Fingerprint()) {
+	if !guest || !bound || !ok || !listed || dev.Fingerprint() != fp || !me.roster.Human(fp) {
 		err = errGuestFile
-	} else if err = guestHistoryDevices(a.store.db, a.Self(), dev); err == nil && len(env.Blobs) > 0 {
-		err = guestAccessLasts(a.store.db, conv, a.Self())
+	} else if len(env.Blobs) > 0 {
+		err = a.guestFileAllowed(a.store.db, conv, lid, dev)
+	} else {
+		err = guestHistoryDevices(a.store.db, a.Self(), dev)
 	}
 	if errors.Is(err, errHistoryRecoveryAuthority) {
 		return true, false, nil // a trust or key question is open: it stays queued
