@@ -3,9 +3,9 @@ on: {push: {branches: ['probe/**']}}
 permissions: {contents: read}
 jobs:
   probe:
-    strategy: {fail-fast: false, matrix: {os: [macos-15, macos-26], part: [1, 2]}}
+    strategy: {fail-fast: false, matrix: {os: [macos-26], part: [1, 2, 3]}}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
