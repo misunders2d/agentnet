@@ -9,6 +9,11 @@ Owner: "one person - one chat history!!" A chat someone joined as a guest on
 their laptop was missing on their phone, because an invitation is accepted by one
 exact device and only that device was given the history.
 
+Reused: AgentNet's own-device history (MEL-646, with the recorded WhatsApp
+multi-device reference: a person's device hands history to their others, end to
+end encrypted), its proof retry, file requests and member-list wake. New is only
+which chats may use it, and the check that decides it.
+
 - **The device that accepted is the only source.** It copies what it was granted
   to the person's other current human devices, as the ordinary encrypted
   own-device history copies (`envelope.SubHistory`): the selected earlier
@@ -37,7 +42,7 @@ exact device and only that device was given the history.
   their person as unreadable. The Hub's member list names the version; it only
   says what a program can read, never what it may. Test builds of v0.11.46 made
   before this change carry the same version and refuse the copies; the update
-  looks once more at what was refused from the person's own devices.
+  looks once more at those refusals (`guesthistoryrecovery.go`), at no other.
 
 Known limits: the browser gets no copies, since it signs no continuation
 capability. A file not opened before the visit ended cannot be fetched on the

@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"sync"
+	"time"
 )
 
 const maxHistorySweepMemo = 4096
@@ -198,8 +199,10 @@ func (a *Agent) runDirectHistoryUpkeep() bool {
 
 // guestHistoryUpkeep is where the guest history of this installation stands.
 type guestHistoryUpkeep struct {
-	guestClean   bool // clean at guestVersion (convWork.mu)
-	guestVersion storeVersion
+	guestLook settledLook
+	// guestWaits is when the member list last looked at was read, while a device
+	// cannot read guest history yet: only a newer list can say that it can.
+	guestWaits time.Time
 }
 
 // runOwnHistoryUpkeep runs both independent producers for own devices.
@@ -208,25 +211,39 @@ func (a *Agent) runOwnHistoryUpkeep(ctx context.Context) bool {
 	return direct || guest
 }
 
-// runGuestHistoryUpkeep runs syncGuestHistory with the same store-version
-// clean-skip guard; a device whose program cannot read it yet is no clean pass.
+// runGuestHistoryUpkeep runs syncGuestHistory over what may have changed since
+// it last left nothing to do: every chat after a change of a device, a copy or
+// a waiting device's program, else the chats written to, and none if none was.
 func (a *Agent) runGuestHistoryUpkeep(ctx context.Context) bool {
-	w := &a.convWork
-	before, beforeOK := a.store.idleVersion()
-	w.mu.Lock()
-	skip := beforeOK && w.guestClean && w.guestVersion == before
-	w.mu.Unlock()
-	if skip {
+	w := &a.convWork.guestHistoryUpkeep
+	l := &w.guestLook
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	moved, next, err := a.movedSince(l.mark)
+	if err != nil {
+		a.Logf("copying guest history: %v", err)
 		return false
 	}
-	more, waits, err := a.syncGuestHistory(ctx)
+	l.mark = next
+	list := a.MemberView().At
+	all := !l.clean || moved.all || moved.copies || !w.guestWaits.IsZero() && !w.guestWaits.Equal(list)
+	if !all && len(moved.convs) == 0 {
+		return false
+	}
+	var only []string
+	if !all {
+		only = moved.convs
+	}
+	l.clean = false
+	more, waits, err := a.syncGuestHistory(ctx, only...)
 	if err != nil {
 		a.Logf("copying guest history: %v", err)
 	}
-	after, afterOK := a.store.idleVersion()
-	w.mu.Lock()
-	w.guestClean = !more && !waits && err == nil && beforeOK && afterOK && before == after
-	w.guestVersion = after
-	w.mu.Unlock()
+	if waits {
+		w.guestWaits = list
+	} else if all {
+		w.guestWaits = time.Time{}
+	}
+	l.clean = !more && err == nil
 	return more
 }

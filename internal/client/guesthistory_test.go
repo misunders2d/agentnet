@@ -539,6 +539,32 @@ func TestGuestHistoryWaitsForOlderProgram(t *testing.T) {
 	if n := guestOutbox(t, guest, `sub='history'`); n != before {
 		t.Fatalf("%d copies for a program that can not read them", n-before)
 	}
+	// It waits for that device's program without looking at the store again.
+	looks := func() bool {
+		guest.convWork.readerWait.Store(false)
+		guest.runGuestHistoryUpkeep(tctx(t))
+		return guest.convWork.readerWait.Load()
+	}
+	guest.convWork.guestLook.clean = false // as after a start
+	if !looks() {
+		t.Fatal("the first turn did not look")
+	}
+	for i := 0; looks(); i++ {
+		if i == 5 {
+			t.Fatal("every idle turn looks again for a program that can not read the copies")
+		}
+	}
+	for range 3 {
+		if looks() {
+			t.Fatal("an idle turn looked again")
+		}
+	}
+	guest.members.mu.Lock()
+	guest.members.view.At = time.Now() // the next member list
+	guest.members.mu.Unlock()
+	if once, again := looks(), looks(); !once || again {
+		t.Fatalf("a new member list: looked at %v, again %v", once, again)
+	}
 	runs(guestHistoryRelease)
 	if _, waits, err := guest.syncGuestHistory(tctx(t)); err != nil || waits {
 		t.Fatalf("an updated reader: waits=%v err=%v", waits, err)
@@ -583,8 +609,51 @@ func TestGuestHistoryRefusedBeforeUpdate(t *testing.T) {
 	if humanBodyCount(t, phone, conv, "refused by the old build") != 0 {
 		t.Fatal("the old build admitted it")
 	}
-	if _, err := phone.store.db.Exec(guestHistoryReopen); err != nil {
+	// Refusals that are none of its business: an ordinary chat's history, a
+	// repeated copy, a notice the person dismissed, another person's message.
+	_, guestRoot, _, err := guest.store.conversation(conv)
+	if err != nil {
 		t.Fatal(err)
+	}
+	own := newDM(t, w.alice, guest)
+	guestPost(t, w.alice, own, "an ordinary chat", ConvOutgoing{})
+	eventually(t, "the ordinary chat", func() bool { _, _, found, e := guest.store.conversation(own); return e == nil && found })
+	_, ownRoot, _, err := guest.store.conversation(own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := func(from *Agent, conv string, root []byte, mark string) string {
+		t.Helper()
+		env := craft(t, from, phone, envelope.Inner{Kind: envelope.KindMessage, Conv: conv, Root: root, LID: protocol.NewID(), Body: "{}", Replica: true, Sub: envelope.SubHistory})
+		raw, _ := json.Marshal(env)
+		if err := phone.store.quarantine(env.ID, from.Address, reasonInvalid, raw); err != nil {
+			t.Fatal(err)
+		}
+		if mark != "" {
+			if _, err := phone.store.db.Exec(`UPDATE quarantine SET `+mark+` WHERE id=?`, env.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return env.ID
+	}
+	others := []string{refused(guest, own, ownRoot, ""), refused(guest, conv, guestRoot, "copy_of='"+id+"'"),
+		refused(guest, conv, guestRoot, "notice_archived=1"), refused(w.alice, conv, guestRoot, "")}
+	// It ran on the empty store when this device was made.
+	if _, err := phone.store.db.Exec(`DELETE FROM config WHERE k=?`, guestHistoryRecoveryScan); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // the second finds it done
+		if err := phone.recoverRefusedGuestHistory(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if reason := heldReason(t, phone, id); reason != reasonProof {
+		t.Fatalf("the refused copy is held as %q", reason)
+	}
+	for i, other := range others {
+		if reason := heldReason(t, phone, other); reason != reasonInvalid {
+			t.Fatalf("refusal %d changed to %q", i, reason)
+		}
 	}
 	runAgent(t, phone)
 	eventually(t, "the refused copy after the update", func() bool { return humanBodyCount(t, phone, conv, "refused by the old build") == 1 })
@@ -699,5 +768,19 @@ func TestGuestHistoryOfSecondVisit(t *testing.T) {
 	guestSettled(t, guest)
 	if humanBodyCount(t, phone, conv, "during the first visit") != 0 {
 		t.Fatal("a message of the ended visit was shared")
+	}
+}
+
+// The look for rows not copied yet runs after most changes: it must not read
+// the envelopes of the copies already made.
+func TestGuestHistoryLookReadsNoEnvelopes(t *testing.T) {
+	s, err := openStore(filepath.Join(t.TempDir(), "agent.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.db.Close()
+	plan := queryPlan(t, s.db.DB, recordedQuery{`SELECT id FROM (SELECT conv,'in' AS dir,id FROM inbox) WHERE ` + guestHistoryUnseen, []any{"c", "fp", "c", guestHistoryClosed}})
+	if !strings.Contains(plan, "SEARCH o USING COVERING INDEX outbox_carrier_state (id=?)") || strings.Contains(plan, "SCAN g") || strings.Contains(plan, "SCAN o") {
+		t.Fatalf("plan:\n%s", plan)
 	}
 }

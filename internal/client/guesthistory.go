@@ -39,15 +39,7 @@ CREATE TABLE guest_history_copies(
  pid TEXT NOT NULL,hash TEXT NOT NULL,carrier TEXT NOT NULL,
  PRIMARY KEY(recipient_fp,conv,source_dir,source_id));
 CREATE INDEX guest_history_carrier ON guest_history_copies(carrier) WHERE carrier<>'';
-CREATE INDEX participation_events_author ON participation_events(author,type);
-` + guestHistoryReopen
-
-// guestHistoryReopen runs once, when a program first knows guest history: what
-// it refused before from this person's own devices is looked at again. A test
-// build of guestHistoryRelease made before this change has the same version, so
-// it can be sent copies it refuses. What its person dismissed stays dismissed.
-const guestHistoryReopen = `UPDATE quarantine SET reason='` + reasonProof + `' WHERE reason='` + reasonInvalid + `' AND notice_archived=0
- AND sender IN (SELECT d.address FROM person_devices d JOIN persons p ON p.person=d.person WHERE p.state='` + personSelf + `');`
+CREATE INDEX participation_events_author ON participation_events(author,type);`
 
 // guestHistoryRelease is the first release that admits these copies. An older
 // one holds them as invalid, in front of its person, so it gets none until it
@@ -292,7 +284,8 @@ func (s guestHistoryScope) unresolved(q dbq, item HistoryItem) (bool, error) {
 }
 
 // guestHistoryScopes lists them from this device's own signed acceptances.
-func (a *Agent) guestHistoryScopes() ([]guestHistoryScope, error) {
+// only names the conversations to look at; none means all.
+func (a *Agent) guestHistoryScopes(only ...string) ([]guestHistoryScope, error) {
 	rows, err := a.store.db.Query(`SELECT DISTINCT conv,pid FROM participation_events WHERE author=? AND type=? ORDER BY conv,pid`, a.Self().Fingerprint(), protocol.EventAccept)
 	if err != nil {
 		return nil, err
@@ -302,6 +295,9 @@ func (a *Agent) guestHistoryScopes() ([]guestHistoryScope, error) {
 		var r [2]string
 		if err = rows.Scan(&r[0], &r[1]); err != nil {
 			break
+		}
+		if len(only) != 0 && !slices.Contains(only, r[0]) {
+			continue
 		}
 		refs = append(refs, r)
 	}
@@ -382,14 +378,11 @@ func (a *Agent) guestHistoryItem(q dbq, it historySourceRow) (HistoryItem, error
 	return item, nil
 }
 
-// guestHistoryReader reports whether dev's program admits these copies, from
+// guestHistoryProgram reports whether dev's program admits these copies, from
 // the Hub's member list: a capability name would not fit a device's signed
 // list any more, and the version says only what the program can read, never
-// what it may. A browser signs no continuation capability and is left out.
-func (a *Agent) guestHistoryReader(ctx context.Context, dev identity.Public, checked map[string]bool) bool {
-	if !a.ownSyncReader(ctx, dev, protocol.CapContinuation, checked) {
-		return false
-	}
+// what it may.
+func (a *Agent) guestHistoryProgram(dev identity.Public) bool {
 	for _, m := range a.MemberView().Members.Members {
 		if m.Address == dev.Address && (m.Version == protocol.Version && m.Version != "" || protocol.Current(m.Version, guestHistoryRelease)) {
 			return true
@@ -401,9 +394,10 @@ func (a *Agent) guestHistoryReader(ctx context.Context, dev identity.Public, che
 
 // syncGuestHistory queues what this device reads as an accepted guest for the
 // person's other human devices: one bounded page per device and turn. waits
-// reports a device whose program cannot read it yet.
-func (a *Agent) syncGuestHistory(ctx context.Context) (more, waits bool, err error) {
-	scopes, err := a.guestHistoryScopes()
+// reports a device whose program cannot read it yet. A browser signs no
+// continuation capability and is left out. only is guestHistoryScopes'.
+func (a *Agent) syncGuestHistory(ctx context.Context, only ...string) (more, waits bool, err error) {
+	scopes, err := a.guestHistoryScopes(only...)
 	if err != nil || len(scopes) == 0 {
 		return false, false, err
 	}
@@ -416,6 +410,10 @@ func (a *Agent) syncGuestHistory(ctx context.Context) (more, waits bool, err err
 		if dev.Address == a.Address || !me.roster.Human(dev.Fingerprint()) || guestHistoryDevices(a.store.db, a.Self(), dev) != nil {
 			continue
 		}
+		if !a.guestHistoryProgram(dev) {
+			waits = true
+			continue
+		}
 		for _, scope := range scopes {
 			group, e := a.guestContextDue(dev, scope)
 			if e == nil && group == nil {
@@ -424,7 +422,7 @@ func (a *Agent) syncGuestHistory(ctx context.Context) (more, waits bool, err err
 					continue
 				}
 			}
-			if e == nil && !a.guestHistoryReader(ctx, dev, checked) {
+			if e == nil && !a.ownSyncReader(ctx, dev, protocol.CapContinuation, checked) {
 				waits = true
 				break
 			}
@@ -450,8 +448,9 @@ const guestHistoryClosed = "closed"
 
 // guestHistoryUnseen selects the source rows of a conversation that have no
 // entry (or no usable copy) for one device; its last argument is what a mark
-// must not be to count.
-const guestHistoryUnseen = `conv=? AND dir||'/'||id NOT IN (SELECT g.source_dir||'/'||g.source_id FROM guest_history_copies g LEFT JOIN outbox o ON o.id=g.carrier WHERE g.recipient_fp=? AND g.conv=? AND (g.carrier='' AND g.hash<>? OR o.state IN ` + guestHistorySourceState + `))`
+// must not be to count. The named index holds a copy's state: without it each
+// look would read the envelope of every copy made.
+const guestHistoryUnseen = `conv=? AND dir||'/'||id NOT IN (SELECT g.source_dir||'/'||g.source_id FROM guest_history_copies g LEFT JOIN outbox o INDEXED BY outbox_carrier_state ON o.id=g.carrier WHERE g.recipient_fp=? AND g.conv=? AND (g.carrier='' AND g.hash<>? OR o.state IN ` + guestHistorySourceState + `))`
 
 func (s guestHistoryScope) unseen(dev identity.Public) []any {
 	reopened := "none"
@@ -1043,6 +1042,9 @@ var errGuestFile = fmt.Errorf("%w: this guest's access to that file ended", errP
 func (a *Agent) admitGuestFile(env envelope.Envelope, in envelope.Inner, sender identity.Public, fromQuarantine bool, hold func(string, string) error) (handled bool, err error) {
 	if in.Sub != envelope.SubFile {
 		return false, nil
+	}
+	if me, ok, err := a.store.selfPerson(a.Address); err != nil || !ok || !me.roster.Human(sender.Fingerprint()) || !me.roster.Human(a.Self().Fingerprint()) {
+		return false, err // agent hosts keep the ordinary checks
 	}
 	if guest, err := guestConversation(a.store.db, in.Conv); guestContextWaits(err) {
 		return true, hold(reasonProof, err.Error())

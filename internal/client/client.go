@@ -374,6 +374,11 @@ func openAgent(home string, id *identity.Identity, st *store) (*Agent, error) {
 		st.db.Close()
 		return nil, err
 	}
+	if err := a.recoverRefusedGuestHistory(); err != nil {
+		a.hub.release()
+		st.db.Close()
+		return nil, err
+	}
 	if err := a.recoverFrozenMemberCarriers(); err != nil {
 		a.hub.release()
 		st.db.Close()

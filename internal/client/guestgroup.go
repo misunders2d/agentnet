@@ -172,8 +172,8 @@ func (a *Agent) pinGuestAuthor(ctx context.Context, address string) error {
 // member of, from their own guest device; handled is false for all others.
 func (a *Agent) admitGroupGuestHistory(ctx context.Context, env envelope.Envelope, in envelope.Inner, root protocol.ConvRoot, sender identity.Public, fromQuarantine bool, hold func(string, string) error) (handled bool, err error) {
 	me, ok, err := a.store.selfPerson(a.Address)
-	if err != nil || !ok || !me.has(sender.Address, sender.Fingerprint()) {
-		return false, err
+	if err != nil || !ok || !me.has(sender.Address, sender.Fingerprint()) || !me.roster.Human(sender.Fingerprint()) || !me.roster.Human(a.Self().Fingerprint()) {
+		return false, err // agent hosts keep the ordinary checks
 	}
 	if _, _, found, err := a.store.conversation(in.Conv); err != nil {
 		return true, err
