@@ -160,6 +160,7 @@ if ! instrument notifications-denied "$RUNNER_TEMP/android-notifications-denied.
 stop_fixture
 adb -s "$serial" shell pm grant "$package" android.permission.POST_NOTIFICATIONS
 # Every invocation consumes its private test JS/seed in finally; restage both.
+for round in $(seq 12); do
 for suite in "${suites[@]}"; do
   stop_fixture
   for file in latency-fixture.mjs latency-input.json; do
@@ -171,8 +172,9 @@ for suite in "${suites[@]}"; do
     adb -s "$serial" shell chown "$app_uid:$app_uid" "$app_data/cache/$file"
     adb -s "$serial" shell chmod 600 "$app_data/cache/$file"
   done
-  output="$RUNNER_TEMP/android-latency-$suite.txt"
+  output="$RUNNER_TEMP/android-latency-$suite-$round.txt"
   if ! instrument latency "$output" "$suite"; then failed=1; fi
+done
 done
 stop_fixture
 adb -s "$serial" shell pm revoke "$package" android.permission.POST_NOTIFICATIONS

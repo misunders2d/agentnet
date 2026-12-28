@@ -958,7 +958,10 @@ class UpdaterInstrumentation : Instrumentation() {
             measured.put("nativeOS", "Android").put("engine", "MainActivity WebView")
                 .put("engineVersion", WebView.getCurrentWebViewPackage()?.versionName ?: "unknown")
                 .put("sdk", android.os.Build.VERSION.SDK_INT).put("device", android.os.Build.MODEL)
-            check(measured.toString().toByteArray().size <= 1048576) { "Latency result exceeds its bound." }
+            check(measured.toString().toByteArray().size <= 1048576) {
+                // A failed workload still says why.
+                "Latency result exceeds its bound. " + measured.optString("error").take(2000)
+            }
             // The report goes through the app's cache: a result Bundle near 340 KB lost
             // its Binder transaction (runs 42525260190, 42531731022), and the qualifier
             // reads the file whether or not the workload passed.
