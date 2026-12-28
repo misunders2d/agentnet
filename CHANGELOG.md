@@ -10,7 +10,7 @@ This record starts with v0.8.1; earlier releases remain on the
 
 - During an active DM visit, guests can edit or delete their own messages
   from the device that sent them.
-- Pasted AgentNet links open the exact chat, topic, or message you can
+- Pasted AgentNet links open the exact chat, topic, or thread you can
   already access. Sharing a link grants no access.
 - The topic clock appears only for active work, including work accepted
   into a queue. Requests waiting for your decision still show as pending.
