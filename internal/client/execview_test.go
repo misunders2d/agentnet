@@ -40,3 +40,35 @@ func TestExecViewSettlesOnAnswerAndAge(t *testing.T) {
 		t.Fatalf("a terminal state was overwritten, or a disconnected host not stale: %+v", e)
 	}
 }
+
+func TestMainTopicHistoricalDecisionAndActiveWork(t *testing.T) {
+	now := time.Now().Unix()
+	old := now - 69*24*60*60
+	for _, tc := range []struct {
+		state       string
+		at          int64
+		waiting     bool
+		unconfirmed int
+	}{
+		{state: stateNeedHuman, at: old},
+		{state: stateAwaiting, at: now},
+		{state: stateInterrupt, at: now},
+		{state: "queued", at: now, waiting: true},
+		{state: stateRunning, at: now, waiting: true},
+		{state: "steered", at: old, unconfirmed: 1},
+	} {
+		t.Run(tc.state, func(t *testing.T) {
+			report := ExecView{State: tc.state, At: tc.at}
+			report.settle(true, "", 0, now)
+			msg := ConvMessage{ID: "copy", LID: "request", Kind: envelope.KindQuestion, Dir: "in", History: true, Sent: old, Exec: &report}
+			got := summarizeChatTopicView("chat", []ConvMessage{msg}, nil, now, true)
+			if len(got) != 1 || !got[0].Pending || len(got[0].PendingIDs) != 1 || got[0].PendingIDs[0] != msg.ID ||
+				got[0].Waiting != tc.waiting || got[0].Unconfirmed != tc.unconfirmed {
+				t.Fatalf("Main projection for %+v: %+v", report, got)
+			}
+			if report.State != tc.state || report.At != tc.at {
+				t.Fatalf("execution report changed: %+v", report)
+			}
+		})
+	}
+}

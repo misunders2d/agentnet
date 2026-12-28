@@ -151,12 +151,7 @@ func topicExecutionClosed(state string) bool {
 // person's decision here is Review instead.
 var topicWorkIn = map[string]bool{statePending: true, stateAccepted: true, stateAgentWaiting: true, stateRunning: true, stateCancelReq: true, stateHelpersWaiting: true}
 
-// topicExecWaits are the executor's states saying a request waits or runs
-// there: queued, running, steered into a run, or held for its person
-// (awaiting an OK, needs_human, interrupted).
-var topicExecWaits = map[string]bool{"queued": true, "running": true, "steered": true, "awaiting": true, "needs_human": true, "interrupted": true}
-
-// topicWaiting splits the pending rows of a conversation topic: waiting
+// topicWaiting splits the pending rows of a topic: waiting
 // when one has evidence of work under way (a job here, or its executor's
 // current word, not stale), and unconfirmed counting the requests run
 // elsewhere with no current word: none, or only old news (ExecView.Stale).
@@ -168,8 +163,10 @@ func topicWaiting(g []threadRow, pending []int) (waiting bool, unconfirmed int) 
 		case r.in || r.localJob:
 			waiting = waiting || topicWorkIn[r.state]
 		case r.kind != envelope.KindQuestion && r.kind != envelope.KindTask:
-		case topicExecWaits[r.execState] && !r.execStale:
+		case !r.execStale && (r.execState == "queued" || r.execState == stateRunning || r.execState == "steered"):
 			waiting = true
+		case !r.execStale && (r.execState == stateAwaiting || r.execState == stateNeedHuman || r.execState == stateInterrupt):
+			// Decisions stay pending and retain their own review presentation.
 		default:
 			unconfirmed++
 		}
@@ -293,12 +290,11 @@ func summarize(self, peer string, g []string, rows map[string]threadRow, l topic
 		if r.unread {
 			t.Unread++
 		}
-		if !r.in && topicOpen(r, r.replied) {
-			t.Waiting = true
-		}
 	}
 	v := deriveTopic(facts, l, now)
-	for _, i := range pendingTopicRows(facts) {
+	pending := pendingTopicRows(facts)
+	t.Waiting, t.Unconfirmed = topicWaiting(facts, pending)
+	for _, i := range pending {
 		t.PendingIDs = append(t.PendingIDs, facts[i].id)
 	}
 	t.State, t.DoneBy, t.Pending, t.conclusionID, t.QuietSince = v.State, v.DoneBy, v.Pending, v.Conclusion, time.Unix(v.QuietSince, 0)
