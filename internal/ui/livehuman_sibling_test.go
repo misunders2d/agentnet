@@ -80,8 +80,13 @@ func liveGuestChatOnLinkedDevice(t *testing.T, group bool) {
 			t.Fatal(err)
 		}
 		i = slices.IndexFunc(o.DMs, func(s DMSummary) bool { return s.ID == conv })
-		if i < 0 || o.DMs[i].Role != "human_guest" || o.DMs[i].Frozen != d.Frozen || o.DMs[i].Last == "" {
+		if i < 0 || o.DMs[i].Role != "human_guest" || o.DMs[i].GuestState != state || o.DMs[i].Frozen != d.Frozen || o.DMs[i].Last == "" {
 			t.Fatalf("phone's list: %d %+v", i, o.DMs)
+		}
+		for _, m := range d.Messages {
+			if slices.Contains(m.Can, client.CanReact) {
+				t.Fatalf("read-only guest offered React on %q", m.Body)
+			}
 		}
 		if _, err := live.SendDM(DMDraft{Conv: conv, Body: "no"}); err == nil {
 			t.Fatal("the phone wrote in the guest chat")

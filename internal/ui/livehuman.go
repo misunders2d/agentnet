@@ -100,20 +100,20 @@ func siblingGuest(views []GuestView, me string) (GuestView, bool) {
 
 // guestRole is what a chat this person is no member of shows here: their
 // guest chat and, when this device cannot write in it, why.
-func guestRole(views []GuestView, me string) (frozen string, guest bool) {
+func guestRole(views []GuestView, me string) (frozen, state string) {
 	if v, ok := hostGuest(views); ok {
 		if v.CanSend {
-			return "", true
+			return "", v.State
 		}
-		return guestFrozen(v), true
+		return guestFrozen(v), v.State
 	}
 	if v, ok := siblingGuest(views, me); ok {
 		if v.State == client.PartDismissed {
-			return "You are no longer a guest here. What was already shared stays with you.", true
+			return "You are no longer a guest here. What was already shared stays with you.", v.State
 		}
-		return "You joined this chat on your other device. Write from there; here you can read it.", true
+		return "You joined this chat on your other device. Write from there; here you can read it.", v.State
 	}
-	return "", false
+	return "", ""
 }
 
 // originalViews are a guest's or visitor host's two verified original people

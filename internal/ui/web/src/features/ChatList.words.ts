@@ -99,7 +99,7 @@ const records = [
   /^.+ dismissed the agent: it gets nothing more from this (DM|group)\.$/,
   /^.+ joined this DM\.$/,
   /^.+ left this DM\.$/,
-  /^.+ removed .+ from this DM\.$/,
+  /^.+ removed .+ from this (DM|group)\.$/,
 ];
 
 /** eventLine says a participation record in plain words ("An agent left"), or null when the line is not one. */
@@ -127,8 +127,8 @@ export function eventLine(text: string, conv: string, o: T.Overview | null, name
       return cap(by) + " won’t join";
     case "left": {
       if (/ dismissed the agent/.test(text)) return cap(agentIn(conv, "dismissed", o, names) || "an agent") + " left";
-      const removed = /^.+? removed (.+) from this DM\.$/.exec(text)?.[1];
-      if (removed) return cap(nameFor(removed, o)) + " left";
+      const removed = /^.+? removed (.+) from this (DM|group)\.$/.exec(text)?.[1];
+      if (removed) return cap(by) + " removed " + nameFor(removed, o);
       return cap(nameFor(/^(.+) left this DM\.$/.exec(text)?.[1] || "", o)) + " left";
     }
   }

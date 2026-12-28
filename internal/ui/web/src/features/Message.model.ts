@@ -331,6 +331,8 @@ export function eventKind(event: string | Pick<T.DMMessage,"event"|"event_type"|
   return null;
 }
 
+export const guestWasRemoved = (text?: string) => / removed .+ from this (DM|group)\.$/.test(text || "");
+
 /** joinedBefore: whether a participation's records here show it joined before
  *  the record at index i (an invitation ended before that was cancelled, not left). */
 export function joinedBefore(all: AnyMsg[], pid: string, i: number): boolean | null {
@@ -354,14 +356,18 @@ export const foldable = (m: AnyMsg, ctx: Pick<Ctx, "dm">) =>
  *  left and came back in the same run simply joined. A device is named only
  *  when two agents here would otherwise read alike. */
 export function eventSummary(events: AnyMsg[], ctx: Pick<Ctx, "dm" | "names" | "overview">, all: AnyMsg[]) {
-  type State = "joined" | "visited" | "left" | "invited" | "wont";
+  type State = "joined" | "visited" | "left" | "removed" | "invited" | "wont";
   const part = (pid?: string) => {
     const a = agentOf(ctx, pid), g = guestOf(ctx, pid);
     if (a) {
       const named = !!a.agent_id && !!ctx.names[a.agent_id], bare = owner(a.host, ctx.overview?.person) + " agent";
       return { id: "a:" + a.host.address + "#" + (a.agent_id || ""), full: named ? agentLabel(a, ctx) : bare + " on " + niceDevice(a.host.address), name: named ? agentLabel(a, ctx).split(" · ")[0] : bare };
     }
-    if (g) { const name = g.host_here ? "You" : personName(g.host); return { id: "p:" + (g.host.person || g.host.address), full: name, name }; }
+    if (g) {
+      const selfGuest = g.host_here || !!g.host.person && g.host.person === ctx.overview?.person?.person;
+      const name = selfGuest ? "You" : personName(g.host);
+      return { id: "p:" + (g.host.person || g.host.address), full: name, name, selfGuest };
+    }
     return null;
   };
   const alike = new Map<string, Set<string>>();
@@ -376,7 +382,7 @@ export function eventSummary(events: AnyMsg[], ctx: Pick<Ctx, "dm" | "names" | "
     // Its invitation can arrive after it already joined.
     if (k.kind === "invited" && before) continue;
     const came = prior ? prior.came : k.kind !== "left" || before === false;
-    const state: State = k.kind === "joined" ? "joined" : k.kind === "invited" ? "invited" : k.kind === "declined" || before === false ? "wont" : came ? "visited" : "left";
+    const state: State = k.kind === "joined" ? "joined" : k.kind === "invited" ? "invited" : k.kind === "declined" || before === false ? "wont" : "selfGuest" in p && p.selfGuest && !isThreadMsg(m) && guestWasRemoved(m.event) ? "removed" : came ? "visited" : "left";
     ends.delete(p.id); // the latest outcome comes last
     ends.set(p.id, { name: alike.get(p.name)!.size > 1 ? p.full : p.name, state, by: k.by, came });
   }
@@ -384,7 +390,7 @@ export function eventSummary(events: AnyMsg[], ctx: Pick<Ctx, "dm" | "names" | "
   for (const e of ends.values()) {
     const by = e.state === "invited" ? e.by || "Someone" : "";
     let c = clauses.find((c) => c.state === e.state && c.by === by);
-    if (!c) clauses.push(c = { state: e.state, by, before: by && by + " invited ", names: [], after: { joined: " joined", visited: " joined and left", left: " left", invited: "", wont: " won’t join" }[e.state] });
+    if (!c) clauses.push(c = { state: e.state, by, before: by && by + " invited ", names: [], after: { joined: " joined", visited: " joined and left", left: " left", removed: " were removed", invited: "", wont: " won’t join" }[e.state] });
     c.names.push(e.name);
   }
   return clauses.map((c, i) => ({ before: c.before, after: c.after, names: c.names.map((n, j) => i || j || c.before ? lower(n) : n) }));

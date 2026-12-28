@@ -284,8 +284,14 @@ func TestGuestMessageControlsInADM(t *testing.T) {
 	if own := row(carol); !slices.Contains(own.Can, CanEdit) || !slices.Contains(own.Can, CanDelete) {
 		t.Fatalf("guest message controls = %v", own.Can)
 	}
+	if slices.Contains(row(carol).Can, CanReact) {
+		t.Fatal("guest offered member-only React")
+	}
 	for _, a := range []*Agent{w.alice, w.bob} {
 		eventually(t, a.Address+" has original", func() bool { return row(a).LID != "" })
+		if !slices.Contains(row(a).Can, CanReact) {
+			t.Fatal("member lost React on the guest's message")
+		}
 		if slices.Contains(row(a).Can, CanEdit) {
 			t.Fatal("a reader can edit the guest's message")
 		}

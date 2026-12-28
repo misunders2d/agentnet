@@ -450,22 +450,23 @@ type AgentInDM struct {
 
 // DMSummary is one two-person conversation in the sidebar.
 type DMSummary struct {
-	Kind    string            `json:"kind,omitempty"`
-	Members []GroupMemberView `json:"members,omitempty"`
-	Frozen  string            `json:"frozen,omitempty"`
-	Role    string            `json:"role,omitempty"` // member or invited visitor, computed from native proof
-	ID      string            `json:"id"`
-	Peer    PersonView        `json:"peer"`
-	Created time.Time         `json:"created"` // the creator's claim
-	Mine    bool              `json:"mine"`    // started on this installation
-	Count   int               `json:"count"`
-	Title   string            `json:"title"`             // first line of the first message
-	LastID  string            `json:"last_id,omitempty"` // logical ID of Last, legacy row ID fallback; absent when empty
-	Last    string            `json:"last"`              // first line of the latest message
-	LastAt  time.Time         `json:"last_at"`
-	Unread  int               `json:"unread"`
-	Held    int               `json:"held"`    // their questions or tasks held for the person; nothing runs them
-	Waiting int               `json:"waiting"` // messages kept here because they cannot read conversations now
+	GuestState string            `json:"guest_state,omitempty"`
+	Kind       string            `json:"kind,omitempty"`
+	Members    []GroupMemberView `json:"members,omitempty"`
+	Frozen     string            `json:"frozen,omitempty"`
+	Role       string            `json:"role,omitempty"` // member or invited visitor, computed from native proof
+	ID         string            `json:"id"`
+	Peer       PersonView        `json:"peer"`
+	Created    time.Time         `json:"created"` // the creator's claim
+	Mine       bool              `json:"mine"`    // started on this installation
+	Count      int               `json:"count"`
+	Title      string            `json:"title"`             // first line of the first message
+	LastID     string            `json:"last_id,omitempty"` // logical ID of Last, legacy row ID fallback; absent when empty
+	Last       string            `json:"last"`              // first line of the latest message
+	LastAt     time.Time         `json:"last_at"`
+	Unread     int               `json:"unread"`
+	Held       int               `json:"held"`    // their questions or tasks held for the person; nothing runs them
+	Waiting    int               `json:"waiting"` // messages kept here because they cannot read conversations now
 	// Guests are the participations active in it now: people and agents
 	// brought in to help (GuestView, AgentView). Decide counts its requests
 	// waiting for this device's person's decision here (Overview.NeedsYou

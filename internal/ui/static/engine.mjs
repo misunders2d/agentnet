@@ -6937,6 +6937,12 @@ export class Engine {
   // list (the chat's convMessages): only what a chat list reads of it, by the
   // same membership, controls and attention as the open view. groupRefs false
   // leaves out group_ref, whose content hash every message pays for.
+  ownGuestState(parts) {
+    const own = parts.filter(p => p.role === "human" && p.host?.address === this.address && p.host.fingerprint === this.fp);
+    return (own.find(p => p.state === "active" && !p.held) ||
+      own.find(p => p.state === "invited" && !p.held) || own[0])?.state;
+  }
+
   async groupThread(conv, read = null, requireCurrent = false, {list = null, groupRefs = true} = {}) {
     read ||= await this.readView(conv);
     const g=await this.store.get("kv","group/"+conv), packet=wire.parseGroupContext(g.context);
@@ -6965,7 +6971,7 @@ export class Engine {
       const attachments=event||m.excerpt_pid||view.deleted||(!named.length&&!m.attachments?.length)?(m.attachments||[]):this.resolveRevisionAttachments(m.attachments||[],here,named,targetPerson,x=>x.person||"",m).files;
       return {here,out:here||!!m.own,event,fp,targetPerson,named,view,attachments};
     };
-    if(list)return {members,role,frozen,messages:messages.map(m=>{const {here,out,event,view,attachments}=basis(m);return {id:m.id,lid:m.lid,dir:out?"out":"in",from:here?this.address:m.from,body:event?"":m.body,event,at:iso(m.at),send_group_author:here?this.fp:m.fp||m.claimed_key||"",attachments,...this.attentionFields(m,read,out),...view};})};
+    if(list)return {members,role,frozen,guest_state:role==="human_guest"?this.ownGuestState(infos):undefined,messages:messages.map(m=>{const {here,out,event,view,attachments}=basis(m);return {id:m.id,lid:m.lid,dir:out?"out":"in",from:here?this.address:m.from,body:event?"":m.body,event,at:iso(m.at),send_group_author:here?this.fp:m.fp||m.claimed_key||"",attachments,...this.attentionFields(m,read,out),...view};})};
     const privateReports = await this.ownNeedsYouReports(inbox, outbox), words=await this.peerWordsFn(read);
     const answered=new Set(messages.filter(replyCloses).flatMap(r=>[(r.pid||"")+"/lid/"+r.reply_to,(r.pid||"")+"/id/"+shownReply(r.reply_to)]));
     const agentCards=new Map();
@@ -13062,7 +13068,8 @@ export class Engine {
         return bodyPreview(m.body);
       };
       const last = msgs.length ? this.lastEvent(msgs.at(-1), [peer, ...originals], pinned) : undefined;
-      dms.push({ id: view, ...(deleted.get(key) ? { frozen: deletedAccountFrozen } : {}), peer: this.personView(peer), ...(member ? {} : { members: originals.map(p => this.personView(p)) }), role: member ? "member" : participations.some(p => p.role === "human" && p.host?.address === this.address && p.host.fingerprint === this.fp) ? "human_guest" : "visitor", created: iso(c.created * 1000), mine: c.creator === this.address, count: msgs.length,
+      const guestState = member ? undefined : this.ownGuestState(participations);
+      dms.push({ id: view, ...(deleted.get(key) ? { frozen: deletedAccountFrozen } : {}), peer: this.personView(peer), ...(member ? {} : { members: originals.map(p => this.personView(p)) }), role: member ? "member" : guestState ? "human_guest" : "visitor", guest_state: guestState, created: iso(c.created * 1000), mine: c.creator === this.address, count: msgs.length,
         title: msgs[0] ? line(msgs[0]) : "", last: msgs.length ? wire.topicOrganization(msgs.at(-1).topic_event)?await this.topicOrganizationNotice(c.id,msgs.at(-1).topic):line(msgs.at(-1)) : "",
         ...(msgs.length ? {last_id:previewMessageID(msgs,msgs.at(-1))} : {}),
         last_at: iso(msgs.length ? chatActivity(msgs) : c.created * 1000),
@@ -13093,7 +13100,7 @@ export class Engine {
       const latestView = view.messages.at(-1);
       const latestText = !latestView ? "" : latestView.deleted ? "Message deleted" : latestView.edited ? (!latestView.text && (latestView.attachments || []).length ? "📎 " + latestView.attachments.map((a) => wire.safeName(a.name)).join(", ") : bodyPreview(latestView.text || "")) : latestView.event ? firstLine(latestView.event) : !latestView.body && (latestView.attachments || []).length ? "📎 " + latestView.attachments.map((a) => wire.safeName(a.name)).join(", ") : bodyPreview(latestView.body);
       const previewText=wire.topicOrganization(visible.at(-1)?.topic_event)?await this.topicOrganizationNotice(conv,visible.at(-1).topic):latestText;
-      dms.push({id:conv,kind:"group",title:packet.state.title,peer:{label:packet.state.title,address:"",state:""},members:view.members,role:view.role,frozen:view.frozen,created:iso(packet.root.created*1000),mine:packet.root.creator.address===this.address,count:visible.length,last:previewText,...(latestView?{last_id:previewMessageID(view.messages,latestView)}:{}),last_at:iso(visible.length?chatActivity(visible):packet.root.created*1000),unread:view.messages.filter(m=>m.unread&&!m.deleted).length,held:0,waiting:visible.filter(m=>!!m.to&&["waiting","queued"].includes(m.delivery||m.state)).length,
+      dms.push({id:conv,kind:"group",title:packet.state.title,peer:{label:packet.state.title,address:"",state:""},members:view.members,role:view.role,frozen:view.frozen,guest_state:view.guest_state,created:iso(packet.root.created*1000),mine:packet.root.creator.address===this.address,count:visible.length,last:previewText,...(latestView?{last_id:previewMessageID(view.messages,latestView)}:{}),last_at:iso(visible.length?chatActivity(visible):packet.root.created*1000),unread:view.messages.filter(m=>m.unread&&!m.deleted).length,held:0,waiting:visible.filter(m=>!!m.to&&["waiting","queued"].includes(m.delivery||m.state)).length,
         guests:parts.filter(p=>p.state==="active").length,decide:0,...(last?{last_event:last}:{})});
     }
     dms.sort((a, b) => b.last_at.localeCompare(a.last_at)); // direct and group chats together (live.go)

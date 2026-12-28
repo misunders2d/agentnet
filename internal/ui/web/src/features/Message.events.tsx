@@ -7,7 +7,7 @@ import { IconChevronDown, IconEye } from "@tabler/icons-react";
 import { useMemo, useState, type ReactNode } from "react";
 import type { T } from "../api";
 import { fullStamp, personName, stampOf, timeOf } from "../model";
-import { agentLabel, agentOf, eventKind, eventSummary, guestOf, joinedBefore, lower, type AnyMsg, type Ctx } from "./Message.model";
+import { agentLabel, agentOf, eventKind, eventSummary, guestOf, guestWasRemoved, joinedBefore, lower, type AnyMsg, type Ctx } from "./Message.model";
 import { WhatTheySaw } from "./RoomPanel.cards";
 import { room } from "./RoomPanel.model";
 
@@ -45,7 +45,8 @@ function EventRecord({ m, ctx, all }: { m: T.DMMessage; ctx: Ctx; all: AnyMsg[] 
   const visit = useVisit(ctx, m.pid);
   let name = "", words: ReactNode = m.event, sub = "", seen = 0;
   if (k && (a || g) && visit) {
-    name = a ? agentLabel(a, ctx) : g!.host_here ? "You" : personName(g!.host);
+    const selfGuest = !!g && (g.host_here || !!g.host.person && g.host.person === me?.person);
+    name = a ? agentLabel(a, ctx) : selfGuest ? "You" : personName(g!.host);
     const n = visit.shared.length + visit.missing;
     if (k.kind === "joined") {
       const inviter = a ? a.inviter : g!.inviter;
@@ -63,7 +64,8 @@ function EventRecord({ m, ctx, all }: { m: T.DMMessage; ctx: Ctx; all: AnyMsg[] 
       // Ended before it joined: an invitation taken back, not a departure.
       words = <><b>{name}</b> won’t join</>;
       sub = "invite cancelled" + (k.by ? " by " + by(k.by) : "");
-    } else words = <><b>{name}</b> left{k.by && " · dismissed by " + by(k.by)}</>;
+    } else if (selfGuest && k.by && guestWasRemoved(m.event)) words = <><b>{name}</b> were removed by {by(k.by)}</>;
+    else words = <><b>{name}</b> left{k.by && " · dismissed by " + by(k.by)}</>;
   }
   const sawText = "saw " + seen + (seen === 1 ? " message" : " messages");
   return (<>

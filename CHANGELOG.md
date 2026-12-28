@@ -6,10 +6,10 @@ This record starts with v0.8.1; earlier releases remain on the
 
 ## Unreleased
 
-## [0.11.46] — 2026-12-29
+## [0.11.47] — 2026-12-29
 
 - During an active guest visit in a DM or group, your verified linked phones
-  and computers on 0.11.46 can read messages already shared with you and
+  and computers on 0.11.47 can read messages already shared with you and
   messages you sent. The device that joined still sends messages and receives
   notifications. Browser guest history is unavailable.
 - During an active DM visit, guests can edit or delete their own messages
@@ -1446,7 +1446,7 @@ guide and test/rollout evidence in the handoff.
 
 </details>
 
-[0.11.46]: https://github.com/misunders2d/agentnet/releases/tag/v0.11.46
+[0.11.47]: https://github.com/misunders2d/agentnet/releases/tag/v0.11.47
 [0.9.0]: https://github.com/misunders2d/agentnet/releases/tag/v0.9.0
 [0.8.34]: https://github.com/misunders2d/agentnet/releases/tag/v0.8.34
 [0.8.22]: https://github.com/misunders2d/agentnet/releases/tag/v0.8.22

@@ -1378,7 +1378,7 @@ func (a *Agent) decorateConvIn(conv string, msgs []ConvMessage, scoped bool) err
 		}
 		return err
 	}
-	mayControl := m.root.Kind != protocol.ConvKindGroup || m.device(a.Address, selfFP)
+	mayControl := m.device(a.Address, selfFP)
 	me, _, err := a.store.selfPerson(a.Address)
 	if err != nil {
 		return err

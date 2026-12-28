@@ -101,6 +101,23 @@ displayed the person mention by name. Editing outside it preserved the exact
 encoded target on Save and retry. The renderer used simulated write outcomes.
 Guest editing on a physical phone remains unverified.
 
+## Guest actions and visit status
+
+React requires a current conversation member device. The accepting guest
+device keeps Edit and Delete on eligible original messages. A linked guest
+reader gets neither write control. `TestGuestMessageControlsInADM` checks
+guest and member controls. `TestLiveGuestChatOnLinkedDevice` checks the linked
+reader and the active-to-dismissed list state. Guest list labels use the
+visit state. A member's dismissal is shown as removal, and leaving remains
+a separate event. A live synthetic fixture rendered the accepting desktop
+at 1280 px and linked reader at 390 px in Comic and Office. All four runs
+showed Copy text without React in the active guest DM and showed the ended
+subtitle and the member’s removal in the list after dismissal.
+
+The frozen group panel describes the last member list this installation
+verified. Linked guest readers display that retained list, so the note
+remains applicable.
+
 ## Topic clock for active work
 
 Main and named topics show a work clock for acknowledged queue or running

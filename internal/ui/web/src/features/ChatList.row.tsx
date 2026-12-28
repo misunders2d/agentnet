@@ -32,7 +32,8 @@ export function ChatRow({ item, summary, overview, onlineFor, selected, wide, on
   const avatar = item.kind === "agent" ? <AgentAvatar seed={item.avatarSeed} size={face} mood={mood} device={deviceKind(item.avatarSeed)} />
     : item.kind === "group" ? <GroupAvatar names={groupFaces(summary, me, item)} seed={item.avatarSeed} size={face} />
     : <PersonAvatar name={item.title} seed={item.avatarSeed} size={face} online={onlineFor(peerDevices)} />;
-  const subtitle = guestHere ? "You’re a guest here" : item.kind === "agent" || item.open.kind === "thread" ? item.subtitle || "" : ""; // a device thread says whose device it is
+  const subtitle = guestHere ? summary?.guest_state === "dismissed" || summary?.guest_state === "declined" ? "Your guest visit ended"
+    : summary?.guest_state === "invited" ? "You’re invited as a guest" : "You’re a guest here" : item.kind === "agent" || item.open.kind === "thread" ? item.subtitle || "" : ""; // a device thread says whose device it is
 
   // Phones show one screen at a time: only the desktop column marks the open chat; a
   // phone outlines the chat being opened, at once, while it loads.

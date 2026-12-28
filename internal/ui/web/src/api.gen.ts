@@ -321,6 +321,7 @@ export interface DMMessage {
 }
 
 export interface DMSummary {
+  guest_state?: string;
   kind?: string;
   members?: GroupMemberView[];
   frozen?: string;
