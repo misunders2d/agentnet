@@ -203,6 +203,9 @@ type guestHistoryUpkeep struct {
 	// guestWaits is when the member list last looked at was read, while a device
 	// cannot read guest history yet: only a newer list can say that it can.
 	guestWaits time.Time
+	// guestFailed: the last look failed. It is tried once more, then only when
+	// something changes, so a chat that stays broken costs no idle turn.
+	guestFailed bool
 }
 
 // runOwnHistoryUpkeep runs both independent producers for own devices.
@@ -236,7 +239,8 @@ func (a *Agent) runGuestHistoryUpkeep(ctx context.Context) bool {
 	}
 	l.clean = false
 	more, waits, err := a.syncGuestHistory(ctx, only...)
-	if err != nil {
+	again := err != nil && !w.guestFailed
+	if again {
 		a.Logf("copying guest history: %v", err)
 	}
 	if waits {
@@ -244,6 +248,7 @@ func (a *Agent) runGuestHistoryUpkeep(ctx context.Context) bool {
 	} else if all {
 		w.guestWaits = time.Time{}
 	}
-	l.clean = !more && err == nil
+	w.guestFailed = err != nil
+	l.clean = !more && !again
 	return more
 }

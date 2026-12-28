@@ -784,3 +784,40 @@ func TestGuestHistoryLookReadsNoEnvelopes(t *testing.T) {
 		t.Fatalf("plan:\n%s", plan)
 	}
 }
+
+// What this device accepted for its agents is not looked at, and one chat that
+// cannot be read neither stops the others nor keeps idle turns busy.
+func TestGuestHistoryOneBrokenChat(t *testing.T) {
+	w, guest, conv, _, _ := humanWorld(t)
+	phone := humanLinked(t, guest)
+	guestAccepted(t, w.alice, guest, conv, nil, nil)
+	guestSettled(t, guest)
+	unreadable := func(id, event string) {
+		t.Helper()
+		if _, err := guest.store.db.Exec(`INSERT INTO conversations(id,root,kind,peer,pinned_at) VALUES(?,'broken','dm','',1)`, id); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := guest.store.db.Exec(`INSERT INTO participation_events(hash,conv,pid,type,author,event,received_at)
+			SELECT hash||?,?,pid,type,author,`+event+`,received_at FROM participation_events WHERE conv=?`, id, id, conv); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unreadable("0-agents", "json_remove(event,'$.role')")
+	scopes, err := guest.guestHistoryScopes()
+	if err != nil || len(scopes) != 1 || scopes[0].conv != conv {
+		t.Fatalf("an agent's participation was looked at: %d %v", len(scopes), err)
+	}
+	unreadable("0-broken", "event")
+	scopes, err = guest.guestHistoryScopes()
+	if err == nil || len(scopes) != 1 || scopes[0].conv != conv {
+		t.Fatalf("beside a broken chat: %d %v", len(scopes), err)
+	}
+	guestPost(t, w.alice, conv, "beside a broken chat", ConvOutgoing{})
+	eventually(t, "the good chat goes on", func() bool { return humanBodyCount(t, phone, conv, "beside a broken chat") == 1 })
+	eventually(t, "a broken chat lets idle turns rest", func() bool {
+		l := &guest.convWork.guestLook
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		return l.clean && guest.convWork.guestFailed
+	})
+}

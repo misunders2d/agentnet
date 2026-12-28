@@ -284,9 +284,14 @@ func (s guestHistoryScope) unresolved(q dbq, item HistoryItem) (bool, error) {
 }
 
 // guestHistoryScopes lists them from this device's own signed acceptances.
-// only names the conversations to look at; none means all.
+// only names the conversations to look at; none means all. An error is that of
+// the chats left out: the others are listed all the same.
 func (a *Agent) guestHistoryScopes(only ...string) ([]guestHistoryScope, error) {
-	rows, err := a.store.db.Query(`SELECT DISTINCT conv,pid FROM participation_events WHERE author=? AND type=? ORDER BY conv,pid`, a.Self().Fingerprint(), protocol.EventAccept)
+	// Accepts this device signed for its agents are left out by their signed
+	// invitation: an owner's computer has far more of those.
+	rows, err := a.store.db.Query(`SELECT DISTINCT e.conv,e.pid FROM participation_events e WHERE e.author=? AND e.type=?
+		AND EXISTS(SELECT 1 FROM participation_events i WHERE i.conv=e.conv AND i.pid=e.pid AND i.type=? AND json_extract(i.event,'$.role')=?) ORDER BY e.conv,e.pid`,
+		a.Self().Fingerprint(), protocol.EventAccept, protocol.EventInvite, protocol.RoleHuman)
 	if err != nil {
 		return nil, err
 	}
@@ -305,21 +310,24 @@ func (a *Agent) guestHistoryScopes(only ...string) ([]guestHistoryScope, error) 
 		return nil, err
 	}
 	var out []guestHistoryScope
+	var broken error
 	for _, r := range refs {
 		m, err := a.dmMembers(r[0])
 		if guestContextWaits(err) {
 			continue // its context's arrival wakes this again
 		}
 		if err != nil {
-			return nil, err
+			broken = errors.Join(broken, fmt.Errorf("conversation %.12s: %w", r[0], err))
+			continue
 		}
 		p, err := guestHistoryParticipation(a.store.db, m, r[0], r[1], a.Self())
 		var refused *guestHistoryRefusal
 		if errors.As(err, &refused) {
-			continue // an agent's participation, a member's, or not resolved here
+			continue // a member's, or not resolved here
 		}
 		if err != nil {
-			return nil, err
+			broken = errors.Join(broken, fmt.Errorf("conversation %.12s: %w", r[0], err))
+			continue
 		}
 		if len(out) == 0 || out[len(out)-1].conv != r[0] {
 			out = append(out, guestHistoryScope{conv: r[0]})
@@ -327,7 +335,7 @@ func (a *Agent) guestHistoryScopes(only ...string) ([]guestHistoryScope, error) 
 		last := &out[len(out)-1]
 		last.infos = append(last.infos, p)
 	}
-	return out, nil
+	return out, broken
 }
 
 // guestHistoryOf reports whether an item names participation p: its own signed
@@ -398,12 +406,12 @@ func (a *Agent) guestHistoryProgram(dev identity.Public) bool {
 // continuation capability and is left out. only is guestHistoryScopes'.
 func (a *Agent) syncGuestHistory(ctx context.Context, only ...string) (more, waits bool, err error) {
 	scopes, err := a.guestHistoryScopes(only...)
-	if err != nil || len(scopes) == 0 {
+	if len(scopes) == 0 {
 		return false, false, err
 	}
-	me, ok, err := a.store.selfPerson(a.Address)
-	if err != nil || !ok || !me.roster.Human(a.Self().Fingerprint()) {
-		return false, false, err
+	me, ok, e := a.store.selfPerson(a.Address)
+	if e != nil || !ok || !me.roster.Human(a.Self().Fingerprint()) {
+		return false, false, errors.Join(err, e)
 	}
 	checked := map[string]bool{}
 	for _, dev := range me.roster.Devices {
