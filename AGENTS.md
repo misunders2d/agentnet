@@ -231,10 +231,11 @@ Pulp live in `agentnet-skins`, and `internal/arch_test.go` keeps it out.
   before departing from it, and never let him find out from the release.
 - **One release for everything that is ready, and only when every check has
   passed on that commit** (owner, 2026-12-26). v0.11.44 was published while its
-  checks still ran, and they failed. [docs/RELEASE.md](docs/RELEASE.md) is the
-  whole procedure; follow it line by line. Until then: cheap focused checks
-  first, collect failures and fix them together, keep valid results for
-  unchanged code.
+  checks still ran, and they failed. Follow [docs/RELEASE.md](docs/RELEASE.md)
+  line by line. Project rules may add to the general release requirements
+  (`coding-discipline` → `references/releases.md`) but never weaken them.
+  During development, run cheap focused checks first, collect failures
+  and fix them together. Keep valid results for unchanged code.
 - Credit participating coding agents in commit trailers: Codex uses
   `Co-authored-by: Codex <noreply@openai.com>` and Claude uses
   `Co-authored-by: Claude <noreply@anthropic.com>`. Credit actual contributors;
