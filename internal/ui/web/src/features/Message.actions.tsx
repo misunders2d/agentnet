@@ -77,6 +77,7 @@ if (typeof document !== "undefined") for (const type of ["keydown", "pointerdown
 // taller than the window it stays in view. toolRoom is its overhang.
 export const toolRoom = "[--tool:2.75rem] fine-only:[--tool:2rem] [--tools:var(--tool)]";
 export function Toolbar({ m, ctx, can, acts, left, menuOpen, onMenuOpen, title, onMoreEmoji, quoteOf }: { m: AnyMsg; ctx: Ctx; can: Can; acts: Acts; left?: boolean; menuOpen: boolean; onMenuOpen: (open: boolean) => void; title?: string; onMoreEmoji: () => void; quoteOf: () => ReplyQuote | null }) {
+  useEffect(()=>{(window as any).__log?.push([Math.round(performance.now()),'mount',m.id.slice(-2)]);return()=>{(window as any).__log?.push([Math.round(performance.now()),'unmount',m.id.slice(-2)]);};},[]);
   const portal = usePortal();
   const { root } = useOwned();
   const store = useApp();
@@ -107,6 +108,7 @@ export function Toolbar({ m, ctx, can, acts, left, menuOpen, onMenuOpen, title, 
     focusComposer(root, ctx.conv);
   };
   const more = <Menu.Root modal={false} open={menuOpen} onOpenChange={(open, details) => {
+    (window as any).__log?.push([Math.round(performance.now()),'change',open,details.reason,(details.event as any)?.type,Math.round(performance.now()-personInput)]);
     // Cancelled, not only ignored: an ignored close still runs the menu's own close.
     if (!open && details.reason === "focus-out" && performance.now() - personInput > 1000) { details.cancel(); return; }
     setQuote(open && can.reply ? pressed.current || quoteOf() : null);
