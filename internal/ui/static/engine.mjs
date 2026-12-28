@@ -1024,15 +1024,17 @@ const pendingTopicRows = g => {
 // (not stale) says it waits or runs there; unconfirmed counts the requests
 // run elsewhere with no current word. Neither decides or hides anything.
 const topicWorkIn = new Set(["pending", "accepted", "part_waiting", "running", "cancel_requested", "helpers_waiting"]);
-const topicExecWaits = new Set(["queued", "running", "steered", "awaiting", "needs_human", "interrupted"]);
+const topicExecWaits = new Set(["queued", "running", "steered"]);
+const topicExecDecision = new Set(["awaiting", "needs_human", "interrupted"]);
 const topicWaiting = (g, pending) => {
   let waiting = false, unconfirmed = 0;
   for (const i of pending) {
     const r = g[i];
     if (r.in || r.localJob) waiting ||= topicWorkIn.has(r.state);
     else if (!topicRequest(r.kind)) continue;
-    else if (topicExecWaits.has(r.execState) && !r.execStale) waiting = true;
-    else unconfirmed++;
+    else if (!r.execStale && topicExecWaits.has(r.execState)) waiting = true;
+    else if (r.execStale || !topicExecDecision.has(r.execState)) unconfirmed++;
+    // Decisions stay pending and retain their own review presentation.
   }
   return { waiting, unconfirmed };
 };
@@ -6409,13 +6411,15 @@ export class Engine {
       state: state(m), replied:!!m.original_replied, status: m.status || "", topic_done:!!m.topic_done, notice: notice(m), selected: false, execState:m.exec?.state||"", execStale:!!m.exec?.stale, deleted:m.deleted }));
     const v = deriveTopic(facts, local, now), concluded = v.conclusion ? g.find((m) => m.id === v.conclusion) : null;
     const destination=first.destination;
+    const pending=pendingTopicRows(facts), work=topicWaiting(facts,pending);
     const t = { id: g[0].display_topic||first.id, peer: first.peer, title: line(first), last: line(last), last_at: iso(last.at), count: g.length, ...(destination?{agent_id:destination.agent_id||"",agent_host:destination.host,agent_key:destination.fingerprint,agent_legacy:!destination.agent_id&&g.some(m=>["question","task","answer","result"].includes(m.kind)||m.status==="progress")}:{}),
       review: g.filter((m) => m.dir === "in" && m.state === "held" && !m.deleted).length, unread: g.filter((m) => m.personal_attention?.unread).length, running: 0,
-      waiting: pendingTopicRows(facts).some(i=>!facts[i].in),
+      waiting: work.waiting,
+      ...(work.unconfirmed ? { unconfirmed: work.unconfirmed } : {}),
       key_changed: !!(pin && pin.pending), notices: g.filter((m) => m.dir === "in" && notice(m) && !m.resolved).length, notice_only: g.every(notice),
       state: v.state, pending: v.pending, quiet_since: iso(v.quiet_since * 1000), ...(v.done_by ? { done_by: v.done_by } : {}),
       ...(concluded ? { conclusion: line(concluded), concluded_by: concluded.dir === "in" ? first.peer : this.address } : {}) };
-    if(v.pending)t.pending_ids=pendingTopicRows(facts).map(i=>g[i].id);
+    if(v.pending)t.pending_ids=pending.map(i=>g[i].id);
     if (local.title) Object.assign(t, { auto_title: t.title, title: local.title, renamed: true });
     return t;
   }
@@ -11872,7 +11876,7 @@ export class Engine {
   // answer or result in the thread supersedes any status. stale: the host
   // is not connected as the relay's current member list has it (presence
   // "connected", as the relay says it), is suspended until it updates, or
-  // a running state is older than EXEC_RUNNING_MAX_AGE (client
+  // a running or steered report is older than EXEC_RUNNING_MAX_AGE (client
   // ExecView.settle).
   execOn(statuses, host, answered, completion=null) {
     if (answered || !statuses.length&&!completion) return null;
@@ -11888,7 +11892,7 @@ export class Engine {
     if (!best) return null;
     if (this.revokedRecipientKeys?.has(host + "/" + best.authorFp) && !["done","answered","failed","timeout","cancelled","stopped","declined","resolved","not_run"].includes(best.state)) return {state:"unavailable",at:iso(best.at * 1000),detail:"The host was permanently removed from this workspace.",host,stale:true,attempt:best.attempt || 0};
     const m = this.members.current ? this.members.list.find((x) => x.address === host) : null;
-    const stale = !m || m.presence !== "connected" || m.suspended === true || this.peerSuspended(host) || best.state === "running" && Math.floor(this.now() / 1000) - best.at > EXEC_RUNNING_MAX_AGE; // a suspended host reports nothing new (client hostConnected)
+    const stale = !m || m.presence !== "connected" || m.suspended === true || this.peerSuspended(host) || (best.state === "running" || best.state === "steered") && Math.floor(this.now() / 1000) - best.at > EXEC_RUNNING_MAX_AGE; // a suspended host reports nothing new (client hostConnected)
     return { state: best.state, at: iso(best.at * 1000), detail: best.detail, host, stale, attempt: best.attempt || 0, ...(best.refused ? { refused: best.refused } : {}) };
   }
 

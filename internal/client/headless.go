@@ -59,26 +59,30 @@ type ExecView struct {
 	Host    string `json:"host"`
 	Attempt int64  `json:"attempt,omitempty"`
 	// Stale: the host is not connected to the relay now (as the relay's
-	// current member list says), or a running state is older than
+	// current member list says), or a run report is older than
 	// ExecRunningMaxAge, so this may be old news. At stays the host's own
 	// timestamp either way.
 	Stale bool `json:"stale,omitempty"`
 }
 
-// ExecRunningMaxAge bounds how long a "running" status is shown as
+// ExecRunningMaxAge bounds how long a running or steered status is shown as
 // current: the host reports it once, at the claim, so past this age even a
 // connected host's word is marked stale rather than shown as live.
 const ExecRunningMaxAge = time.Hour
 
 // settle finalizes an execution view for display: a terminal answer or
 // result the host sent for the request (its own word too, in the reply
-// itself) dominates an earlier running state, and a running state past
+// itself) dominates an earlier running state, and a run report past
 // ExecRunningMaxAge is stale even from a connected host.
 func (e *ExecView) settle(connected bool, answerStatus string, answerAt int64, now int64) {
 	if answerStatus != "" && !execTerminal(e.State) {
 		e.State, e.At, e.Detail = answerStatus, answerAt, ""
 	}
-	e.Stale = !connected || (e.State == stateRunning && now-e.At > int64(ExecRunningMaxAge/time.Second))
+	e.Stale = !connected || e.runReportExpired(now)
+}
+
+func (e ExecView) runReportExpired(now int64) bool {
+	return (e.State == stateRunning || e.State == "steered") && now-e.At > int64(ExecRunningMaxAge/time.Second)
 }
 
 // Resettled returns a read-only view. Only chats with execution reports
@@ -95,7 +99,7 @@ func (a *Agent) Resettled(msgs []ConvMessage) []ConvMessage {
 			}
 			c := *e
 			revoked := c.State == "unavailable" && c.Stale // projectRevokedExec: a stored fact
-			c.Stale = revoked || !a.hostConnected(c.Host) || (c.State == stateRunning && now-c.At > int64(ExecRunningMaxAge/time.Second))
+			c.Stale = revoked || !a.hostConnected(c.Host) || c.runReportExpired(now)
 			out[i].Exec = &c
 		}
 	}
