@@ -814,45 +814,87 @@ if(process.env.AGENTNET_REPLY_AGENT_TAG==='1'){
    const chip=form.getByRole('button',{name:/Don’t ask .*Analyst/});
    const quote=form.getByRole('button',{name:'Cancel reply',exact:true});
    const calls=()=>page.evaluate(()=>fixture.requests.filter(r=>['/api/dm/agent/ask','/api/dm/send','/api/request/followup'].includes(r.path)));
-   // A send just before re-renders the timeline; the hover-only action bar
-   // can detach mid-click, so hover (or reopen) again, as a person would.
-   const reply=async id=>{
-    const row=page.locator('[data-mid="'+id+'"]');
-    for(let attempt=1;;attempt++){
-     try{
-      if(width===390){
-       const actions=row.getByRole('button',{name:/^(Message|More) actions$/});
-       await actions.focus();await actions.press('Enter');
+   // Time real input through a paint opportunity. The next actionable control
+   // must be visible before a menu/reveal stage ends.
+   const stage=async(name,input,kind,action,selector,{hidden=false,text}={})=>{
+    await input.evaluate((target,{kind,selector,hidden,text})=>{
+     const root=target.getRootNode();
+     window.replyFeedback=null;
+     const eventName=kind==='hover'?'pointerenter':kind==='key'?'keydown':'pointerdown';
+     target.addEventListener(eventName,event=>{
+      if(!event.isTrusted||(kind==='key'&&event.key!=='Enter'))return;
+      const now=performance.now(),stamp=event.timeStamp;
+      const start=stamp>0&&stamp<=now?stamp:now;
+      let activated=kind!=='click',previous=false;
+      if(!activated)root.addEventListener('click',click=>{
+       activated=click.isTrusted&&click.composedPath().includes(target);
+      },{capture:true,once:true});
+      function frame(){
+       const shown=Array.from(root.querySelectorAll(selector)).some(el=>{
+        const rect=el.getBoundingClientRect();
+        return (!text||el.textContent.includes(text))
+         &&el.checkVisibility({opacityProperty:true,visibilityProperty:true,contentVisibilityAuto:true})
+         &&rect.width>0&&rect.height>0&&rect.left<innerWidth&&rect.right>0&&rect.top<innerHeight&&rect.bottom>0;
+       });
+       const ready=activated&&shown!==hidden,elapsed=performance.now()-start;
+       if((ready&&previous)||elapsed>=1100){
+        window.replyFeedback={elapsed,visible:ready&&previous};
+        return;
+       }
+       previous=ready;
+       requestAnimationFrame(frame);
       }
-      else await openTools(row);
-      // Where nobody may react, the corner button is the menu, with Reply in it.
-      const menu=width!==390&&!await row.locator('[data-part=message-tools]').getByRole('button',{name:'React',exact:true}).count();
-      if(menu)await row.getByRole('button',{name:'More actions',exact:true}).click({timeout:3000});
-      await (width===390?page.getByRole('dialog'):menu?page.locator('[data-message-menu]'):row).getByRole(menu?'menuitem':'button',{name:'Reply',exact:true}).click({timeout:3000});
-      return;
-     }catch(e){
-      if(attempt>=3)throw e;
-      if(width===390)await page.keyboard.press('Escape');
-     }
-    }
-   };
-   const timings={};
-   const seen=async(name,action,state)=>{
+      requestAnimationFrame(frame);
+     },{capture:true,once:true});
+    },{kind,selector,hidden,text});
     const start=performance.now();
     await action();
-    await state();
-    timings[name]=Math.round(performance.now()-start);
-    assert(timings[name]<1100,name+' local feedback took '+timings[name]+' ms');
+    const feedback=await page.waitForFunction(()=>window.replyFeedback,null,{timeout:1100});
+    const {elapsed,visible}=await feedback.jsonValue();
+    const driverMs=Math.round(performance.now()-start);
+    assert(visible&&elapsed<1100,`${skin} ${room} ${width} ${name}: ${elapsed} ms browser, ${driverMs} ms driver, visible=${visible}`);
+    return {browserMs:elapsed,driverMs};
    };
-
-   await seen('reply',()=>reply('foreign-answer'),()=>chip.waitFor({timeout:1100}));
+   const chipSelector='[data-part=composer] button[aria-label^="Don’t ask "][aria-label*="Analyst"]';
+   const reply=async(id,measure=false)=>{
+    const row=page.locator('[data-mid="'+id+'"]');
+    const observe=async(name,input,kind,action,selector,options)=>{
+     if(measure)timings[name]=await stage(name,input,kind,action,selector,options);
+     else await action();
+    };
+    const menu=width!==390&&!await row.locator('[data-part=message-tools]').getByRole('button',{name:'React',exact:true}).count();
+    if(width===390){
+     const actions=row.getByRole('button',{name:/^(Message|More) actions$/});
+     await actions.focus();
+     await observe('phone menu',actions,'key',()=>actions.press('Enter'),'[role=dialog] button',{text:'Reply'});
+    }else if(measure){
+     const tools='[data-mid="'+id+'"] [data-part=message-tools]';
+     const bubble=row.locator('[data-message-bubble]').first(),bar=row.locator('[data-part=message-tools]').first();
+     await observe('reveal corner',bubble,'hover',()=>bubble.hover(),tools+(menu?' button[aria-label="More actions"]':' button[aria-label="React"]'));
+     await observe('hover tools',bar,'hover',()=>bar.hover(),menu?tools+':hover button[aria-label="More actions"]':tools+'[data-open] button[aria-label="Reply"]');
+    }else await openTools(row);
+    if(menu){
+     const more=row.getByRole('button',{name:'More actions',exact:true});
+     await observe('desktop menu',more,'click',()=>more.click({timeout:3000}),'[data-message-menu] [role=menuitem]',{text:'Reply'});
+    }
+    const action=(width===390?page.getByRole('dialog'):menu?page.locator('[data-message-menu]'):row).getByRole(menu?'menuitem':'button',{name:'Reply',exact:true});
+    await observe('reply',action,'click',()=>action.click({timeout:3000}),chipSelector);
+   };
+   const timings={};
+   const journeyStart=performance.now();
+   await reply('foreign-answer',true);
+   await chip.waitFor({timeout:1100});
+   const replyBrowserMs=Object.values(timings).reduce((sum,stage)=>sum+stage.browserMs,0);
+   timings.replyJourney={browserMs:replyBrowserMs,driverMs:Math.round(performance.now()-journeyStart)};
+   assert(replyBrowserMs<1100,`${skin} ${room} ${width} reply journey took ${replyBrowserMs} ms in browser`);
    await quote.waitFor();
    assert.equal((await calls()).length,0,'selecting Reply never sends');
    const shot=path.join(evidence,skin+'-reply-agent-tag-'+room+'-'+width+'.png');
    await page.screenshot({path:shot});shots.push(shot);
    await field.fill('Can you explain the result?');
    const pending=page.locator('[data-local-send]').filter({hasText:'Sending'}).first();
-   await seen('pending',()=>send.click(),()=>pending.waitFor({timeout:1100}));
+   timings.pending=await stage('pending',send,'click',()=>send.click(),'[data-local-send]',{text:'Sending'});
+   await pending.waitFor({timeout:1100});
    await page.waitForFunction(()=>!!fixture.finishReplyTag);
    const [tagged]=await calls();
    assert.equal(tagged.path,'/api/dm/agent/ask');
@@ -865,7 +907,8 @@ if(process.env.AGENTNET_REPLY_AGENT_TAG==='1'){
    await chip.waitFor();await quote.waitFor();
    assert.equal(await field.inputValue(),tagged.body.body);
 
-   await seen('remove',()=>chip.click(),()=>chip.waitFor({state:'hidden',timeout:1100}));
+   timings.remove=await stage('remove',chip,'click',()=>chip.click(),chipSelector,{hidden:true});
+   await chip.waitFor({state:'hidden',timeout:1100});
    await quote.waitFor();
    assert.equal(await field.inputValue(),tagged.body.body);
    await send.click();
