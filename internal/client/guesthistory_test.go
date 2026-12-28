@@ -499,7 +499,7 @@ func TestGuestHistoryWaitsForOlderProgram(t *testing.T) {
 	for _, c := range []struct {
 		version string
 		current bool
-	}{{"v0.11.44", false}, {guestHistoryRelease, true}, {"v0.12.0", true}} {
+	}{{"v0.11.44", false}, {"v0.11.46", false}, {"v0.11.46-3-gea8fb570", false}, {"v0.11.47", true}, {"v0.11.47-2-g0123abc", true}, {"v0.12.0", true}} {
 		if got := protocol.Current(c.version, guestHistoryRelease); got != c.current {
 			t.Fatalf("%s reads guest history: %v", c.version, got)
 		}
@@ -531,10 +531,22 @@ func TestGuestHistoryWaitsForOlderProgram(t *testing.T) {
 	if _, err := guest.store.db.Exec(`DELETE FROM guest_history_copies`); err != nil {
 		t.Fatal(err)
 	}
+	if !protocol.Newer(guestHistoryRelease, "v0.11.46") {
+		t.Fatal("a v0.11.46 preview would not update to the release that reads the copies")
+	}
 	before := guestOutbox(t, guest, `sub='history'`)
-	runs("v0.11.44")
-	if more, waits, err := guest.syncGuestHistory(tctx(t)); err != nil || more || !waits {
-		t.Fatalf("an older reader: more=%v waits=%v err=%v", more, waits, err)
+	for _, version := range []string{"v0.11.44", "v0.11.46"} { // the preview of v0.11.46 waits like any older program
+		runs(version)
+		if more, waits, err := guest.syncGuestHistory(tctx(t)); err != nil || more || !waits {
+			t.Fatalf("a reader on %s: more=%v waits=%v err=%v", version, more, waits, err)
+		}
+	}
+	this := protocol.Version // and is not taken for the same development build
+	protocol.Version = "v0.11.46"
+	same := guest.guestHistoryProgram(phone.Self())
+	protocol.Version = this
+	if same {
+		t.Fatal("two v0.11.46 programs exchange guest history")
 	}
 	if n := guestOutbox(t, guest, `sub='history'`); n != before {
 		t.Fatalf("%d copies for a program that can not read them", n-before)
@@ -596,12 +608,20 @@ func TestGuestHistoryRefusedBeforeUpdate(t *testing.T) {
 	eventually(t, "guest holds it", func() bool { return humanBodyCount(t, guest, conv, "refused by the old build") == 1 })
 	guestSettled(t, guest)
 	id := guestCarrier(t, guest, phone, conv, "refused by the old build")
-	var raw string
-	if err := guest.store.db.QueryRow(`SELECT envelope FROM outbox WHERE id=?`, id).Scan(&raw); err != nil {
-		t.Fatal(err)
-	}
-	if err := phone.store.quarantine(id, guest.Address, reasonInvalid, []byte(raw)); err != nil {
-		t.Fatal(err)
+	// guestSettled syncs beside the running device, so the same copy may be there twice.
+	for _, raw := range guestCarriers(t, guest, phone, conv) {
+		var env envelope.Envelope
+		if err := json.Unmarshal([]byte(raw), &env); err != nil {
+			t.Fatal(err)
+		}
+		if in, err := envelope.Open(env, phone.id, phone.Address, guest.Self()); err != nil {
+			t.Fatal(err)
+		} else if !strings.Contains(in.Body, "refused by the old build") {
+			continue
+		}
+		if err := phone.store.quarantine(env.ID, guest.Address, reasonInvalid, []byte(raw)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	stop = runAgent(t, phone)
 	eventually(t, "the refusal at the guest device", func() bool { return guestOutbox(t, guest, `id=? AND state='quarantined'`, id) == 1 })
@@ -639,7 +659,7 @@ func TestGuestHistoryRefusedBeforeUpdate(t *testing.T) {
 	others := []string{refused(guest, own, ownRoot, ""), refused(guest, conv, guestRoot, "copy_of='"+id+"'"),
 		refused(guest, conv, guestRoot, "notice_archived=1"), refused(w.alice, conv, guestRoot, "")}
 	// It ran on the empty store when this device was made.
-	if _, err := phone.store.db.Exec(`DELETE FROM config WHERE k=?`, guestHistoryRecoveryScan); err != nil {
+	if _, err := phone.store.db.Exec(`DELETE FROM config WHERE k IN (?,?)`, guestHistoryRecoveryScan, guestHistoryOrderScan); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 { // the second finds it done
@@ -657,8 +677,9 @@ func TestGuestHistoryRefusedBeforeUpdate(t *testing.T) {
 	}
 	runAgent(t, phone)
 	eventually(t, "the refused copy after the update", func() bool { return humanBodyCount(t, phone, conv, "refused by the old build") == 1 })
-	if reason := heldReason(t, phone, id); reason != "" {
-		t.Fatalf("still held: %s", reason)
+	eventually(t, "no longer held", func() bool { return heldReason(t, phone, id) == "" })
+	if n := humanBodyCount(t, phone, conv, "refused by the old build"); n != 1 {
+		t.Fatalf("shown %d times", n)
 	}
 }
 

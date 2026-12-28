@@ -1,7 +1,6 @@
 package client
 
 import (
-	"database/sql"
 	"encoding/json"
 	"errors"
 
@@ -9,24 +8,28 @@ import (
 	"github.com/misunders2d/agentnet/internal/protocol"
 )
 
-const guestHistoryRecoveryScan = "guest-history-invalid-recovery-v1"
+// guestHistoryRecoveryScan marks the look at what programs without guest
+// history refused; guestHistoryOrderScan, the one at what v0.11.46 refused
+// because it came before the invitation, after its own first look was done.
+const (
+	guestHistoryRecoveryScan = "guest-history-invalid-recovery-v1"
+	guestHistoryOrderScan    = "guest-history-invalid-recovery-v2"
+)
 
 // recoverRefusedGuestHistory looks once, locally and in pages, at the history
 // copies an earlier program refused from this person's own human devices, and
-// sends those of a guest's chat to the ordinary proof retry. Test builds of
-// guestHistoryRelease made before guest history carry the same version, so they
-// can be sent copies they refuse for good. Nothing is admitted here, no other
-// refusal is touched, and what its person dismissed stays dismissed.
+// sends those of a guest's chat to the ordinary proof retry. A store the first
+// look is done on has only the turns that name the sending device as a group's
+// guest looked at again. Nothing is admitted here, no other refusal is touched,
+// and what its person dismissed stays dismissed.
 func (a *Agent) recoverRefusedGuestHistory() error {
 	tx, err := a.store.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	var done string
-	if err = tx.QueryRow(`SELECT v FROM config WHERE k=?`, guestHistoryRecoveryScan).Scan(&done); err == nil {
-		return nil
-	} else if !errors.Is(err, sql.ErrNoRows) {
+	var first, done bool
+	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM config WHERE k=?),EXISTS(SELECT 1 FROM config WHERE k=?)`, guestHistoryRecoveryScan, guestHistoryOrderScan).Scan(&first, &done); err != nil || done {
 		return err
 	}
 	me, ok, err := scanPersonIn(tx, "state = ?", personSelf)
@@ -57,7 +60,7 @@ func (a *Agent) recoverRefusedGuestHistory() error {
 		}
 		after = page[len(page)-1].id
 		for _, h := range page {
-			if guest, err := a.refusedGuestHistory(tx, me, h.id, h.sender, []byte(h.raw)); err != nil {
+			if guest, err := a.refusedGuestHistory(tx, me, h.id, h.sender, []byte(h.raw), first); err != nil {
 				return err
 			} else if !guest {
 				continue
@@ -68,7 +71,7 @@ func (a *Agent) recoverRefusedGuestHistory() error {
 			reopened = true
 		}
 	}
-	if _, err = tx.Exec(`INSERT INTO config(k,v) VALUES(?,'1')`, guestHistoryRecoveryScan); err != nil {
+	if _, err = tx.Exec(`INSERT OR IGNORE INTO config(k,v) VALUES(?,'1'),(?,'1')`, guestHistoryRecoveryScan, guestHistoryOrderScan); err != nil {
 		return err
 	}
 	if err = a.store.done(tx.Commit()); err != nil {
@@ -81,8 +84,9 @@ func (a *Agent) recoverRefusedGuestHistory() error {
 }
 
 // refusedGuestHistory reports whether a held envelope is a history copy, from
-// this person's current human device, of a conversation they are no member of.
-func (a *Agent) refusedGuestHistory(q dbq, me personRow, id, from string, raw []byte) (bool, error) {
+// this person's current human device, of a conversation they are no member of;
+// turns leaves only a group turn whose audience names that device as a guest.
+func (a *Agent) refusedGuestHistory(q dbq, me personRow, id, from string, raw []byte, turns bool) (bool, error) {
 	var env envelope.Envelope
 	if json.Unmarshal(raw, &env) != nil || env.ID != id || env.From != from || env.To != a.Address {
 		return false, nil
@@ -101,11 +105,12 @@ func (a *Agent) refusedGuestHistory(q dbq, me personRow, id, from string, raw []
 	}
 	if externalDM(root) {
 		_, member := root.Member(me.info.Person)
-		return !member, nil
+		return !member && !turns, nil
 	}
 	var item HistoryItem
 	if root.Kind != protocol.ConvKindGroup || json.Unmarshal([]byte(in.Body), &item) != nil ||
-		item.Human == nil && item.Sub != envelope.SubEvent && item.Sub != envelope.SubExcerpt {
+		item.Human == nil && item.Sub != envelope.SubEvent && item.Sub != envelope.SubExcerpt ||
+		turns && !guestTurnOf(in.Conv, item, sender) {
 		return false, nil
 	}
 	member, _, err := groupMemberHere(q, in.Conv, me)

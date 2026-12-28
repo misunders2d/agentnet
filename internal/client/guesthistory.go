@@ -41,10 +41,11 @@ CREATE TABLE guest_history_copies(
 CREATE INDEX guest_history_carrier ON guest_history_copies(carrier) WHERE carrier<>'';
 CREATE INDEX participation_events_author ON participation_events(author,type);`
 
-// guestHistoryRelease is the first release that admits these copies. An older
-// one holds them as invalid, in front of its person, so it gets none until it
-// updates.
-const guestHistoryRelease = "v0.11.46"
+// guestHistoryRelease is the first release that admits these copies in any
+// order. An older one holds them as invalid, in front of its person, so it gets
+// none until it updates: v0.11.46 refused a group guest's own post for good
+// when it came before the invitation.
+const guestHistoryRelease = "v0.11.47"
 
 // guestHistorySourceState: a copy in one of these states still counts. Any
 // other (expired, failed, refused before its handover) is made again.
@@ -392,7 +393,8 @@ func (a *Agent) guestHistoryItem(q dbq, it historySourceRow) (HistoryItem, error
 // what it may.
 func (a *Agent) guestHistoryProgram(dev identity.Public) bool {
 	for _, m := range a.MemberView().Members.Members {
-		if m.Address == dev.Address && (m.Version == protocol.Version && m.Version != "" || protocol.Current(m.Version, guestHistoryRelease)) {
+		same := m.Version == protocol.Version && m.Version != "" && !protocol.IsRelease(m.Version) // one development build
+		if m.Address == dev.Address && (same || protocol.Current(m.Version, guestHistoryRelease)) {
 			return true
 		}
 	}
