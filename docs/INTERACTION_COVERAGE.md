@@ -8799,7 +8799,8 @@ actions cited above. The shared Marked tokenizer validates the whole pasted
 address, leaves sentence punctuation outside the anchor, and skips code
 and existing Markdown link labels. Clicking follows the host's existing
 exact landing and access checks. `TestConversationLinkParser` covers Main,
-named topics and thread roots in both lexer consumers.
+named topics and thread roots in both lexer consumers, including adjacent
+quotes, emoji, em dashes, ellipses, and the compact `Link:` label.
 `TestConversationLinksRendered` clicks a pasted link after prose in Comic
 at desktop and phone widths and checks exact topic, preserved draft and
 files, and absence of join or history requests.

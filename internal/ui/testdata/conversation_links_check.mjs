@@ -17,9 +17,14 @@ for (const href of [main, named, legacy]) {
   for (const links of [comicLinks, plainLinks]) {
     assert.deepEqual(links(text), [href]);
     assert.deepEqual(links('Open this: ' + href), [href]);
+    for (const text of ['Link:' + href, 'Open "' + href + '".', "Open '" + href + "'.",
+      'Open “' + href + '”…', 'Open ‘' + href + '’', '🔗' + href, 'Open—' + href, href + '…']) {
+      assert.deepEqual(links(text), [href], text);
+    }
     assert.deepEqual(links('[Open](' + href + ')'), [href]);
     for (const inert of [href + '&extra=1', href + '#extra', href + '/extra',
-      href + '%20', href + 'suffix', 'prefix' + href, 'https://example.com/' + href, href + '?x=1', href + '.more',
+      href + '%20', href + 'suffix', 'prefix' + href, 'https:' + href, 'other:' + href, 'path/—' + href,
+      'https://example.com/“' + href, 'https://example.com/' + href, href + '?x=1', href + '.more',
       '`' + href + '`', '```\n' + href + '\n```', '[`' + href + '`](https://example.com)', '[Open ' + href + '](https://example.com)']) {
       assert(!links(inert).includes(href), inert);
     }
