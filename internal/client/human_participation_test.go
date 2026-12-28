@@ -33,10 +33,17 @@ func humanTestCaps(t *testing.T, a *Agent) {
 }
 func humanWorld(t *testing.T) (*world, *Agent, string, []string, *agentStub) {
 	t.Helper()
+	w, carol, conv, lids, stub, _ := humanWorldRun(t)
+	return w, carol, conv, lids, stub
+}
+
+// humanWorldRun also returns what stops the guest device.
+func humanWorldRun(t *testing.T) (*world, *Agent, string, []string, *agentStub, func()) {
+	t.Helper()
 	stub := installAgentStub(t)
 	w, conv, lids := dmWithHistory(t)
 	carol := mustJoin(t, filepath.Join(t.TempDir(), "carol"), w.aliceInvites("carol"), "guest")
-	runAgent(t, carol)
+	stop := runAgent(t, carol)
 	persons(t, carol)
 	if err := carol.SetResponder(&Responder{Harness: "agentstub", Dir: stub.dir}); err != nil {
 		t.Fatal(err)
@@ -45,7 +52,7 @@ func humanWorld(t *testing.T) (*world, *Agent, string, []string, *agentStub) {
 		fakeNotify(a)
 		humanTestCaps(t, a)
 	}
-	return w, carol, conv, lids, stub
+	return w, carol, conv, lids, stub, stop
 }
 func humanBodyCount(t *testing.T, a *Agent, conv, body string) int {
 	t.Helper()
