@@ -25,33 +25,61 @@ export const portableLink = (value: string): boolean => /^agentnet:\/\/open#real
 const portableStart = "agentnet://open#";
 const portableBoundary = /(?:[(\["'“‘—]|(?:\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Regional_Indicator})\uFE0F?)$/u;
 
+// Bound both sides, including punctuation. An overlong uninterrupted word
+// stays text, so truncation cannot turn a path or extended URL into a link.
+const contextLimit = 256;
+const whitespace = /\s/;
+function portablePrefix(source: string, end: number): boolean {
+  let start = end;
+  while (start > 0 && end - start < contextLimit && !whitespace.test(source[start - 1])) start--;
+  if (end - start === contextLimit) return false;
+  const prefix = source.slice(start, end);
+  return !prefix || /^link:$/i.test(prefix) || (portableBoundary.test(prefix) && !/[/:\\]/.test(prefix));
+}
+
+function portableAddress(source: string, start: number): string | undefined {
+  const word = /^\S+/.exec(source.slice(start, start + contextLimit))?.[0];
+  if (!word || word.length === contextLimit) return;
+  const href = word.replace(/[.,!?;:)\]"'”’…]+$/, "");
+  if (portableLink(href)) return href;
+}
+
+function startPortable(source: string): number {
+  // Do not split Marked's text token at rejected candidates. That would make
+  // the lexer process and merge a new text fragment for every false positive.
+  for (let at = source.indexOf(portableStart); at !== -1; at = source.indexOf(portableStart, at + portableStart.length)) {
+    // Marked passes source.slice(1) to startInline. The tokenizer checks
+    // the full preceding text again, including the missing first character.
+    const clippedBoundary = (at === 4 && /^ink:/i.test(source)) ||
+      (at <= 2 && /^[\uDC00-\uDFFF]\uFE0F?$/.test(source.slice(0, at)));
+    if ((clippedBoundary || portablePrefix(source, at)) && portableAddress(source, at)) return at;
+  }
+  return -1;
+}
+
 function barePortable(this: TokenizerThis, source: string, tokens: Token[]): Tokens.Link | undefined {
   if (this.lexer.state.inLink || this.lexer.state.inRawBlock || !source.startsWith(portableStart)) return;
   const previous = tokens.at(-1);
-  if (previous) {
-    const prefix = /\S*$/.exec(previous.raw)![0];
-    // Recognize the prose label "Link:" without treating arbitrary schemes
-    // or punctuation inside a URL or path as the start of a new link.
-    if (prefix && !/^link:$/i.test(prefix) && (!portableBoundary.test(prefix) || /[/:\\]/.test(prefix))) return;
-  }
-
-  // Validate the whole word after removing closing prose punctuation. Never
-  // link a valid prefix of a URL with extra parameters, a path or a fragment.
-  const word = /^\S+/.exec(source)![0];
-  const href = word.replace(/[.,!?;:)\]"'”’…]+$/, "");
-  if (portableLink(href)) return {type: "link", raw: href, href, text: href, tokens: [{type: "text", raw: href, text: href}]};
+  if (previous && !portablePrefix(previous.raw, previous.raw.length)) return;
+  const href = portableAddress(source, 0);
+  if (href) return {type: "link", raw: href, href, text: href, tokens: [{type: "text", raw: href, text: href}]};
 }
 
 const markdownOptions = { gfm: true, breaks: true };
 const portableExtensions: Extensions = {
-  renderers: {}, childTokens: {}, inline: [barePortable], startInline: [source => source.indexOf(portableStart)],
+  renderers: {}, childTokens: {}, inline: [barePortable], startInline: [startPortable],
 };
 const underlineExtensions: Extensions = {
   ...portableExtensions,
   inline: [underline, ...portableExtensions.inline!],
   startInline: [source => source.indexOf("^^"), ...portableExtensions.startInline!],
 };
-const markdownExtensions = (text: string) => text.includes("^^") ? underlineExtensions : portableExtensions;
+const underlineOnly: Extensions = {
+  renderers: {}, childTokens: {}, inline: [underline], startInline: [source => source.indexOf("^^")],
+};
+const markdownExtensions = (text: string) => text.includes(portableStart)
+  ? (text.includes("^^") ? underlineExtensions : portableExtensions)
+  : (text.includes("^^") ? underlineOnly : undefined);
 
 export function markdownInlineTokens(text: string): Token[] {
   return new Lexer({ ...markdownOptions, extensions: markdownExtensions(text) }).inlineTokens(text);
@@ -84,8 +112,8 @@ export function markdownTokens(text: string, spoilers: SpoilerMode = "mask"): To
       if (!range) return;
       seen.add(index);
       return {type: "spoiler", raw: prefix + match[0], text: text.slice(range.start + 2, range.end - 2)};
-    }, ...prose.inline!],
-    startInline: [source => source.indexOf(prefix), ...prose.startInline!],
+    }, ...(prose?.inline ?? [])],
+    startInline: [source => source.indexOf(prefix), ...(prose?.startInline ?? [])],
   };
   function shield(onlySeen = false) {
     let source = "", at = 0;
@@ -185,7 +213,7 @@ export type LinkPart = string | { href: string; label: string };
 // Use the same Markdown lexer as Comic to recognize raw links without
 // touching code or descriptive links.
 export function rawLinkParts(text: string): LinkPart[] {
-  if (!text.includes("agentnet://open#") && (text.length <= 64 || !/https?:\/\/|www\./i.test(text))) return [text];
+  if (!text.includes(portableStart) && (text.length <= 64 || !/https?:\/\/|www\./i.test(text))) return [text];
   const links: { start: number; end: number; href: string; label: string }[] = [];
   function scan(source: string, tokens: Token[], offset: number) {
     let cursor = 0;
@@ -207,7 +235,7 @@ export function rawLinkParts(text: string): LinkPart[] {
       }
     }
   }
-  scan(text, new Lexer({ gfm: true, extensions: portableExtensions }).lex(text), 0);
+  scan(text, new Lexer({ gfm: true, extensions: text.includes(portableStart) ? portableExtensions : undefined }).lex(text), 0);
   const parts: LinkPart[] = [];
   let cursor = 0;
   for (const link of links) {

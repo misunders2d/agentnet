@@ -8801,6 +8801,10 @@ and existing Markdown link labels. Clicking follows the host's existing
 exact landing and access checks. `TestConversationLinkParser` covers Main,
 named topics and thread roots in both lexer consumers, including adjacent
 quotes, emoji, em dashes, ellipses, and the compact `Link:` label.
+The same test parses long plain prose and 1,000 glued malformed candidates
+through both consumers. The earlier parser exceeded six seconds on these
+inputs. The bounded tokenizer completed the synthetic regression in 24 ms
+locally. This measures parsing only.
 `TestConversationLinksRendered` clicks a pasted link after prose in Comic
 at desktop and phone widths and checks exact topic, preserved draft and
 files, and absence of join or history requests.

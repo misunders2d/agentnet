@@ -31,6 +31,19 @@ for (const href of [main, named, legacy]) {
   }
   assert.deepEqual(rawLinkParts(text), ['Open this (', {href, label: href}, '), please.']);
 }
+// A long unbroken fragment used to make each rejected candidate inspect
+// all accumulated text. Include a real link after it to check recovery.
+const broken = ('path/—' + main + '&extra=1').repeat(1000);
+const prose = 'A plain sentence with no destination. '.repeat(4000);
+const started = performance.now();
+for (const links of [comicLinks, plainLinks]) {
+  assert.deepEqual(links(prose), []);
+  assert.deepEqual(links(broken + ' Open: ' + main), [main]);
+  assert.deepEqual(links('Open ' + main + '…'.repeat(300) + '&extra=1'), []);
+}
+const elapsed = performance.now() - started;
+assert(elapsed < 1100, `long message parsing took ${elapsed.toFixed(1)} ms`);
+console.log(`long message parsing PASS: ${elapsed.toFixed(1)} ms (1100 ms test limit)`);
 const a={id:'default',realm,state:'enrolled'},b={...a,id:'1'.repeat(32)};
 assert.equal(matchingWorkspace(parseLink(main),[b,{...a,realm:'f'.repeat(32)}]).id,b.id,'different device-local alias resolves the same realm');
 assert.throws(()=>matchingWorkspace(parseLink(main),[a,b]),/intended enrollment/);
