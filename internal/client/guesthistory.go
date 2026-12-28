@@ -387,14 +387,19 @@ func (a *Agent) guestHistoryItem(q dbq, it historySourceRow) (HistoryItem, error
 	return item, nil
 }
 
+// guestHistoryReads reports whether a program of that version admits these
+// copies: a release that does, or the very development build running here.
+func guestHistoryReads(version, here string) bool {
+	return protocol.Current(version, guestHistoryRelease) || version != "" && version == here && !protocol.IsRelease(version)
+}
+
 // guestHistoryProgram reports whether dev's program admits these copies, from
 // the Hub's member list: a capability name would not fit a device's signed
 // list any more, and the version says only what the program can read, never
 // what it may.
 func (a *Agent) guestHistoryProgram(dev identity.Public) bool {
 	for _, m := range a.MemberView().Members.Members {
-		same := m.Version == protocol.Version && m.Version != "" && !protocol.IsRelease(m.Version) // one development build
-		if m.Address == dev.Address && (same || protocol.Current(m.Version, guestHistoryRelease)) {
+		if m.Address == dev.Address && guestHistoryReads(m.Version, protocol.Version) {
 			return true
 		}
 	}

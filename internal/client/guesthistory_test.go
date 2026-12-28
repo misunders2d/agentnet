@@ -541,12 +541,17 @@ func TestGuestHistoryWaitsForOlderProgram(t *testing.T) {
 			t.Fatalf("a reader on %s: more=%v waits=%v err=%v", version, more, waits, err)
 		}
 	}
-	this := protocol.Version // and is not taken for the same development build
-	protocol.Version = "v0.11.46"
-	same := guest.guestHistoryProgram(phone.Self())
-	protocol.Version = this
-	if same {
-		t.Fatal("two v0.11.46 programs exchange guest history")
+	for _, c := range []struct {
+		version, here string
+		want          bool
+	}{
+		{"v0.11.46", "v0.11.46", false}, {"v0.11.46", "v0.11.47", false}, {"v0.11.47", "v0.11.46", true}, {"", "", false},
+		{"dev", "dev", true}, {"dev", "v0.11.47", false}, // development builds as before: the same one, on both ends
+		{"v0.11.46-3-gea8fb570", "v0.11.46-3-gea8fb570", true}, {"v0.11.46-3-gea8fb570", "v0.11.46-4-g0123abc", false},
+	} {
+		if got := guestHistoryReads(c.version, c.here); got != c.want {
+			t.Errorf("a reader on %q, here %q: %v", c.version, c.here, got)
+		}
 	}
 	if n := guestOutbox(t, guest, `sub='history'`); n != before {
 		t.Fatalf("%d copies for a program that can not read them", n-before)

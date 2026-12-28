@@ -37,8 +37,10 @@ which chats may use it, and the check that decides it.
   the guest device itself. A file belongs to the visit its message was shared
   in: a later visit to the same chat does not open it.
 - **Copies come in any order.** A device that was off gets them as they arrive.
-  What names the sending device as the guest waits for the signed invitation, a
-  new visit's like the first one's; nothing is refused for good before it.
+  What names the sending device as the guest waits for the signed invitation;
+  nothing is refused for good before it.
+- **Invited back, a guest again everywhere.** Records of a new visit wait for its
+  invitation and acceptance, whatever order they come in.
 - **Older programs get nothing until they update.** They would show each copy to
   their person as unreadable. The Hub's member list names the version; it only
   says what a program can read, never what it may. The first is v0.11.47: the
