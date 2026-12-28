@@ -816,13 +816,16 @@ if(process.env.AGENTNET_REPLY_AGENT_TAG==='1'){
    const calls=()=>page.evaluate(()=>fixture.requests.filter(r=>['/api/dm/agent/ask','/api/dm/send','/api/request/followup'].includes(r.path)));
    // Time real input through a paint opportunity. The next actionable control
    // must be visible before a menu/reveal stage ends.
-   const stage=async(name,input,kind,action,selector,{hidden=false,text}={})=>{
-    await input.evaluate((target,{kind,selector,hidden,text})=>{
+   const stage=async(name,input,kind,action,selector,{hidden=false,text,also}={})=>{
+    await input.evaluate((target,{kind,selector,hidden,text,also})=>{
      const root=target.getRootNode();
      window.replyFeedback=null;
-     const eventName=kind==='hover'?'pointerenter':kind==='key'?'keydown':'pointerdown';
-     target.addEventListener(eventName,event=>{
+     const events=kind==='hover'?['pointerenter']:kind==='key'?['keydown']:['pointerdown','mousedown'];
+     function begin(event){
       if(!event.isTrusted||(kind==='key'&&event.key!=='Enter'))return;
+      // Firefox's touch-enabled context can send a real mouse press and click
+      // without pointerdown. On engines emitting both, the first press wins.
+      for(const type of events)target.removeEventListener(type,begin,true);
       const now=performance.now(),stamp=event.timeStamp;
       const start=stamp>0&&stamp<=now?stamp:now;
       let activated=kind!=='click',previous=false;
@@ -830,14 +833,16 @@ if(process.env.AGENTNET_REPLY_AGENT_TAG==='1'){
        activated=click.isTrusted&&click.composedPath().includes(target);
       },{capture:true,once:true});
       function frame(){
-       const shown=Array.from(root.querySelectorAll(selector)).some(el=>{
+       const shown=(query,match)=>Array.from(root.querySelectorAll(query)).some(el=>{
         const rect=el.getBoundingClientRect();
-        return (!text||el.textContent.includes(text))
+        return (!match||el.textContent.includes(match))
          &&el.checkVisibility({opacityProperty:true,visibilityProperty:true,contentVisibilityAuto:true})
          &&rect.width>0&&rect.height>0&&rect.left<innerWidth&&rect.right>0&&rect.top<innerHeight&&rect.bottom>0;
        });
-       const ready=activated&&shown!==hidden,elapsed=performance.now()-start;
+       const ready=activated&&shown(selector,text)!==hidden&&(!also||shown(also));
+       const end=performance.now(),elapsed=end-start;
        if((ready&&previous)||elapsed>=1100){
+        window.replyJourney?.stages.push([start,end]);
         window.replyFeedback={elapsed,visible:ready&&previous};
         return;
        }
@@ -845,8 +850,9 @@ if(process.env.AGENTNET_REPLY_AGENT_TAG==='1'){
        requestAnimationFrame(frame);
       }
       requestAnimationFrame(frame);
-     },{capture:true,once:true});
-    },{kind,selector,hidden,text});
+     }
+     for(const type of events)target.addEventListener(type,begin,true);
+    },{kind,selector,hidden,text,also});
     const start=performance.now();
     await action();
     const feedback=await page.waitForFunction(()=>window.replyFeedback,null,{timeout:1100});
@@ -878,14 +884,41 @@ if(process.env.AGENTNET_REPLY_AGENT_TAG==='1'){
      await observe('desktop menu',more,'click',()=>more.click({timeout:3000}),'[data-message-menu] [role=menuitem]',{text:'Reply'});
     }
     const action=(width===390?page.getByRole('dialog'):menu?page.locator('[data-message-menu]'):row).getByRole(menu?'menuitem':'button',{name:'Reply',exact:true});
-    await observe('reply',action,'click',()=>action.click({timeout:3000}),chipSelector);
+    await observe('reply',action,'click',()=>action.click({timeout:3000}),chipSelector,{also:'[data-part=composer] button[aria-label="Cancel reply"]'});
    };
    const timings={};
+   await page.evaluate(()=>{
+    const journey=window.replyJourney={last:performance.now(),gaps:[],stages:[],frame:0};
+    function sample(){
+     const now=performance.now();
+     // Count frame gaps of long-task length even while the driver prepares
+     // its next input. Ordinary driver waits leave the frame clock running.
+     if(now-journey.last>=50)journey.gaps.push([journey.last,now]);
+     journey.last=now;
+     journey.frame=requestAnimationFrame(sample);
+    }
+    journey.frame=requestAnimationFrame(sample);
+   });
    const journeyStart=performance.now();
    await reply('foreign-answer',true);
    await chip.waitFor({timeout:1100});
-   const replyBrowserMs=Object.values(timings).reduce((sum,stage)=>sum+stage.browserMs,0);
-   timings.replyJourney={browserMs:replyBrowserMs,driverMs:Math.round(performance.now()-journeyStart)};
+   const blockedBetweenStagesMs=await page.evaluate(()=>{
+    const journey=window.replyJourney;
+    cancelAnimationFrame(journey.frame);
+    delete window.replyJourney;
+    const end=journey.stages.at(-1)[1];
+    if(end-journey.last>=50)journey.gaps.push([journey.last,end]);
+    return journey.gaps.reduce((sum,[from,to])=>{
+     to=Math.min(to,end);
+     if(to<=from)return sum;
+     const overlap=journey.stages.reduce((ms,[start,finish])=>
+      ms+Math.max(0,Math.min(finish,to)-Math.max(start,from)),0);
+     return sum+Math.max(0,to-from-overlap);
+    },0);
+   });
+   const replyBrowserMs=Object.values(timings).reduce((sum,stage)=>sum+stage.browserMs,blockedBetweenStagesMs);
+   timings.replyJourney={browserMs:replyBrowserMs,blockedBetweenStagesMs,driverMs:Math.round(performance.now()-journeyStart)};
+   console.log('reply journey timings',skin,room,width,JSON.stringify(timings));
    assert(replyBrowserMs<1100,`${skin} ${room} ${width} reply journey took ${replyBrowserMs} ms in browser`);
    await quote.waitFor();
    assert.equal((await calls()).length,0,'selecting Reply never sends');
