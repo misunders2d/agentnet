@@ -1799,13 +1799,15 @@ try {
  // fails here on any machine and not only by time on a slow one.
  const phoneCard=retained.closest('[data-card]');
  const phoneRows=retained.querySelector(':scope > [data-part="message-rows"]');
- if(phoneCard&&(phoneRows.childElementCount>500||phoneRows.hasAttribute('data-long'))){
-  phoneCard.inert=true;const skipped=getComputedStyle(phoneCard).display==='none'||getComputedStyle(retained.parentElement).contentVisibility==='hidden'&&getComputedStyle(phoneCard).contentVisibility==='visible';phoneCard.inert=false;
-  assert(skipped,'a long phone chat still takes part in layout while it leaves');
-  // Switching it off and on again here has every message styled anew: this
-  // check's own work, done before the leaving is timed.
-  await frame();await frame();
- }
+ // Observe the real exit. Toggling inert here and restoring the chat just
+ // for this check made WebKit lay out all 4,000 messages an extra time.
+ const checkExit=phoneCard&&(phoneRows.childElementCount>500||phoneRows.hasAttribute('data-long'));
+ let skipped=false;
+ const exitObserver=checkExit?new MutationObserver(()=>{
+  if(!phoneCard.inert||!retained.isConnected)return;
+  skipped=getComputedStyle(phoneCard).display==='none'||getComputedStyle(retained.parentElement).contentVisibility==='hidden'&&getComputedStyle(phoneCard).contentVisibility==='visible';
+ }):null;
+ exitObserver?.observe(phoneCard,{attributes:true,attributeFilter:['inert']});
  // One measurement inside the leaving chat makes the browser style all of its
  // messages again. Count them: time alone shows it only on a slow machine.
  const plainRect=Element.prototype.getBoundingClientRect;let leavingReads=0;
@@ -1815,10 +1817,11 @@ try {
  openTarget('','channel');
  await until(()=>initialChat()&&(!retained.isConnected||retained.closest('[inert]')),'chat list after long history');
  await frame();await frame();
- }finally{Element.prototype.getBoundingClientRect=plainRect;}
+ }finally{exitObserver?.disconnect();Element.prototype.getBoundingClientRect=plainRect;}
  reports.leavingReads=leavingReads;
  reports.historyCloseMs=performance.now()-closeStart;performance.mark('latency:left');
  assert(reports.historyCloseMs<1100,'leaving long history took '+reports.historyCloseMs+'ms');
+ if(checkExit)assert(skipped,'a long phone chat still takes part in layout while it leaves');
  assert(!leavingReads,'a leaving long chat was measured '+leavingReads+' times');
  // Swap deliberately retains this exact pane (and its window) if reopened
  // during exit. Wait for retirement before asserting a fresh mount.
