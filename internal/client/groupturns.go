@@ -111,7 +111,7 @@ func (a *Agent) projectGroupConversations(rows []ConversationInfo, only ...strin
 				return nil, e
 			}
 			for _, pid := range ids {
-				if _, e = groupVisitorInvite(a.store.db, packet.Root, pid, a.Address, a.Self().Fingerprint()); e != nil {
+				if e = a.groupVisitorHere(packet.Root, pid); e != nil {
 					if errors.Is(e, ErrGroupContextPending) {
 						continue
 					}

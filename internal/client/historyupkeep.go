@@ -1,6 +1,10 @@
 package client
 
-import "sync"
+import (
+	"context"
+	"sync"
+	"time"
+)
 
 const maxHistorySweepMemo = 4096
 
@@ -191,4 +195,60 @@ func (a *Agent) runDirectHistoryUpkeep() bool {
 	}
 	w.mu.Unlock()
 	return direct
+}
+
+// guestHistoryUpkeep is where the guest history of this installation stands.
+type guestHistoryUpkeep struct {
+	guestLook settledLook
+	// guestWaits is when the member list last looked at was read, while a device
+	// cannot read guest history yet: only a newer list can say that it can.
+	guestWaits time.Time
+	// guestFailed: the last look failed. It is tried once more, then only when
+	// something changes, so a chat that stays broken costs no idle turn.
+	guestFailed bool
+}
+
+// runOwnHistoryUpkeep runs both independent producers for own devices.
+func (a *Agent) runOwnHistoryUpkeep(ctx context.Context) bool {
+	direct, guest := a.runDirectHistoryUpkeep(), a.runGuestHistoryUpkeep(ctx)
+	return direct || guest
+}
+
+// runGuestHistoryUpkeep runs syncGuestHistory over what may have changed since
+// it last left nothing to do: every chat after a change of a device, a copy or
+// a waiting device's program, else the chats written to, and none if none was.
+func (a *Agent) runGuestHistoryUpkeep(ctx context.Context) bool {
+	w := &a.convWork.guestHistoryUpkeep
+	l := &w.guestLook
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	moved, next, err := a.movedSince(l.mark)
+	if err != nil {
+		a.Logf("copying guest history: %v", err)
+		return false
+	}
+	l.mark = next
+	list := a.MemberView().At
+	all := !l.clean || moved.all || moved.copies || !w.guestWaits.IsZero() && !w.guestWaits.Equal(list)
+	if !all && len(moved.convs) == 0 {
+		return false
+	}
+	var only []string
+	if !all {
+		only = moved.convs
+	}
+	l.clean = false
+	more, waits, err := a.syncGuestHistory(ctx, only...)
+	again := err != nil && !w.guestFailed
+	if again {
+		a.Logf("copying guest history: %v", err)
+	}
+	if waits {
+		w.guestWaits = list
+	} else if all {
+		w.guestWaits = time.Time{}
+	}
+	w.guestFailed = err != nil
+	l.clean = !more && !again
+	return more
 }

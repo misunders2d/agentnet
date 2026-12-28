@@ -1025,7 +1025,7 @@ func (a *Agent) mayDeliver(env envelope.Envelope) (bool, error) {
 	if env.V != envelope.Version2 {
 		return true, nil
 	}
-	if handled, allowed, err := a.mayDeliverDeviceHistory(env); handled {
+	if handled, allowed, err := a.mayDeliverOwnHistory(env); handled {
 		return allowed, err
 	}
 	if handled, allowed, err := a.mayDeliverModelSync(env); handled {

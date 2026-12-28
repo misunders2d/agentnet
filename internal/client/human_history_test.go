@@ -109,3 +109,30 @@ func TestHumanHistoryUnchangedDescriptorOriginalOnlyFiles(t *testing.T) {
 		t.Fatal("history changed original root")
 	}
 }
+
+// A device already linked at acceptance must see the accepted guest's history.
+func TestActiveHumanGuestHistoryOnExistingLinkedDevice(t *testing.T) {
+	w, guest, conv, _, _ := humanWorld(t)
+	phone := humanLinked(t, guest)
+	p, err := w.alice.InviteHuman(tctx(t), conv, guest.Address, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "guest invited", func() bool { return pollState(t, guest, p.PID).State == PartInvited })
+	if _, err := guest.AcceptParticipation(tctx(t), p.PID); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "guest active", func() bool { return stateAt(t, w.alice, p.PID).HumanActive() })
+
+	const body = "synthetic guest history for linked device"
+	if _, err := w.alice.SendConv(tctx(t), conv, ConvOutgoing{Body: body}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "accepted guest received the post", func() bool { return humanBodyCount(t, guest, conv, body) == 1 })
+	eventually(t, "verified linked device has one history copy", func() bool {
+		return humanBodyCount(t, phone, conv, body) == 1
+	})
+	if _, err := phone.SendConv(tctx(t), conv, ConvOutgoing{PID: p.PID, Body: "linked guest must stay read-only"}); err == nil {
+		t.Fatal("history replica granted participation send authority")
+	}
+}

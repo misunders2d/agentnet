@@ -9319,3 +9319,16 @@ every message in view has its own sender's face, at six places of the chat and
 in a window made taller; at 10x at two), and `topics`. In browsers `history` at 10x is two pages, `older` and `recent`, as
 `teams` already is: one page did 20.0 s of work on a macOS runner with a 20 s
 wait. Every check stayed, and the wait is unchanged.
+
+## A guest's chat on the person's other devices (December 28, 2026)
+
+No new control. The device that did not accept the invitation shows the chat
+read only (DECISIONS.md, December 28).
+
+| State | What it shows | Check |
+|---|---|---|
+| Visit active | "You’re a guest here"; instead of writing: "You joined this chat on your other device. Write from there; here you can read it." No leave, decide or end | `TestLiveGuestChatOnLinkedDevice`, direct chat and group |
+| Visit over | What was shared stays: "You are no longer a guest here. What was already shared stays with you." | the same |
+
+The page draws these through the existing guest view. No rendered or latency
+check covers this state on the second device yet.

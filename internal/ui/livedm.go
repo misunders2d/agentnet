@@ -148,12 +148,12 @@ func (l *Live) dmOverview(o *Overview, unread *[]UnreadRow, mutes map[string]boo
 			if e != nil {
 				return e
 			}
-			if v, ok := hostGuest(views); ok {
-				s.Role = "human_guest"
-				s.Frozen = guestFrozen(v)
-				if v.CanSend {
-					s.Frozen = ""
-				}
+			me := ""
+			if o.Person != nil {
+				me = o.Person.Person
+			}
+			if frozen, ok := guestRole(views, me); ok {
+				s.Role, s.Frozen = "human_guest", frozen
 			}
 		}
 		if c.Kind == protocol.ConvKindGroup {
@@ -849,12 +849,8 @@ func (l *Live) dmPage(id string, page DMPage, fresh bool) (DMThread, error) {
 		}
 		if c.Role == "visitor" {
 			t.Frozen = "Invited agent context only: this host cannot send ordinary room messages."
-			if guest, ok := hostGuest(t.Guests); ok {
-				t.Role = "human_guest"
-				t.Frozen = guestFrozen(guest)
-				if guest.CanSend {
-					t.Frozen = ""
-				}
+			if frozen, ok := guestRole(t.Guests, people.me.Person); ok {
+				t.Role, t.Frozen = "human_guest", frozen
 			}
 		}
 		known, err := l.a.KnownPersons()

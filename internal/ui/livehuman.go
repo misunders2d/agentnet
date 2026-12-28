@@ -78,6 +78,44 @@ func guestFrozen(v GuestView) string {
 	return "Sending is unavailable here."
 }
 
+// siblingGuest is this person's guest participation accepted on another of
+// their devices: this device shows its chat, and never writes in it.
+func siblingGuest(views []GuestView, me string) (GuestView, bool) {
+	var found []GuestView
+	for _, v := range views {
+		if me != "" && !v.HostHere && v.Host.Person == me {
+			found = append(found, v)
+		}
+	}
+	for _, v := range found {
+		if v.State == client.PartActive {
+			return v, true
+		}
+	}
+	if len(found) == 0 {
+		return GuestView{}, false
+	}
+	return found[0], true
+}
+
+// guestRole is what a chat this person is no member of shows here: their
+// guest chat and, when this device cannot write in it, why.
+func guestRole(views []GuestView, me string) (frozen string, guest bool) {
+	if v, ok := hostGuest(views); ok {
+		if v.CanSend {
+			return "", true
+		}
+		return guestFrozen(v), true
+	}
+	if v, ok := siblingGuest(views, me); ok {
+		if v.State == client.PartDismissed {
+			return "You are no longer a guest here. What was already shared stays with you.", true
+		}
+		return "You joined this chat on your other device. Write from there; here you can read it.", true
+	}
+	return "", false
+}
+
 // originalViews are a guest's or visitor host's two verified original people
 // (client.Conversations Members); a member's own DM view has none.
 func originalViews(c client.ConversationInfo) []GroupMemberView {

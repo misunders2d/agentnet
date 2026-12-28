@@ -261,6 +261,9 @@ func (a *Agent) requestGroupHistoryFile(ctx context.Context, msgID string, index
 // linked device. Each, a stale offer included, is receipted in the step that
 // admits it: it stores no inbox row (MIXED-1).
 func (a *Agent) admitGroupFile(ctx context.Context, env envelope.Envelope, in envelope.Inner, root protocol.ConvRoot, sender identity.Public, held bool, hold func(string, string) error) error {
+	if handled, err := a.admitGuestFile(env, in, sender, held, hold); handled {
+		return err
+	}
 	admitted := func(tx *sql.Tx) error {
 		if held {
 			if _, err := tx.Exec(`DELETE FROM quarantine WHERE id=?`, env.ID); err != nil {
