@@ -4,6 +4,9 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"github.com/misunders2d/agentnet/internal/identity"
+	"github.com/misunders2d/agentnet/internal/protocol"
 )
 
 const maxHistorySweepMemo = 4096
@@ -200,9 +203,10 @@ func (a *Agent) runDirectHistoryUpkeep() bool {
 // guestHistoryUpkeep is where the guest history of this installation stands.
 type guestHistoryUpkeep struct {
 	guestLook settledLook
-	// guestWaits is when the member list last looked at was read, while a device
-	// cannot read guest history yet: only a newer list can say that it can.
-	guestWaits time.Time
+	// Only exact readers deferred by the producer can trigger a new scan
+	// from a member-list push. A push by itself is no history invalidation.
+	guestReaders map[string]identity.Public
+	guestListAt  time.Time
 	// guestFailed: the last look failed. It is tried once more, then only when
 	// something changes, so a chat that stays broken costs no idle turn.
 	guestFailed bool
@@ -218,6 +222,10 @@ func (a *Agent) runOwnHistoryUpkeep(ctx context.Context) bool {
 // it last left nothing to do: every chat after a change of a device, a copy or
 // a waiting device's program, else the chats written to, and none if none was.
 func (a *Agent) runGuestHistoryUpkeep(ctx context.Context) bool {
+	return a.runGuestHistoryLook(ctx, a.syncGuestHistoryTracking)
+}
+
+func (a *Agent) runGuestHistoryLook(ctx context.Context, scan func(context.Context, func(identity.Public), ...string) (bool, bool, error)) bool {
 	w := &a.convWork.guestHistoryUpkeep
 	l := &w.guestLook
 	l.mu.Lock()
@@ -229,7 +237,17 @@ func (a *Agent) runGuestHistoryUpkeep(ctx context.Context) bool {
 	}
 	l.mark = next
 	list := a.MemberView().At
-	all := !l.clean || moved.all || moved.copies || !w.guestWaits.IsZero() && !w.guestWaits.Equal(list)
+	all := !l.clean || moved.all || moved.copies
+	if !all && len(w.guestReaders) > 0 && list != w.guestListAt {
+		checked := map[string]bool{}
+		for _, dev := range w.guestReaders {
+			if a.guestHistoryProgram(dev) && a.ownSyncReader(ctx, dev, protocol.CapContinuation, checked) {
+				all = true
+				break
+			}
+		}
+	}
+	w.guestListAt = list
 	if !all && len(moved.convs) == 0 {
 		return false
 	}
@@ -238,15 +256,28 @@ func (a *Agent) runGuestHistoryUpkeep(ctx context.Context) bool {
 		only = moved.convs
 	}
 	l.clean = false
-	more, waits, err := a.syncGuestHistory(ctx, only...)
+	priorReaders := w.guestReaders
+	if all {
+		w.guestReaders = nil
+	}
+	more, _, err := scan(ctx, func(dev identity.Public) {
+		if w.guestReaders == nil {
+			w.guestReaders = map[string]identity.Public{}
+		}
+		w.guestReaders[dev.Fingerprint()] = dev
+	}, only...)
+	if err != nil && all {
+		// A partial scan may not have reached the deferred readers yet.
+		for fp, dev := range priorReaders {
+			if w.guestReaders == nil {
+				w.guestReaders = map[string]identity.Public{}
+			}
+			w.guestReaders[fp] = dev
+		}
+	}
 	again := err != nil && !w.guestFailed
 	if again {
 		a.Logf("copying guest history: %v", err)
-	}
-	if waits {
-		w.guestWaits = list
-	} else if all {
-		w.guestWaits = time.Time{}
 	}
 	w.guestFailed = err != nil
 	l.clean = !more && !again

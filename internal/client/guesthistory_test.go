@@ -1,6 +1,7 @@
 package client
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/misunders2d/agentnet/internal/envelope"
+	"github.com/misunders2d/agentnet/internal/identity"
 	"github.com/misunders2d/agentnet/internal/protocol"
 )
 
@@ -539,39 +541,71 @@ func TestGuestHistoryWaitsForOlderProgram(t *testing.T) {
 	if n := guestOutbox(t, guest, `sub='history'`); n != before {
 		t.Fatalf("%d copies for a program that can not read them", n-before)
 	}
-	// It waits for that device's program without looking at the store again.
-	looks := func() bool {
-		guest.convWork.readerWait.Store(false)
-		guest.runGuestHistoryUpkeep(tctx(t))
-		return guest.convWork.readerWait.Load()
+	// Count calls to the real producer, independently of cheap reader probes.
+	passes := 0
+	look := func() {
+		guest.runGuestHistoryLook(tctx(t), func(ctx context.Context, deferReader func(identity.Public), only ...string) (bool, bool, error) {
+			passes++
+			return guest.syncGuestHistoryTracking(ctx, deferReader, only...)
+		})
 	}
 	guest.convWork.guestLook.clean = false // as after a start
-	if !looks() {
-		t.Fatal("the first turn did not look")
-	}
-	for i := 0; looks(); i++ {
-		if i == 5 {
-			t.Fatal("every idle turn looks again for a program that can not read the copies")
-		}
-	}
+	look()
 	for range 3 {
-		if looks() {
-			t.Fatal("an idle turn looked again")
-		}
+		look()
 	}
-	guest.members.mu.Lock()
-	guest.members.view.At = time.Now() // the next member list
-	guest.members.mu.Unlock()
-	if once, again := looks(), looks(); !once || again {
-		t.Fatalf("a new member list: looked at %v, again %v", once, again)
+	if passes != 1 {
+		t.Fatalf("settling and three idle turns produced %d scans, want one", passes)
+	}
+	scans := 0
+	for i := range 31 {
+		guest.members.mu.Lock()
+		guest.members.view.At = guest.members.view.At.Add(time.Second)
+		switch i % 3 {
+		case 0:
+			guest.members.view.Members.Members = append(slices.Clone(guest.members.view.Members.Members),
+				protocol.Member{Address: "unrelated/desk", Version: guestHistoryRelease})
+		case 1:
+			list := guest.members.view.Members.Members
+			guest.members.view.Members.Members = slices.Clone(list[:len(list)-1])
+		case 2:
+			list := slices.Clone(guest.members.view.Members.Members)
+			for j := range list {
+				if list[j].Address == phone.Address {
+					list[j].Presence = protocol.PresenceReconnecting
+				}
+			}
+			guest.members.view.Members.Members = list
+		}
+		guest.members.mu.Unlock()
+		before := passes
+		look()
+		scans += passes - before
+	}
+	t.Logf("31 unrelated member-list pushes caused %d guest scans", scans)
+	if scans != 0 {
+		t.Errorf("unrelated member-list pushes caused %d guest scans", scans)
 	}
 	runs(guestHistoryRelease)
-	if _, waits, err := guest.syncGuestHistory(tctx(t)); err != nil || waits {
-		t.Fatalf("an updated reader: waits=%v err=%v", waits, err)
+	guest.members.mu.Lock()
+	guest.members.view.At = guest.members.view.At.Add(time.Second)
+	guest.members.mu.Unlock()
+	if n := guestOutbox(t, guest, `sub='history'`); n != before {
+		t.Fatalf("%d new copies before the reader upgraded", n-before)
 	}
-	if n := guestOutbox(t, guest, `sub='history'`); n == before {
+	look()
+	if passes != 2 {
+		t.Fatalf("reader upgrade after settling produced %d total scans, want two", passes)
+	}
+	after := guestOutbox(t, guest, `sub='history'`)
+	if after == before {
 		t.Fatal("nothing went after the update")
 	}
+	look()
+	if n := guestOutbox(t, guest, `sub='history'`); n != after {
+		t.Fatalf("settling after upgrade produced %d duplicate copies", n-after)
+	}
+	t.Logf("reader upgrade queued %d copies once", after-before)
 }
 
 // A program of the same version made before this change refuses a copy for

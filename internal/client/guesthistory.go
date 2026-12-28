@@ -405,6 +405,16 @@ func (a *Agent) guestHistoryProgram(dev identity.Public) bool {
 // reports a device whose program cannot read it yet. A browser signs no
 // continuation capability and is left out. only is guestHistoryScopes'.
 func (a *Agent) syncGuestHistory(ctx context.Context, only ...string) (more, waits bool, err error) {
+	return a.syncGuestHistoryTracking(ctx, nil, only...)
+}
+
+func (a *Agent) syncGuestHistoryTracking(ctx context.Context, deferReader func(identity.Public), only ...string) (more, waits bool, err error) {
+	waitFor := func(dev identity.Public) {
+		waits = true
+		if deferReader != nil {
+			deferReader(dev)
+		}
+	}
 	scopes, err := a.guestHistoryScopes(only...)
 	if len(scopes) == 0 {
 		return false, false, err
@@ -419,7 +429,7 @@ func (a *Agent) syncGuestHistory(ctx context.Context, only ...string) (more, wai
 			continue
 		}
 		if !a.guestHistoryProgram(dev) {
-			waits = true
+			waitFor(dev)
 			continue
 		}
 		for _, scope := range scopes {
@@ -431,7 +441,7 @@ func (a *Agent) syncGuestHistory(ctx context.Context, only ...string) (more, wai
 				}
 			}
 			if e == nil && !a.ownSyncReader(ctx, dev, protocol.CapContinuation, checked) {
-				waits = true
+				waitFor(dev)
 				break
 			}
 			if e == nil && group != nil {
