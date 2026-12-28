@@ -1,10 +1,31 @@
 import assert from 'node:assert/strict';
 import {parseLink,linkTo,matchingWorkspace,checkTarget} from '../static/conversation-links.mjs';
+import { markdownTokens, rawLinkParts } from '../skins/shared/link-text.mjs';
 const realm='a'.repeat(32),conv='b'.repeat(64),topic='c'.repeat(32),thread='d'.repeat(32);
 const main=linkTo(realm,{conv,topic:'main'}),named=linkTo(realm,{conv,topic}),legacy=linkTo(realm,{thread});
 assert.deepEqual(parseLink(main),{realm,conv,topic:'main'});assert.deepEqual(parseLink(named.slice(15)),{realm,conv,topic});
 assert.deepEqual(parseLink(legacy),{realm,thread});
 for(const link of [main+'&realm='+realm,main+'&unknown=1',main.replace('realm','%72ealm'),main.replace('open#','open/?x=1#'),main.replace('agentnet:','https:'),main.replace('open#','evil#'),main+'&thread='+thread,legacy+'&topic=main',legacy+'&conv='+conv,main.replace('topic=main','topic='),main.replace('topic=main','topic=../main'),main.replace('realm='+realm,'realm='+realm.toUpperCase()),main+'#extra',main+' ',main.replace('open#','user@open#'),'x'.repeat(257)])assert.throws(()=>parseLink(link),/invalid/);
+const tokenLinks = tokens => tokens.flatMap(token => [
+  ...(token.type === 'link' ? [token.href] : []),
+  ...tokenLinks(token.tokens ?? []),
+]);
+const comicLinks = text => tokenLinks(markdownTokens(text));
+const plainLinks = text => rawLinkParts(text).filter(part => typeof part !== 'string').map(part => part.href);
+for (const href of [main, named, legacy]) {
+  const text = 'Open this (' + href + '), please.';
+  for (const links of [comicLinks, plainLinks]) {
+    assert.deepEqual(links(text), [href]);
+    assert.deepEqual(links('Open this: ' + href), [href]);
+    assert.deepEqual(links('[Open](' + href + ')'), [href]);
+    for (const inert of [href + '&extra=1', href + '#extra', href + '/extra',
+      href + '%20', href + 'suffix', 'prefix' + href, 'https://example.com/' + href, href + '?x=1', href + '.more',
+      '`' + href + '`', '```\n' + href + '\n```', '[`' + href + '`](https://example.com)', '[Open ' + href + '](https://example.com)']) {
+      assert(!links(inert).includes(href), inert);
+    }
+  }
+  assert.deepEqual(rawLinkParts(text), ['Open this (', {href, label: href}, '), please.']);
+}
 const a={id:'default',realm,state:'enrolled'},b={...a,id:'1'.repeat(32)};
 assert.equal(matchingWorkspace(parseLink(main),[b,{...a,realm:'f'.repeat(32)}]).id,b.id,'different device-local alias resolves the same realm');
 assert.throws(()=>matchingWorkspace(parseLink(main),[a,b]),/intended enrollment/);
@@ -21,4 +42,4 @@ for(const role of ['visitor','human_guest']){
  await checkTarget(parseLink(named),async()=>scoped);
  await checkTarget(parseLink(main),async()=>({...scoped,main_topic:{id:'main',state:'active'}}));
 }
-console.log('conversation links check PASS: strict portable targets, aliases, ambiguity, exact accessible reads, erased roots/topics, no action calls');
+console.log('conversation links check PASS: bare Markdown/plain anchors, strict portable targets, aliases, ambiguity, exact accessible reads, erased roots/topics, no action calls');

@@ -7,11 +7,11 @@ import { parseCollective } from '../collective-mentions.mjs';
 // the caller, who knows who is in the conversation.
 import { type Token, type Tokens } from "marked";
 import { createContext, Fragment, memo, useContext, useMemo, useState, type ReactNode } from "react";
-import { hasSpoilerPlaceholder, hiddenText, markdownInlineTokens, markdownText, markdownTokens, shortLinkLabel, spoilerFallback } from "../linkText";
+import { hasSpoilerPlaceholder, hiddenText, markdownInlineTokens, markdownText, markdownTokens, portableLink, shortLinkLabel, spoilerFallback } from "../linkText";
 import { mediaFromText, mediaText, type MediaItem } from "./media-pack.mjs";
 import { mediaLabel } from "./media-text.mjs";
 import { PackMedia } from "./PackMedia";
-import { imageLink, InteractiveMarkdownLinks, Link, portableHref, sourceHref, webLink } from "./Message.links";
+import { imageLink, InteractiveMarkdownLinks, Link, sourceHref, webLink } from "./Message.links";
 
 export type MentionKind = "person" | "guest" | "agent" | "collective";
 export type RenderMention = (kind: MentionKind, id: string, name: string) => ReactNode;
@@ -191,7 +191,7 @@ function span(t: Tokens.Generic, mention?: RenderMention): ReactNode {
       const label = hasSpoilerPlaceholder(l.text) ? l.text : shortLinkLabel(l.text, l.href);
       const shortened = label !== l.text;
       return (
-        <Link href={l.href} portable={portableHref.test(l.href)} title={shortened ? l.href : l.title || undefined} label={shortened ? l.href : undefined} quoteLabel={shortened ? l.text : undefined}
+        <Link href={l.href} portable={portableLink(l.href)} title={shortened ? l.href : l.title || undefined} label={shortened ? l.href : undefined} quoteLabel={shortened ? l.text : undefined}
           className="font-medium underline decoration-current/40 decoration-[1.5px] underline-offset-2 hover:decoration-current">
           {shortened ? label : l.autolink ? spoilerFallback(l.text) : inline(l.tokens, mention)}
         </Link>

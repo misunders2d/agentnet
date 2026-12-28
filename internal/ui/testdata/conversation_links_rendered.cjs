@@ -39,10 +39,13 @@ const link=(r,t)=>'agentnet://open#realm='+r+'&conv='+conv+'&topic='+t;
    catch(e){console.error('Main landing',await page.evaluate(()=>({matches:[...document.getElementById('skin').shadowRoot.querySelectorAll('*')].filter(e=>e.textContent.trim()==='Main fixture message').map(e=>({html:e.outerHTML,rect:e.getBoundingClientRect().toJSON(),display:getComputedStyle(e).display})),drafts:Object.fromEntries(Object.entries(localStorage).filter(([k])=>k.includes('draft')))})));if(process.env.AGENTNET_SCREENSHOTS)await page.screenshot({path:path.join(process.env.AGENTNET_SCREENSHOTS,'conversation-link-main-failure-'+name+'.png')});throw e;}
    assert.equal(await page.locator('[data-mid="'+'4'.repeat(32)+'"]').count(),0);
    assert.equal(await field().inputValue(),'unsent draft stays here');
-   await page.getByRole('link',{name:'Open renamed topic',exact:true}).click();
+   await page.getByRole('link',{name:'Open renamed topic',exact:true}).waitFor();
+   const before=posts.length;
+   const pasted=page.getByRole('link',{name:link(realm,topic),exact:true});
+   assert.equal(await pasted.getAttribute('href'),link(realm,topic),'sentence punctuation stays outside the link');
+   await pasted.click();
    await page.locator('[data-mid="'+'4'.repeat(32)+'"]').waitFor();
    assert.equal(await field().inputValue(),'unsent draft stays here');await page.getByText('draft.txt',{exact:true}).waitFor();
-   const before=posts.length;
    assert.equal(await open(link(otherRealm,topic)),true);assert.equal(await page.evaluate(()=>window.agentnet.workspace.id),other);
    assert.equal(await field().inputValue(),'');assert.equal(await page.getByText('draft.txt',{exact:true}).count(),0,'draft belongs to original workspace');
    await page.evaluate(()=>window.agentnet.workspaces.select('default'));
@@ -92,6 +95,6 @@ const link=(r,t)=>'agentnet://open#realm='+r+'&conv='+conv+'&topic='+t;
   await fallback.click();await page.locator('[data-mid="'+'4'.repeat(32)+'"]').waitFor();
   assert.equal(await page.evaluate(()=>window.agentnet.workspace.id),other,'explicit fallback retains exact destination');
   await context.close();
-  console.log('conversation links rendered PASS: cold/warm exact Main/topic, copy, two realms/local aliases, failure rollback, drafts/files, host error desktop/phone, explicit fallback, no send/history refresh');
+  console.log('conversation links rendered PASS: cold/warm exact Main/topic, pasted topic click, copy, two realms/local aliases, failure rollback, drafts/files, host error desktop/phone, explicit fallback, no send/history refresh');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
