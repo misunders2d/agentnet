@@ -56,6 +56,26 @@ func signCapsAfter(t *testing.T, a *Agent, caps []string) {
 	signCapsNow(t, a, caps)
 }
 
+// capsSeenBy waits until each of senders has taken the Hub's member list
+// that follows a's last signed capabilities (signCapsAfter, roomReader). A
+// connected device keeps the profile it read until that push
+// (profileCache), so before it an action still goes by the older record.
+// Waiting for the profile itself is not enough after a restart: the one kept
+// from the former session reads the same as the new one.
+func capsSeenBy(t *testing.T, a *Agent, senders ...*Agent) {
+	t.Helper()
+	var now protocol.Members
+	if err := a.hub.do(tctx(t), "GET", "/v1/agents", nil, &now); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range senders {
+		eventually(t, s.Address+" sees the capabilities "+a.Address+" signed", func() bool {
+			v := s.MemberView()
+			return v.Current && v.Members.DiscoveryGeneration >= now.DiscoveryGeneration
+		})
+	}
+}
+
 // signCapsAfter once signed a list as given when the latest record was
 // ahead of the clock, so an unsorted list failed only then.
 func TestSignCapsAfterSortsAheadOfClock(t *testing.T) {
