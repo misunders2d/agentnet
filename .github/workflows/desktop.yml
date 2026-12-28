@@ -243,8 +243,8 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/agentnet-browsers" --ignore-scripts --no-audit --no-fund playwright@1.63.0
           tooling="$RUNNER_TEMP/agentnet-browsers/node_modules"
           # The disposable Windows Server runner needs Playwright's media pack.
-          deps=(); [[ "$RUNNER_OS" == macOS ]] || deps=(--with-deps)
-          "$tooling/.bin/playwright" install "${deps[@]}" chromium firefox webkit
+          deps=--with-deps; [[ "$RUNNER_OS" != macOS ]] || deps= # macOS has bash 3.2: no empty lists
+          "$tooling/.bin/playwright" install $deps chromium firefox webkit
           # Headless Firefox and WebKitGTK need an audio output even for silence.
           if [[ "$RUNNER_OS" == Linux ]]; then
             sudo apt-get install -y pulseaudio pulseaudio-utils
