@@ -6,6 +6,11 @@ This record starts with v0.8.1; earlier releases remain on the
 
 ## Unreleased
 
+- A chat you joined as a guest on one of your devices is now on your others too,
+  with everything you were shown and what you wrote, in direct chats and groups.
+  You write from the device that joined; the others read. The phone and the
+  computer both need this version.
+
 ## [0.11.46] — 2026-12-27
 
 - The background service does far less work while idle. Its regular check for

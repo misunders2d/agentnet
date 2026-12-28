@@ -224,7 +224,11 @@ func (a *Agent) RequestFile(ctx context.Context, msgID string, index int) error 
 	if root, _, found, e := a.store.conversation(conv); e != nil {
 		return e
 	} else if found && root.Kind == protocol.ConvKindGroup {
-		return a.requestGroupHistoryFile(ctx, msgID, index)
+		if guest, e := guestConversation(a.store.db, conv); e != nil {
+			return e
+		} else if !guest {
+			return a.requestGroupHistoryFile(ctx, msgID, index)
+		}
 	}
 	files, err := a.store.attachments(msgID)
 	if err != nil {
@@ -288,7 +292,11 @@ func (a *Agent) fileCarrier(to identity.Public, conv string, raw []byte, body st
 		return outCopy{}, err
 	}
 	copy := outCopy{env: env, in: in, state: stateQueued}
-	if root, e := protocol.ParseConvRoot(raw); e == nil && root.Kind == protocol.ConvKindGroup {
+	guest, err := guestConversation(a.store.db, conv)
+	if err != nil {
+		return outCopy{}, err
+	}
+	if root, e := protocol.ParseConvRoot(raw); e == nil && root.Kind == protocol.ConvKindGroup && !guest {
 		packet, e := groupTurnPacketIn(a.store.db, conv)
 		if e != nil {
 			return outCopy{}, e
@@ -480,6 +488,15 @@ func (a *Agent) serveFile(ctx context.Context, device, conv, lid, sha string) er
 	dev, own := me.device(device)
 	if !ok || !own {
 		return fmt.Errorf("%w: the asking device is no device of this person", errPermanent)
+	}
+	if guest, err := guestConversation(a.store.db, conv); err != nil {
+		return err
+	} else if guest {
+		if err := a.guestFileAllowed(a.store.db, conv, lid, dev); errors.Is(err, errHistoryRecoveryAuthority) {
+			return errGuestFile // answered, never left in front of the other requests
+		} else if err != nil {
+			return err
+		}
 	}
 	// A turn deleted here offers no file, unless unfinished work here still
 	// keeps it (convclear.go: retainedIn).

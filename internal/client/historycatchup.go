@@ -53,6 +53,7 @@ type historyDeferredScan struct {
 
 // historyCatchupWork is convWork's own-device catch-up state (under its mu).
 type historyCatchupWork struct {
+	guestHistoryUpkeep
 	historyDeferred map[string]historyDeferredScan
 	// historyHeld: deferred refs held at a retained-ledger conflict, by
 	// device fingerprint, then "dir/id". The deferred sweep passes over one

@@ -1299,7 +1299,11 @@ func chainKeyIn(q dbq, person, fp string) bool {
 // fp from any pinned step of its chain (a removed device's key stays
 // verifiable).
 func (s *store) deviceKey(person, address, fp string) (identity.Public, bool) {
-	rows, err := s.db.Query(`SELECT record FROM person_chain WHERE person = ? ORDER BY seq DESC`, person)
+	return deviceKeyIn(s.db, person, address, fp)
+}
+
+func deviceKeyIn(q dbq, person, address, fp string) (identity.Public, bool) {
+	rows, err := q.Query(`SELECT record FROM person_chain WHERE person = ? ORDER BY seq DESC`, person)
 	if err != nil {
 		return identity.Public{}, false
 	}

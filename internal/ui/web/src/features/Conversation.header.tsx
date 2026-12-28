@@ -180,7 +180,9 @@ export function Header({ ctx, wide, helpers: hs, canInvite, onContinue }: { ctx:
     avatar = <GroupAvatar names={others.length ? others : [title]} seed={t.id} size={wide ? 48 : 36} />;
   } else if (t && (t.role === "human_guest" || t.role === "visitor")) {
     title = roomTitle(t);
-    const mine = (t.guests || []).find((g) => g.host_here);
+    // Accepted on this device or on another of yours: you are the guest either way.
+    const own = (t.guests || []).filter((g) => g.host_here || !!me?.person && g.host.person === me.person);
+    const mine = own.find((g) => g.state === "active") || own.find((g) => g.host_here) || own[0];
     const visitorAgent=t.agents?.find(a=>a.host_here);
     sub = t.role === "visitor" ? (visitorAgent?agentLabel(visitorAgent,ctx):"Shared agent")+" view · only what was shared"
       : mine?.state === "active" ? "You’re a guest here" : mine?.state === "invited" ? "You’re invited as a guest" : "You were a guest here";

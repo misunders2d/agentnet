@@ -285,11 +285,11 @@ func (a *Agent) admitHeldDismissals(ctx context.Context, from, conv, pid string)
 	return nil
 }
 
-func (a *Agent) acceptGroupVisitorContext(ctx context.Context, packet GroupContext, in envelope.Inner, sender identity.Public) error {
+func (a *Agent) acceptGroupVisitorContext(ctx context.Context, packet GroupContext, in envelope.Inner, sender, host identity.Public) error {
 	if len(packet.Proof) != 0 {
 		return errors.New("group: visitor context contains old plaintext states")
 	}
-	if _, err := groupVisitorInvite(a.store.db, packet.Root, in.PID, a.Address, a.Self().Fingerprint()); err != nil {
+	if _, err := groupVisitorInvite(a.store.db, packet.Root, in.PID, host.Address, host.Fingerprint()); err != nil {
 		return err
 	}
 	realm, err := a.RealmID()
@@ -327,6 +327,9 @@ func (a *Agent) acceptGroupVisitorContext(ctx context.Context, packet GroupConte
 		return ErrGroupContextPending
 	}
 	checkSender := func(q dbq) error {
+		if host.Address != a.Address {
+			return a.guestContextCarrier(q, in, sender)
+		}
 		current, present, e := personByIDIn(q, p.info.Person)
 		if e != nil {
 			return e
@@ -337,7 +340,7 @@ func (a *Agent) acceptGroupVisitorContext(ctx context.Context, packet GroupConte
 		if _, e = groupMemberAdmission(q, packet, sender.Address, sender.Fingerprint()); e == nil {
 			return nil
 		}
-		inv, ie := groupVisitorInvite(q, packet.Root, in.PID, a.Address, a.Self().Fingerprint())
+		inv, ie := groupVisitorInvite(q, packet.Root, in.PID, host.Address, host.Fingerprint())
 		if ie == nil && inv.Parent != "" {
 			var roster []protocol.ConvMember
 			for _, member := range packet.State.EffectiveMembers(append(withdrawals, pins...)) {
@@ -374,7 +377,7 @@ func (a *Agent) acceptGroupVisitorContext(ctx context.Context, packet GroupConte
 	if err = checkSender(tx); err != nil {
 		return err
 	}
-	if err = groupVisitorCarrierDestination(tx, packet, in.PID, a.Address, a.Self().Fingerprint()); err != nil {
+	if err = groupVisitorCarrierDestination(tx, packet, in.PID, host.Address, host.Fingerprint()); err != nil {
 		return err
 	}
 	if err = checkGroupWithdrawalPromotion(tx, packet, withdrawals); err != nil {
@@ -401,14 +404,18 @@ func (a *Agent) acceptGroupVisitorContext(ctx context.Context, packet GroupConte
 
 // Proof/context need only exact pending invitation author binding. The full
 // current context verifier supplies all membership/epoch authority afterwards.
-func (a *Agent) admitGroupVisitorCarrier(ctx context.Context, env envelope.Envelope, in envelope.Inner, root protocol.ConvRoot, sender identity.Public, fromQuarantine bool, hold func(string, string) error) error {
-	inv, err := groupVisitorInvite(a.store.db, root, in.PID, a.Address, a.Self().Fingerprint())
+func (a *Agent) admitGroupVisitorCarrier(ctx context.Context, env envelope.Envelope, in envelope.Inner, root protocol.ConvRoot, sender, host identity.Public, fromQuarantine bool, hold func(string, string) error) error {
+	inv, err := groupVisitorInvite(a.store.db, root, in.PID, host.Address, host.Fingerprint())
 	if err != nil {
 		return hold(reasonProof, err.Error())
 	}
 	// Bootstrap proof must come from the exact inviter. Later valid context
 	// updates can come from a verified member/admin once context is held.
-	if sender.Address != inv.Author.Address || sender.Fingerprint() != inv.Author.Fingerprint {
+	if host.Address != a.Address {
+		if err := a.guestContextCarrier(a.store.db, in, sender); err != nil {
+			return hold(reasonInvalid, err.Error())
+		}
+	} else if sender.Address != inv.Author.Address || sender.Fingerprint() != inv.Author.Fingerprint {
 		packet, e := groupTurnPacketIn(a.store.db, in.Conv)
 		if e != nil {
 			return hold(reasonProof, e.Error())
@@ -463,7 +470,7 @@ func (a *Agent) admitGroupVisitorCarrier(ctx context.Context, env envelope.Envel
 		if decodeGroupCarrierJSON(data, &packet) != nil || !sameGroupRoot(root, packet.Root) || packet.State.Seq != desc.Seq || packet.State.Hash() != desc.Hash {
 			return hold(reasonInvalid, "group: visitor context descriptor differs")
 		}
-		err = a.acceptGroupVisitorContext(ctx, packet, in, sender)
+		err = a.acceptGroupVisitorContext(ctx, packet, in, sender, host)
 	}
 	if err != nil {
 		if errors.Is(err, ErrGroupContextPending) || errors.Is(err, ErrNoPerson) {

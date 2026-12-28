@@ -1,6 +1,9 @@
 package client
 
-import "sync"
+import (
+	"context"
+	"sync"
+)
 
 const maxHistorySweepMemo = 4096
 
@@ -191,4 +194,39 @@ func (a *Agent) runDirectHistoryUpkeep() bool {
 	}
 	w.mu.Unlock()
 	return direct
+}
+
+// guestHistoryUpkeep is where the guest history of this installation stands.
+type guestHistoryUpkeep struct {
+	guestClean   bool // clean at guestVersion (convWork.mu)
+	guestVersion storeVersion
+}
+
+// runOwnHistoryUpkeep runs both independent producers for own devices.
+func (a *Agent) runOwnHistoryUpkeep(ctx context.Context) bool {
+	direct, guest := a.runDirectHistoryUpkeep(), a.runGuestHistoryUpkeep(ctx)
+	return direct || guest
+}
+
+// runGuestHistoryUpkeep runs syncGuestHistory with the same store-version
+// clean-skip guard; a device whose program cannot read it yet is no clean pass.
+func (a *Agent) runGuestHistoryUpkeep(ctx context.Context) bool {
+	w := &a.convWork
+	before, beforeOK := a.store.idleVersion()
+	w.mu.Lock()
+	skip := beforeOK && w.guestClean && w.guestVersion == before
+	w.mu.Unlock()
+	if skip {
+		return false
+	}
+	more, waits, err := a.syncGuestHistory(ctx)
+	if err != nil {
+		a.Logf("copying guest history: %v", err)
+	}
+	after, afterOK := a.store.idleVersion()
+	w.mu.Lock()
+	w.guestClean = !more && !waits && err == nil && beforeOK && afterOK && before == after
+	w.guestVersion = after
+	w.mu.Unlock()
+	return more
 }

@@ -1,5 +1,47 @@
 # AgentNet Revival — Architectural Decision Records & Linear Roadmap
 
+## 2026-12-28 — a guest's chat is on all of that person's devices
+
+Status: built (`internal/client/guesthistory.go`, `guestgroup.go`). In force from
+the release that ships it; the code names v0.11.46 as the first that reads it.
+
+Owner: "one person - one chat history!!" A chat someone joined as a guest on
+their laptop was missing on their phone, because an invitation is accepted by one
+exact device and only that device was given the history.
+
+- **The device that accepted is the only source.** It copies what it was granted
+  to the person's other current human devices, as the ordinary encrypted
+  own-device history copies (`envelope.SubHistory`): the selected earlier
+  messages, everyone's posts and its own, edits, files, and the signed records
+  that prove them, with their original authors. Direct chats, groups and topics
+  alike. It needs neither the inviter online nor a second invitation, and a
+  device linked later, or offline meanwhile, gets it all.
+- **Read only.** The other devices are neither members nor guests. They cannot
+  write, react, edit, invite or end the visit, run nothing, and say that writing
+  happens on the device that joined.
+- **One check at both ends** (`guestHistoryAllowed`): the exact accepted
+  invitation, its topic, the turn's captured audience and the author's address
+  and key. It is asked when a copy is made, stored, handed over and received.
+  Agent hosts, removed or re-keyed devices, members, and the person's devices
+  that did not accept are refused as a source; what lacks evidence waits.
+- **A group's context travels with it.** The guest device hands on the same
+  signed public proof and current context it holds. The reader verifies them as
+  an invited device does; no agent's private membership record is included.
+- **The end stops everything after it.** A dismissal known at either end stops
+  queued copies, later posts and file bytes. What was shared before stays, as on
+  the guest device itself.
+- **Older programs get nothing until they update.** They would show each copy to
+  their person as unreadable. The Hub's member list names the version; it only
+  says what a program can read, never what it may. Test builds of v0.11.46 made
+  before this change carry the same version and refuse the copies; the update
+  looks once more at what was refused from the person's own devices.
+
+Known limits: the browser gets no copies, since it signs no continuation
+capability. A file not opened before the visit ended cannot be fetched on the
+other device. Notifications for a guest chat still come only on the device that
+joined. A copy that arrives after its reader knows of the end is refused, even
+when the message was sent before it.
+
 ## 2026-12-25 — a scheduled message is on every device and goes out with all of them off
 
 Status: built (relay `internal/hub/schedule.go`, computers and servers

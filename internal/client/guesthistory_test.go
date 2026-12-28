@@ -1,0 +1,593 @@
+package client
+
+import (
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/misunders2d/agentnet/internal/envelope"
+	"github.com/misunders2d/agentnet/internal/protocol"
+)
+
+// guestAccepted invites guest into conv from by and waits until both hold the
+// acceptance.
+func guestAccepted(t *testing.T, by, guest *Agent, conv string, grant []string, topic *string) string {
+	t.Helper()
+	p, err := by.InviteHumanInScope(tctx(t), conv, guest.Address, grant, "", topic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "guest invited", func() bool { return pollState(t, guest, p.PID).State == PartInvited })
+	if _, err := guest.AcceptParticipation(tctx(t), p.PID); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "guest active", func() bool { return pollState(t, by, p.PID).HumanActive() && pollState(t, guest, p.PID).HumanActive() })
+	return p.PID
+}
+
+func guestPost(t *testing.T, a *Agent, conv, body string, m ConvOutgoing) ConvSent {
+	t.Helper()
+	m.Body = body
+	sent, err := a.SendConv(tctx(t), conv, m)
+	if err != nil {
+		t.Fatalf("%s: %v", body, err)
+	}
+	return sent
+}
+
+func guestRow(t *testing.T, a *Agent, conv, body string) ConvMessage {
+	t.Helper()
+	msgs, err := a.ConversationMessages(conv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []ConvMessage
+	for _, m := range msgs {
+		if m.Body == body {
+			out = append(out, m)
+		}
+	}
+	if len(out) != 1 {
+		t.Fatalf("%s holds %d copies of %q", a.Address, len(out), body)
+	}
+	return out[0]
+}
+
+// guestSettled waits until the host has nothing more to copy or hand over.
+func guestSettled(t *testing.T, host *Agent) {
+	t.Helper()
+	eventually(t, "guest history settled", func() bool {
+		more, waits, err := host.syncGuestHistory(tctx(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return !more && !waits && guestOutbox(t, host, `sub='history' AND state='queued'`) == 0
+	})
+}
+
+func guestOutbox(t *testing.T, a *Agent, where string, args ...any) (n int) {
+	t.Helper()
+	if err := a.store.db.QueryRow(`SELECT count(*) FROM outbox WHERE `+where, args...).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// Everything the guest device holds — granted excerpts, other people's posts
+// and its own, files, an edit — reaches a device linked long after the
+// invitation was accepted, exactly once, by its original author, readable and
+// nothing else.
+func TestGuestHistoryBackfillsEverythingReadOnly(t *testing.T) {
+	w, guest, conv, lids, _ := humanWorld(t)
+	pid := guestAccepted(t, w.alice, guest, conv, lids[:1], nil)
+	guestPost(t, w.alice, conv, "from the inviter", ConvOutgoing{})
+	guestPost(t, w.bob, conv, "from the other member", ConvOutgoing{})
+	file := filepath.Join(t.TempDir(), "own.txt")
+	if err := os.WriteFile(file, []byte("SYNTHETIC GUEST FILE"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	guestPost(t, guest, conv, "the guest's own post", ConvOutgoing{PID: pid, Files: []OutgoingFile{{Path: file}}})
+	theirs := filepath.Join(t.TempDir(), "theirs.txt")
+	if err := os.WriteFile(theirs, []byte("SYNTHETIC MEMBER FILE"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	guestPost(t, w.bob, conv, "a member's file", ConvOutgoing{Files: []OutgoingFile{{Path: theirs}}})
+	want := []string{"deploy failed at step 3", "from the inviter", "from the other member", "the guest's own post", "a member's file"}
+	eventually(t, "guest holds everything", func() bool {
+		return !slices.ContainsFunc(want, func(b string) bool { return humanBodyCount(t, guest, conv, b) != 1 })
+	})
+	read := guestRow(t, guest, conv, "from the inviter")
+	if err := guest.MarkRead([]string{read.ID}); err != nil {
+		t.Fatal(err)
+	}
+
+	phone := humanLinked(t, guest)
+	eventually(t, "linked device holds everything once", func() bool {
+		return !slices.ContainsFunc(want, func(b string) bool { return humanBodyCount(t, phone, conv, b) != 1 })
+	})
+	guestSettled(t, guest)
+	for _, body := range append(want, "logs are in the ticket") {
+		if body == "logs are in the ticket" { // never granted
+			if humanBodyCount(t, guest, conv, body)+humanBodyCount(t, phone, conv, body) != 0 {
+				t.Fatal("an earlier message outside the grant was shared")
+			}
+			continue
+		}
+		at, src := guestRow(t, phone, conv, body), guestRow(t, guest, conv, body)
+		if !at.History || at.LID != src.LID || at.Job != "" || at.Topic != src.Topic {
+			t.Fatalf("%q lost provenance: %+v", body, at)
+		}
+		from, key := src.From, src.Key
+		if src.SyncedFrom != "" || key == "" {
+			key = src.Claimed
+		}
+		if src.Dir == "out" {
+			from, key = guest.Address, guest.Self().Fingerprint()
+		}
+		if at.From != from || at.Claimed != key {
+			t.Fatalf("%q changed its author: %s %s", body, at.From, at.Claimed)
+		}
+		a, _ := json.Marshal(at.Human)
+		b, _ := json.Marshal(src.Human)
+		if string(a) != string(b) {
+			t.Fatalf("%q changed its captured audience: %s, want %s", body, a, b)
+		}
+	}
+	if n := inboxCount(t, phone, `conv=? AND state IS NOT NULL AND state<>''`, conv); n != 0 {
+		t.Fatalf("%d copies became work", n)
+	}
+	eventually(t, "read state follows the person", func() bool { return !guestRow(t, phone, conv, "from the inviter").Unread })
+	if !guestRow(t, phone, conv, "from the other member").Unread {
+		t.Fatal("an unread message arrived as read")
+	}
+
+	list, err := phone.Conversations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(list, func(c ConversationInfo) bool { return c.ID == conv })
+	if i < 0 || list[i].Role != "visitor" || len(list[i].Members) != 2 {
+		t.Fatalf("the chat on the linked device: %+v", list)
+	}
+	info := stateAt(t, phone, pid)
+	if info.HostHere || !info.HumanActive() || info.Host.Address != guest.Address {
+		t.Fatalf("participation on the linked device: %+v", info)
+	}
+
+	// It reads. It never writes, decides, ends, edits or reacts.
+	post := guestRow(t, phone, conv, "the guest's own post")
+	ref := ControlRef{Conv: conv, ID: post.LID, Fingerprint: post.Key}
+	for name, act := range map[string]func() error{
+		"send":     func() error { _, e := phone.SendConv(tctx(t), conv, ConvOutgoing{Body: "no"}); return e },
+		"send pid": func() error { _, e := phone.SendConv(tctx(t), conv, ConvOutgoing{PID: pid, Body: "no"}); return e },
+		"accept":   func() error { _, e := phone.AcceptParticipation(tctx(t), pid); return e },
+		"dismiss":  func() error { _, e := phone.DismissParticipation(tctx(t), pid); return e },
+		"react":    func() error { _, e := phone.React(tctx(t), ref, "👍", false); return e },
+		"edit":     func() error { _, e := phone.Revise(tctx(t), ref, "changed"); return e },
+		"retract":  func() error { _, e := phone.Retract(tctx(t), ref, ""); return e },
+		"invite human": func() error {
+			_, e := phone.InviteHuman(tctx(t), conv, w.bob.Address, nil, "")
+			return e
+		},
+		"invite agent": func() error {
+			_, e := phone.InviteAgent(tctx(t), conv, phone.Address, nil, nil, "")
+			return e
+		},
+	} {
+		if act() == nil {
+			t.Errorf("the linked device could %s", name)
+		}
+	}
+	if n := guestOutbox(t, phone, `conv=? AND coalesce(sub,'') NOT IN `+syncSubs, conv); n != 0 {
+		t.Fatalf("the linked device queued %d messages", n)
+	}
+
+	// Files open there, from the guest device's own copies.
+	for body, content := range map[string]string{"the guest's own post": "SYNTHETIC GUEST FILE", "a member's file": "SYNTHETIC MEMBER FILE"} {
+		id := guestRow(t, phone, conv, body).ID
+		if err := phone.RequestFile(tctx(t), id, 0); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, "file of "+body, func() bool {
+			r, _, err := phone.OpenAttachment(tctx(t), id, 0)
+			if err != nil {
+				return false
+			}
+			defer r.Close()
+			got, err := io.ReadAll(r)
+			return err == nil && string(got) == content
+		})
+	}
+
+	// Nothing is copied twice, and the device is no member anywhere.
+	before := guestOutbox(t, guest, `sub='history' AND conv=?`, conv)
+	guest.convWork.due(convHistory)
+	guestSettled(t, guest)
+	if after := guestOutbox(t, guest, `sub='history' AND conv=?`, conv); after != before {
+		t.Fatalf("history copied again: %d, then %d", before, after)
+	}
+	for _, a := range []*Agent{w.alice, w.bob} {
+		if n := guestOutbox(t, a, `conv=? AND recipient=?`, conv, phone.Address); n != 0 {
+			t.Fatalf("%s sent %d copies to the linked device itself", a.Address, n)
+		}
+	}
+}
+
+// A guest invited to one topic: the linked device gets that topic, no other.
+func TestGuestHistoryKeepsTopicScope(t *testing.T) {
+	w, guest, conv, _, _ := humanWorld(t)
+	topic := protocol.NewID()
+	guestPost(t, w.alice, conv, "opens the topic", ConvOutgoing{Topic: topic})
+	phone := humanLinked(t, guest)
+	guestAccepted(t, w.alice, guest, conv, nil, &topic)
+	guestPost(t, w.alice, conv, "in the topic", ConvOutgoing{Topic: topic})
+	guestPost(t, w.alice, conv, "in the main flow", ConvOutgoing{})
+	eventually(t, "topic message on the linked device", func() bool { return humanBodyCount(t, phone, conv, "in the topic") == 1 })
+	guestSettled(t, guest)
+	if humanBodyCount(t, phone, conv, "in the main flow") != 0 {
+		t.Fatal("a message outside the guest's topic was shared")
+	}
+	if got := guestRow(t, phone, conv, "in the topic").Topic; got != topic {
+		t.Fatalf("topic %q, want %q", got, topic)
+	}
+}
+
+// Dismissal while the linked device is away: a copy already queued for it
+// stops, what it had stays, it learns of the end, and nothing later comes.
+func TestGuestHistoryStopsAtDismissal(t *testing.T) {
+	w, guest, conv, _, _ := humanWorld(t)
+	phone, awaited, _ := linkPhone(t, guest, "phone")
+	if err := guest.DecideLink(tctx(t), pendingLink(t, guest).ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if out := <-awaited; out.err != nil {
+		t.Fatal(out.err)
+	}
+	stop := runAgent(t, phone)
+	fakeNotify(phone)
+	humanTestCaps(t, phone)
+	pid := guestAccepted(t, w.alice, guest, conv, nil, nil)
+	guestPost(t, w.alice, conv, "before the end", ConvOutgoing{})
+	eventually(t, "granted history on the linked device", func() bool { return humanBodyCount(t, phone, conv, "before the end") == 1 })
+	guestSettled(t, guest)
+	stop()
+
+	// A sealed copy still waiting here when the end is recorded.
+	guestPost(t, w.alice, conv, "waiting at the end", ConvOutgoing{})
+	eventually(t, "guest holds the last post", func() bool { return humanBodyCount(t, guest, conv, "waiting at the end") == 1 })
+	guestSettled(t, guest)
+	id := guestCarrier(t, guest, phone, conv, "waiting at the end")
+	if _, err := guest.store.db.Exec(`UPDATE outbox SET state='queued' WHERE id=?`, id); err != nil {
+		t.Fatal(err)
+	}
+	var raw string
+	if err := guest.store.db.QueryRow(`SELECT envelope FROM outbox WHERE id=?`, id).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var env envelope.Envelope
+	if err := json.Unmarshal([]byte(raw), &env); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := guest.mayDeliver(env); err != nil || !ok {
+		t.Fatalf("a copy could not go before the end: %v %v", ok, err)
+	}
+	if _, err := w.alice.DismissParticipation(tctx(t), pid); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "guest ended", func() bool { return pollState(t, guest, pid).State == PartDismissed })
+	guest.mayDeliver(env) // the daemon may have decided it already
+	if got := outboxState(t, guest, id); got != stateNotDelivered {
+		t.Fatalf("a queued copy after the end is %q", got)
+	}
+	guestPost(t, w.alice, conv, "after the end", ConvOutgoing{})
+
+	runAgent(t, phone)
+	eventually(t, "the end on the linked device", func() bool { return pollState(t, phone, pid).State == PartDismissed })
+	guestSettled(t, guest)
+	if humanBodyCount(t, phone, conv, "before the end") != 1 {
+		t.Fatal("already granted history left with the end")
+	}
+	if humanBodyCount(t, guest, conv, "after the end")+humanBodyCount(t, phone, conv, "after the end") != 0 {
+		t.Fatal("a post after the end was shared")
+	}
+
+	// A device linked only now is given nothing: that would be new access.
+	late, awaited, _ := linkPhone(t, guest, "tablet")
+	if err := guest.DecideLink(tctx(t), pendingLink(t, guest).ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if out := <-awaited; out.err != nil {
+		t.Fatal(out.err)
+	}
+	runAgent(t, late)
+	humanTestCaps(t, late)
+	guestSettled(t, guest)
+	if n := guestOutbox(t, guest, `recipient=? AND conv=?`, late.Address, conv); n != 0 {
+		t.Fatalf("%d copies for a device linked after the end", n)
+	}
+}
+
+func guestCarrier(t *testing.T, host, reader *Agent, conv, body string) string {
+	t.Helper()
+	m := guestRow(t, host, conv, body)
+	var id string
+	if err := host.store.db.QueryRow(`SELECT carrier FROM guest_history_copies WHERE recipient_fp=? AND conv=? AND source_id=?`, reader.Self().Fingerprint(), conv, m.ID).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// Agent hosts of the same person, a person removed device, and a device with
+// an open key question get nothing.
+func TestGuestHistoryOnlyCurrentOwnHumanDevices(t *testing.T) {
+	w, guest, conv, _, _ := humanWorld(t)
+	phone := humanLinked(t, guest)
+	host := linkedVia(t, guest, "agent-host", guest.ApproveAgentLink)
+	humanTestCaps(t, host)
+	guestAccepted(t, w.alice, guest, conv, nil, nil)
+	guestPost(t, w.alice, conv, "for people only", ConvOutgoing{})
+	eventually(t, "linked human device", func() bool { return humanBodyCount(t, phone, conv, "for people only") == 1 })
+	guestSettled(t, guest)
+	if n := guestOutbox(t, guest, `conv=? AND recipient=?`, conv, host.Address); n != 0 {
+		t.Fatalf("%d copies for an agent host", n)
+	}
+	if n := inboxCount(t, host, `conv=?`, conv); n != 0 {
+		t.Fatalf("an agent host holds %d rows", n)
+	}
+
+	// A changed key at the reader is an open question: nothing goes, nothing is lost.
+	if _, err := guest.store.db.Exec(`UPDATE peers SET pending=public WHERE address=?`, phone.Address); err != nil {
+		t.Fatal(err)
+	}
+	guestPost(t, w.alice, conv, "during a key question", ConvOutgoing{})
+	eventually(t, "guest holds it", func() bool { return humanBodyCount(t, guest, conv, "during a key question") == 1 })
+	if _, _, err := guest.syncGuestHistory(tctx(t)); err != nil {
+		t.Fatal(err)
+	}
+	if humanBodyCount(t, phone, conv, "during a key question") != 0 {
+		t.Fatal("a copy went to a device with an open key question")
+	}
+	if _, err := guest.store.db.Exec(`UPDATE peers SET pending=NULL WHERE address=?`, phone.Address); err != nil {
+		t.Fatal(err)
+	}
+	guest.convWork.due(convHistory)
+	guest.kickNow()
+	eventually(t, "it goes once the key is settled", func() bool { return humanBodyCount(t, phone, conv, "during a key question") == 1 })
+
+	if err := guest.RemoveDevice(tctx(t), phone.Address); err != nil {
+		t.Fatal(err)
+	}
+	before := guestOutbox(t, guest, `conv=? AND recipient=?`, conv, phone.Address)
+	guestPost(t, w.alice, conv, "after removal", ConvOutgoing{})
+	eventually(t, "guest still reads", func() bool { return humanBodyCount(t, guest, conv, "after removal") == 1 })
+	if _, _, err := guest.syncGuestHistory(tctx(t)); err != nil {
+		t.Fatal(err)
+	}
+	if after := guestOutbox(t, guest, `conv=? AND recipient=?`, conv, phone.Address); after != before {
+		t.Fatal("a removed device was sent history")
+	}
+}
+
+// The receiving device decides for itself: forged or displaced items, and
+// items from any device but the exact accepted guest, are held.
+func TestGuestHistoryReceiverRefusesForgeries(t *testing.T) {
+	w, guest, conv, _, _ := humanWorld(t)
+	phone := humanLinked(t, guest)
+	tablet, awaited, _ := linkPhone(t, guest, "tablet")
+	if err := guest.DecideLink(tctx(t), pendingLink(t, guest).ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if out := <-awaited; out.err != nil {
+		t.Fatal(out.err)
+	}
+	stopTablet := runAgent(t, tablet)
+	humanTestCaps(t, tablet)
+	pid := guestAccepted(t, w.alice, guest, conv, nil, nil)
+	guestPost(t, w.alice, conv, "genuine", ConvOutgoing{})
+	guestPost(t, guest, conv, "genuine own", ConvOutgoing{PID: pid})
+	for _, a := range []*Agent{phone, tablet} {
+		eventually(t, "genuine copies", func() bool {
+			return humanBodyCount(t, a, conv, "genuine") == 1 && humanBodyCount(t, a, conv, "genuine own") == 1
+		})
+	}
+	stopTablet()
+	source := func(body string) HistoryItem {
+		t.Helper()
+		m := guestRow(t, guest, conv, body)
+		rows, err := guest.historySourceRows(guest.store.db, "conv=? AND lid=?", "conv,ms,id", 1, conv, m.LID)
+		if err != nil || len(rows) != 1 {
+			t.Fatal(len(rows), err)
+		}
+		item, err := guest.guestHistoryItem(guest.store.db, rows[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		// A new logical turn, so a duplicate can not hide an admission.
+		item.ID, item.LID, item.Body = protocol.NewID(), protocol.NewID(), "FORGED"
+		return item
+	}
+	_, root, _, err := guest.store.conversation(conv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(name string, from *Agent, item HistoryItem) {
+		t.Helper()
+		body, _ := json.Marshal(item)
+		in := envelope.Inner{V: envelope.Version2, ID: protocol.NewID(), From: from.Address, To: phone.Address, TS: time.Now().Unix(),
+			Kind: envelope.KindMessage, Body: string(body), Conv: conv, LID: protocol.NewID(), Root: root, Replica: true, Sub: envelope.SubHistory}
+		key := phone.Self()
+		recipient, err := key.Recipient()
+		if err != nil {
+			t.Fatal(err)
+		}
+		env, err := envelope.Seal(in, from.id.Sign, recipient)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := phone.admitConv(tctx(t), env, in, from.Self(), false); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if n := inboxCount(t, phone, `conv=? AND lid=?`, conv, item.LID); n != 0 {
+			t.Errorf("%s: admitted", name)
+		}
+		if heldReason(t, phone, env.ID) == "" {
+			t.Errorf("%s: neither admitted nor held", name)
+		}
+	}
+	valid := source("genuine")
+	send("a sibling that is not the guest", tablet, valid)
+	send("a member of the conversation", w.alice, valid)
+	send("another person", w.bob, valid)
+
+	bare := source("genuine")
+	bare.Human = nil
+	send("a turn never shared with the guest", guest, bare)
+
+	other := source("genuine")
+	other.From, other.FromKey = w.bob.Address, w.alice.Self().Fingerprint()
+	send("an author under another key", guest, other)
+
+	mine := source("genuine own")
+	mine.From, mine.FromKey = phone.Address, phone.Self().Fingerprint()
+	send("the reading device as a guest author", guest, mine)
+
+	scoped := source("genuine")
+	h := *scoped.Human
+	h.Audience = slices.Clone(h.Audience)
+	h.Audience[0].Decision = strings.Repeat("f", 64)
+	scoped.Human = &h
+	send("a changed consent", guest, scoped)
+
+	proof := source("genuine")
+	h = *proof.Human
+	h.Proof = slices.Clone(h.Proof)
+	if len(h.Proof) == 0 {
+		t.Fatal("the captured scope carries no proof")
+	}
+	h.Proof[0].Note += " changed"
+	proof.Human = &h
+	send("a changed signed record", guest, proof)
+
+	work := source("genuine")
+	work.Kind, work.PID = envelope.KindTask, protocol.NewID()
+	send("a task for an unknown assistant", guest, work)
+
+	route := source("genuine")
+	route.Sub = envelope.SubExcerpt
+	send("a turn passed off as a granted excerpt", guest, route)
+
+	if n := inboxCount(t, phone, `conv=? AND body='FORGED'`, conv); n != 0 {
+		t.Fatalf("%d forged rows", n)
+	}
+	// After the end is known here, even the genuine guest device adds nothing.
+	if _, err := guest.DismissParticipation(tctx(t), pid); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the end on the linked device", func() bool { return pollState(t, phone, pid).State == PartDismissed })
+	send("a copy after the known end", guest, valid)
+}
+
+// A device whose program predates these copies waits; it gets them once its
+// program is new enough, without anything queued for it before.
+func TestGuestHistoryWaitsForOlderProgram(t *testing.T) {
+	for _, c := range []struct {
+		version string
+		current bool
+	}{{"v0.11.44", false}, {guestHistoryRelease, true}, {"v0.12.0", true}} {
+		if got := protocol.Current(c.version, guestHistoryRelease); got != c.current {
+			t.Fatalf("%s reads guest history: %v", c.version, got)
+		}
+	}
+	w, conv, _ := dmWithHistory(t)
+	guest := mustJoin(t, filepath.Join(t.TempDir(), "carol"), w.aliceInvites("carol"), "guest")
+	stop := runAgent(t, guest)
+	persons(t, guest)
+	for _, a := range []*Agent{w.alice, w.bob, guest} {
+		fakeNotify(a)
+		humanTestCaps(t, a)
+	}
+	phone := humanLinked(t, guest)
+	guestAccepted(t, w.alice, guest, conv, nil, nil)
+	guestPost(t, w.alice, conv, "before the update", ConvOutgoing{})
+	eventually(t, "delivered", func() bool { return humanBodyCount(t, phone, conv, "before the update") == 1 })
+	guestSettled(t, guest)
+	stop()
+	runs := func(version string) {
+		guest.members.mu.Lock()
+		defer guest.members.mu.Unlock()
+		i := slices.IndexFunc(guest.members.view.Members.Members, func(m protocol.Member) bool { return m.Address == phone.Address })
+		if i < 0 {
+			t.Fatal("the member list does not name the linked device")
+		}
+		guest.members.view.Members.Members = slices.Clone(guest.members.view.Members.Members)
+		guest.members.view.Members.Members[i].Version = version
+	}
+	if _, err := guest.store.db.Exec(`DELETE FROM guest_history_copies`); err != nil {
+		t.Fatal(err)
+	}
+	before := guestOutbox(t, guest, `sub='history'`)
+	runs("v0.11.44")
+	if more, waits, err := guest.syncGuestHistory(tctx(t)); err != nil || more || !waits {
+		t.Fatalf("an older reader: more=%v waits=%v err=%v", more, waits, err)
+	}
+	if n := guestOutbox(t, guest, `sub='history'`); n != before {
+		t.Fatalf("%d copies for a program that can not read them", n-before)
+	}
+	runs(guestHistoryRelease)
+	if _, waits, err := guest.syncGuestHistory(tctx(t)); err != nil || waits {
+		t.Fatalf("an updated reader: waits=%v err=%v", waits, err)
+	}
+	if n := guestOutbox(t, guest, `sub='history'`); n == before {
+		t.Fatal("nothing went after the update")
+	}
+}
+
+// A program of the same version made before this change refuses a copy for
+// good; the update that brings guest history looks at it again.
+func TestGuestHistoryRefusedBeforeUpdate(t *testing.T) {
+	w, guest, conv, _, _ := humanWorld(t)
+	phone, awaited, _ := linkPhone(t, guest, "phone")
+	if err := guest.DecideLink(tctx(t), pendingLink(t, guest).ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if out := <-awaited; out.err != nil {
+		t.Fatal(out.err)
+	}
+	stop := runAgent(t, phone)
+	fakeNotify(phone)
+	humanTestCaps(t, phone)
+	guestAccepted(t, w.alice, guest, conv, nil, nil)
+	guestPost(t, w.alice, conv, "read before", ConvOutgoing{})
+	eventually(t, "granted history on the linked device", func() bool { return humanBodyCount(t, phone, conv, "read before") == 1 })
+	stop()
+	guestPost(t, w.alice, conv, "refused by the old build", ConvOutgoing{})
+	eventually(t, "guest holds it", func() bool { return humanBodyCount(t, guest, conv, "refused by the old build") == 1 })
+	guestSettled(t, guest)
+	id := guestCarrier(t, guest, phone, conv, "refused by the old build")
+	var raw string
+	if err := guest.store.db.QueryRow(`SELECT envelope FROM outbox WHERE id=?`, id).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := phone.store.quarantine(id, guest.Address, reasonInvalid, []byte(raw)); err != nil {
+		t.Fatal(err)
+	}
+	stop = runAgent(t, phone)
+	eventually(t, "the refusal at the guest device", func() bool { return guestOutbox(t, guest, `id=? AND state='quarantined'`, id) == 1 })
+	stop()
+	if humanBodyCount(t, phone, conv, "refused by the old build") != 0 {
+		t.Fatal("the old build admitted it")
+	}
+	if _, err := phone.store.db.Exec(guestHistoryReopen); err != nil {
+		t.Fatal(err)
+	}
+	runAgent(t, phone)
+	eventually(t, "the refused copy after the update", func() bool { return humanBodyCount(t, phone, conv, "refused by the old build") == 1 })
+	if reason := heldReason(t, phone, id); reason != "" {
+		t.Fatalf("still held: %s", reason)
+	}
+}

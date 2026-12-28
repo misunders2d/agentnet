@@ -1774,7 +1774,7 @@ func (a *Agent) admitConv(ctx context.Context, env envelope.Envelope, in envelop
 		return err
 	}
 	if r, member := root.Member(me.info.Person); !member {
-		return hold(reasonInvalid, "this installation's person is not a member")
+		return a.admitNonmember(ctx, env, in, root, me, sp, sender, fromQuarantine, hold)
 	} else if ok, err := a.boundIn(ctx, me.info.Person, r); err != nil {
 		return personErr(err)
 	} else if !ok {
@@ -2228,7 +2228,7 @@ func (a *Agent) historyTurn(ctx context.Context) {
 	}
 	more := a.historyStep(ctx) // live arrivals first, before the independent state sweeps
 	upkeepMore, deliveries := a.runHistoryUpkeep(), a.syncDeliveries(ctx)
-	direct := a.runDirectHistoryUpkeep()
+	direct := a.runOwnHistoryUpkeep(ctx)
 	// Pace consecutive background pages. Once caught up, the next push
 	// is new work and must not wait out the previous turn's disk latency.
 	again := deliveries || upkeepMore || more || direct

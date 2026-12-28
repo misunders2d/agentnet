@@ -557,7 +557,7 @@ func (a *Agent) groupCarrierBytes(ctx context.Context, att envelope.Attachment) 
 
 func (a *Agent) admitGroupCarrier(ctx context.Context, env envelope.Envelope, in envelope.Inner, root protocol.ConvRoot, sender identity.Public, fromQuarantine bool, hold func(string, string) error) error {
 	if in.PID != "" {
-		return a.admitGroupVisitorCarrier(ctx, env, in, root, sender, fromQuarantine, hold)
+		return a.admitGroupVisitorCarrier(ctx, env, in, root, sender, a.groupVisitorReader(root, in.PID, sender), fromQuarantine, hold)
 	}
 	var descriptor protocol.GroupCarrier
 	if err := decodeStrict([]byte(in.Body), &descriptor); err != nil || descriptor.Validate() != nil || descriptor.ToKey != a.Self().Fingerprint() {
