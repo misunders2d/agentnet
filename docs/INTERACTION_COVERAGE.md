@@ -8783,7 +8783,10 @@ quotes, emoji, em dashes, ellipses, and the compact `Link:` label.
 The same test parses long plain prose and 1,000 glued malformed candidates
 through both consumers. The earlier parser exceeded six seconds on these
 inputs. The bounded tokenizer completed the synthetic regression in 24 ms
-locally. This measures parsing only.
+locally. A later case combines about 64 KB of formatted words and
+incomplete links, then ends with one valid link. Scanning each inline span
+once reduced formatted parsing from 2.72 s to 43 ms and plain parsing from
+2.63 s to 30 ms locally. These times measure parsing only.
 `TestConversationLinksRendered` clicks a pasted link after prose in Comic
 at desktop and phone widths and checks exact topic, preserved draft and
 files, and absence of join or history requests.

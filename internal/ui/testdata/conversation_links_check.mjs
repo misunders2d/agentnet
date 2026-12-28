@@ -35,9 +35,11 @@ for (const href of [main, named, legacy]) {
 // all accumulated text. Include a real link after it to check recovery.
 const broken = ('path/—' + main + '&extra=1').repeat(1000);
 const prose = 'A plain sentence with no destination. '.repeat(4000);
+const mixed = '*a* '.repeat(8192) + 'agentnet://open# '.repeat(1920) + 'Open: ' + main;
 const started = performance.now();
 for (const links of [comicLinks, plainLinks]) {
   assert.deepEqual(links(prose), []);
+  assert.deepEqual(links(mixed), [main]);
   assert.deepEqual(links(broken + ' Open: ' + main), [main]);
   assert.deepEqual(links('Open ' + main + '…'.repeat(300) + '&extra=1'), []);
 }
