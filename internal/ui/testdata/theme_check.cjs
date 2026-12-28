@@ -27,7 +27,7 @@ const settled = page => page.evaluate(() => new Promise(done => {
 }));
 
 (async () => {
-  const world = await start();
+  const world = await start({ fixedTime: Date.now() });
   const desktop = process.env.AGENTNET_THEME_DESKTOP === 'webkit', browsers = {};
   for (const size of sizes) browsers[size] = size === 'desktop' && desktop ? await webkit.launch() : await chromium.launch(process.env.AGENTNET_CHROMIUM ? { executablePath: process.env.AGENTNET_CHROMIUM } : {});
   const found = new Map(), missing = new Set(); let screens = 0;
@@ -66,7 +66,7 @@ const settled = page => page.evaluate(() => new Promise(done => {
       const context = await browsers[size].newContext({ viewport: touch ? { width: 390, height: 844 } : { width: 1280, height: 860 }, hasTouch: touch, isMobile: touch, reducedMotion: 'reduce', serviceWorkers: 'block' });
       try {
         const page = await context.newPage(), errors = []; page.on('pageerror', e => errors.push(e.message)); page.on('dialog', d => d.dismiss());
-        await page.goto(`${world.origin}/?skin=${skin}&theme=${theme}&open=${place[0]}`); await page.waitForFunction('window.ready'); await settled(page);
+        await world.open(page, `/?skin=${skin}&theme=${theme}&open=${place[0]}`); await page.waitForFunction('window.ready'); await settled(page);
         let there = true, before = [];
         const middle = words => page.evaluate(words => {
           const rows = [...document.querySelector('#skin').shadowRoot.querySelectorAll('[data-part=bubble]')].filter(el => el.textContent.trim().startsWith(words)), log = rows[0]?.closest('[role=log]')?.parentElement;

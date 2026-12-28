@@ -111,7 +111,7 @@ function asset(name) {
   const [, , id, ...rest] = name.split('/'), roots = [extra[id] && path.join(extra[id], ...rest), path.join(assets, ...name.split('/').slice(1)), path.join(assets, 'skins/comic', ...rest)];
   return roots.filter(Boolean).find(f => (f.startsWith(assets + path.sep) || extra[id] && f.startsWith(extra[id])) && fs.existsSync(f) && fs.statSync(f).isFile());
 }
-async function start() {
+async function start({ fixedTime } = {}) {
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
     if (url.pathname === '/') { res.setHeader('Content-Type', 'text/html; charset=utf-8'); res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}#skin{height:100dvh}</style><div id="skin"></div><script src="/audit.js"></script><script type="module" src="/boot.mjs"></script>'); return; }
@@ -122,7 +122,14 @@ async function start() {
     res.statusCode = 404; res.end('No fictional route');
   });
   await new Promise(done => server.listen(Number(process.env.PORT || 0), '127.0.0.1', done));
-  return { server, origin: 'http://127.0.0.1:' + server.address().port };
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  const open = async (page, route) => {
+    // All discovery and replay pages in a theme run share one wall clock.
+    // setFixedTime leaves the app's timers and animation frames running.
+    if (fixedTime !== undefined) await page.clock.setFixedTime(fixedTime);
+    await page.goto(origin + route);
+  };
+  return { server, origin, open };
 }
 module.exports = { start };
 if (require.main === module) void start().then(({ origin }) => console.log(origin));

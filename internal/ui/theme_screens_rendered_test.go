@@ -26,3 +26,7 @@ func TestThemeScreensRendered(t *testing.T) {
 		}
 	}
 }
+
+func TestThemeClockAcrossPagesRendered(t *testing.T) {
+	t.Log(browserCheck(t, "testdata/theme_clock_check.cjs"))
+}
