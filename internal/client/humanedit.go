@@ -16,7 +16,7 @@ func (a *Agent) capturedHumanEdit(q dbq, ref ControlRef) (*envelope.HumanTurn, b
 		return nil, false, nil
 	}
 	root, _, found, e := conversationIn(q, ref.Conv)
-	if e != nil || !found || root.Kind != protocol.ConvKindGroup {
+	if e != nil || !found || root.Kind != protocol.ConvKindGroup && !externalDM(root) {
 		return nil, false, e
 	}
 	where, args := outScope(ref, a.Self().Fingerprint())
@@ -32,7 +32,7 @@ func (a *Agent) capturedHumanEdit(q dbq, ref ControlRef) (*envelope.HumanTurn, b
 	if e = json.Unmarshal([]byte(raw), &original); e != nil {
 		return nil, true, e
 	}
-	if !humanGuestScope(&original) {
+	if !humanGuestScope(&original) || root.Kind != protocol.ConvKindGroup && original.AuthorPID == "" {
 		return nil, false, nil
 	}
 	if original.AgentAuthor() || envelope.AgentOrigin(origin) {
@@ -81,6 +81,15 @@ func (a *Agent) capturedHumanEdit(q dbq, ref ControlRef) (*envelope.HumanTurn, b
 	return h, true, nil
 }
 
+// A file revision goes only to an exact device in the original DM fanout.
+func dmGuestRevisionReader(q dbq, ref ControlRef, address, fingerprint string) (bool, error) {
+	var original bool
+	err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM outbox
+		WHERE conv=? AND lid=? AND ref_id IS NULL AND coalesce(sub,'')=''
+		  AND recipient=? AND recipient_fp=?)`, ref.Conv, ref.ID, address, fingerprint).Scan(&original)
+	return original, err
+}
+
 // The existing HumanEdit wire contract is shared by native and browser readers.
 func (a *Agent) mayDeliverCapturedHumanEdit(env envelope.Envelope) (bool, bool, error) {
 	var conv, sub, state, fp, raw, refID, refFP string
@@ -110,6 +119,19 @@ func (a *Agent) mayDeliverCapturedHumanEdit(env envelope.Envelope) (bool, bool, 
 		members, err := controlMembers(a.store.db, conv)
 		if err != nil {
 			return true, false, err
+		}
+		if externalDM(members.root) && h.AuthorPID != "" {
+			original, err := dmGuestRevisionReader(a.store.db, ControlRef{Conv: conv, ID: refID, Fingerprint: refFP}, env.To, fp)
+			if err != nil {
+				return true, false, err
+			}
+			if !original {
+				err = a.store.setOutboxState(env.ID, stateNotDelivered, "no original attachment audience proof", "")
+				if err == nil {
+					a.releaseSpool(env)
+				}
+				return true, false, err
+			}
 		}
 		if person := personOfKeyIn(a.store.db, members, fp); members.group != nil && members.device(env.To, fp) {
 			me, _, err := a.store.selfPerson(a.Address)

@@ -124,7 +124,7 @@ func (a *Agent) convAuthorityIn(q dbq, conv string, m dmMembers, me personRow) (
 		return p
 	}
 	auth = func(c controlRow, target ControlRef) (who, label string, mine, mayReact, mayAuthor bool) {
-		if who, label, mine, ok := a.capturedHumanControlAuthorIn(q, conv, c, target, m, me); m.root.Kind == protocol.ConvKindGroup && ok {
+		if who, label, mine, ok := a.capturedHumanControlAuthorIn(q, conv, c, target, m, me); ok {
 			return who, label, mine, false, true
 		}
 		if who, ok := assistantWho(c); ok { // admitted as the participation's own: never a person's mark
@@ -485,6 +485,35 @@ func (a *Agent) sendConvControl(
 			peerRequired = len(members.persons) > 1 || len(externalTarget) > 0
 		}
 		group = &packet
+	} else if captured != nil {
+		members, e := membersIn(a.store.db, ref.Conv)
+		if e != nil {
+			return ControlSent{}, e
+		}
+		seen := map[string]bool{a.Address: true}
+		for _, member := range root.Members {
+			person, ok := members.persons[member.Person]
+			if !ok {
+				continue
+			}
+			fan = append(fan, envelope.Fan{Person: person.info.Person, Roster: person.info.Roster})
+			for _, d := range person.roster.Devices {
+				if !seen[d.Address] {
+					devices = append(devices, d)
+					seen[d.Address] = true
+				}
+			}
+		}
+		hosts, e := a.humanHostDevices(captured)
+		if e != nil {
+			return ControlSent{}, e
+		}
+		for _, d := range hosts {
+			if !seen[d.Address] {
+				devices = append(devices, d)
+				seen[d.Address] = true
+			}
+		}
 	} else {
 		me, ok, err := a.store.selfPerson(a.Address)
 		if err != nil {
@@ -556,6 +585,16 @@ func (a *Agent) sendConvControl(
 		}
 	}
 	for _, dev := range devices {
+		if group == nil && captured != nil && opts.revisionFilesCap {
+			original, e := dmGuestRevisionReader(a.store.db, ref, dev.Address, dev.Fingerprint())
+			if e != nil {
+				return sent, e
+			}
+			if !original {
+				sent.Skipped = append(sent.Skipped, dev.Address+": no original attachment audience proof")
+				continue
+			}
+		}
 		if activity != nil {
 			send, err := activityRecipient(dev.Address)
 			if errors.Is(err, errNativeActivityDeferred) {
@@ -592,9 +631,11 @@ func (a *Agent) sendConvControl(
 			}
 		}
 		if !social && captured != nil && sub != envelope.SubRetraction {
-			if e := a.requireParticipationCaps(ctx, key, protocol.CapGroupHumanParticipation); e != nil {
-				sent.Skipped = append(sent.Skipped, e.Error())
-				continue
+			if group != nil {
+				if e := a.requireParticipationCaps(ctx, key, protocol.CapGroupHumanParticipation); e != nil {
+					sent.Skipped = append(sent.Skipped, e.Error())
+					continue
+				}
 			}
 			if e := a.requireParticipationCaps(ctx, key, protocol.CapHumanParticipation); e != nil {
 				sent.Skipped = append(sent.Skipped, e.Error())
@@ -729,6 +770,15 @@ func (a *Agent) sendConvControl(
 				}
 				if e = humanAuthorization(tx, ref.Conv, captured, a.Address, a.Self().Fingerprint(), cp.env.To, cp.recipientFP); e != nil {
 					return e
+				}
+				if group == nil && opts.revisionFilesCap {
+					original, e := dmGuestRevisionReader(tx, ref, cp.env.To, cp.recipientFP)
+					if e != nil {
+						return e
+					}
+					if !original {
+						return errors.New("recipient lost original attachment audience proof")
+					}
 				}
 				if curEntitled != nil && !capturedGuests[cp.env.To] {
 					personID := personOfKeyIn(tx, curMembers, cp.recipientFP)

@@ -3,6 +3,7 @@ package client
 import (
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -245,8 +246,97 @@ func TestRoomEditsInADM(t *testing.T) {
 		env := sealTo(t, c.from, w.bob, c.in)
 		eventually(t, "an edit from "+what+" held", func() bool { return quarantined(t, w.bob, env.ID) })
 	}
+	replica := edit(captured(t, carol, hp.PID, hp.PID), carol.Self().Fingerprint())
+	replica.Replica = true
+	copy := sealTo(t, carol, w.bob, replica)
+	eventually(t, "a claimed replica held", func() bool { return quarantined(t, w.bob, copy.ID) })
 	env := sealTo(t, carol, w.bob, edit(captured(t, carol, hp.PID, hp.PID), carol.Self().Fingerprint()))
 	eventually(t, "the guest's own edit read", func() bool { return inboxHas(t, w.bob, env.ID) })
+}
+
+func TestGuestMessageControlsInADM(t *testing.T) {
+	w, carol, conv, ap, hp, _ := roomDM(t)
+	path := filepath.Join(t.TempDir(), "original.txt")
+	if err := os.WriteFile(path, []byte("synthetic attachment"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	sent, err := carol.SendConv(tctx(t), conv, ConvOutgoing{
+		Body:  "hello [assistant](agentnet:agent/" + ap.PID + ")",
+		Files: []OutgoingFile{{Name: "original.txt", Path: path}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := ControlRef{Conv: conv, ID: sent.LID, Fingerprint: carol.Self().Fingerprint()}
+	row := func(a *Agent) ConvMessage {
+		t.Helper()
+		rows, err := a.ConversationMessages(conv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, msg := range rows {
+			if msg.LID == ref.ID {
+				return msg
+			}
+		}
+		return ConvMessage{}
+	}
+	if own := row(carol); !slices.Contains(own.Can, CanEdit) || !slices.Contains(own.Can, CanDelete) {
+		t.Fatalf("guest message controls = %v", own.Can)
+	}
+	for _, a := range []*Agent{w.alice, w.bob} {
+		eventually(t, a.Address+" has original", func() bool { return row(a).LID != "" })
+		if slices.Contains(row(a).Can, CanEdit) {
+			t.Fatal("a reader can edit the guest's message")
+		}
+	}
+	files := []ReviseFileSpec{}
+	wrongRev := int64(2)
+	if _, err := carol.ReviseWithFiles(tctx(t), ref, "stale", &files, &wrongRev); err == nil {
+		t.Fatal("stale edit removed an attachment")
+	}
+	if _, err := carol.Revise(tctx(t), ref, "corrected"); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range []*Agent{carol, w.alice, w.bob} {
+		eventually(t, a.Address+" shows revised text and original file", func() bool {
+			msg := row(a)
+			return msg.Edited && msg.Text == "corrected" && len(msg.Attachments) == 1
+		})
+	}
+	if _, err := carol.ReviseWithFiles(tctx(t), ref, "corrected without file", &files, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range []*Agent{carol, w.alice, w.bob} {
+		eventually(t, a.Address+" shows attachment removal", func() bool {
+			msg := row(a)
+			return msg.Edited && msg.Text == "corrected without file" && len(msg.Attachments) == 0
+		})
+	}
+	if _, err := carol.Retract(tctx(t), ref, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range []*Agent{carol, w.alice, w.bob} {
+		eventually(t, a.Address+" shows deletion", func() bool {
+			msg := row(a)
+			return msg.Deleted && msg.Body == "" && len(msg.Can) == 0
+		})
+	}
+	next, err := carol.SendConv(tctx(t), conv, ConvOutgoing{Body: "before dismissal"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref.ID = next.LID
+	if _, err := w.alice.DismissParticipation(tctx(t), hp.PID); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the author no longer follows", func() bool { return stateAt(t, carol, hp.PID).State == PartDismissed })
+	if slices.Contains(row(carol).Can, CanEdit) || slices.Contains(row(carol).Can, CanDelete) {
+		t.Fatal("dismissed guest still has message controls")
+	}
+	if _, err := carol.Retract(tctx(t), ref, ""); err == nil {
+		t.Fatal("dismissed guest retracted a message")
+	}
 }
 
 // ROOM_V1 §3 in a DM: a follower's exact host reads another participation's

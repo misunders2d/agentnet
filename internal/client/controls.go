@@ -718,7 +718,7 @@ func (a *Agent) admitHumanEdit(ctx context.Context, env envelope.Envelope, in en
 	}
 	where, args := inScope(ControlRef{Conv: in.Conv, ID: in.Ref.ID, Fingerprint: in.Ref.Fingerprint}) // received from that key: never this device's own
 	var raw string
-	err = a.store.db.QueryRow(`SELECT coalesce(human,'') FROM inbox i WHERE i.ref_id IS NULL AND `+where+` LIMIT 1`, args...).Scan(&raw)
+	err = a.store.db.QueryRow(`SELECT coalesce(human,'') FROM inbox i WHERE i.ref_id IS NULL AND i.local = 0 AND `+where+` LIMIT 1`, args...).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return hold(reasonProof, "the edited turn is not here (yet)")
 	}
@@ -729,7 +729,7 @@ func (a *Agent) admitHumanEdit(ctx context.Context, env envelope.Envelope, in en
 	if raw == "" || json.Unmarshal([]byte(raw), &turn) != nil {
 		return hold(reasonInvalid, "an edit carries a captured audience its turn did not")
 	}
-	if turn.AuthorPID != in.Human.AuthorPID {
+	if turn.AgentAuthor() || turn.AuthorPID != in.Human.AuthorPID || externalDM(root) && turn.AuthorPID != "" && in.Replica {
 		return hold(reasonInvalid, "an edit comes only from its turn's author")
 	}
 	captured := map[envelope.HumanScope]bool{}
@@ -1425,7 +1425,7 @@ func (a *Agent) decorateConvIn(conv string, msgs []ConvMessage, scoped bool) err
 		if msg.Deleted && msg.Kind == envelope.KindMessage {
 			msg.Body = ""
 		}
-		if !msg.Deleted && m.root.Kind == protocol.ConvKindGroup && humanGuestScope(msg.Human) && !envelope.AgentOrigin(msg.Origin) && fp == selfFP && msg.Dir == "out" && msg.Via == "" {
+		if !msg.Deleted && (m.root.Kind == protocol.ConvKindGroup || msg.Human != nil && msg.Human.AuthorPID != "") && humanGuestScope(msg.Human) && !envelope.AgentOrigin(msg.Origin) && fp == selfFP && msg.Dir == "out" && msg.Via == "" {
 			if a.mayAuthor(ControlRef{Conv: conv, ID: msg.LID, Fingerprint: fp}) == nil {
 				msg.Can = []string{CanEdit, CanDelete}
 			}

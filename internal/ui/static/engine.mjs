@@ -11210,7 +11210,7 @@ export class Engine {
     return false;
   }
 
-  async capturedGroupHumanEdit(c, origHuman, members, checks) {
+  async capturedHumanEdit(c, origHuman, ref, sub, checks) {
     if (!origHuman?.proof?.some((e) => e.role === "human")) return null;
     const events = await this.convEvents(c.id, checks);
     const fullMembers = await this.dmMembers(c, events, checks);
@@ -11229,7 +11229,7 @@ export class Engine {
     const h = { ...(origHuman.author_pid ? { author_pid: origHuman.author_pid } : {}), audience, proof };
     await wire.validateHumanTurn(h, c.id);
     const evidence = await this.humanEvidence(c, h, checks);
-    await this.humanTurnAuthorization({ v: 3, conv: c.id, kind: "message", human: h }, evidence, null, this.address, this.fp, this.address, this.fp, false, checks);
+    await this.humanTurnAuthorization({ v: 3, conv: c.id, kind: "message", sub, ref, human: h }, evidence, null, this.address, this.fp, this.address, this.fp, false, checks);
     return { h, evidence };
   }
 
@@ -11257,7 +11257,7 @@ export class Engine {
     }
     if((sub===wire.SubRevision||sub===wire.SubRetraction)&&ref.fingerprint===this.fp) {
       const origHuman=targets.find(t=>t.human)?.human;
-      if(origHuman)captured=await this.capturedGroupHumanEdit(c,origHuman,members,checks);
+      if(origHuman)captured=await this.capturedHumanEdit(c,origHuman,ref,sub,checks);
     }
     const seenAddr=new Set();
     const sealRecipient=async(d,own,person,isGuest)=>{
@@ -11417,17 +11417,15 @@ export class Engine {
   // carrying its turn's captured audience counts only from that turn's
   // author, the very key that sent it, under the same author scope, to no
   // audience the turn did not have, where the turn's authority holds now.
-  // It is kept under a member's person only (as the core's view), so a
-  // guest's revision is not shown yet; a retraction blanks the turn here.
   async admitHumanEdit(n, env, pin, admission = null) {
     const checks = [], c = await this.store.get("convs", n.conv) || await this.groupRecord(n.conv);
     if (!c) throw new Hold("proof_pending", "the conversation is not here (yet)");
     if (n.ref.fingerprint !== pin.fingerprint) throw new Hold("invalid", "an edit to a captured audience comes only from the key that sent its turn");
-    const rows = (await this.authorityRows({ conv: n.conv, lid: n.ref.id }, checks)).filter((r) => !r.control && !r.aside && r.fp === n.ref.fingerprint); // received under that key
+    const rows = (await this.authorityRows({ conv: n.conv, lid: n.ref.id }, checks)).filter((r) => !r.control && !r.aside && !r.history && !r.to && r.fp === n.ref.fingerprint); // received under that key
     const turn = rows.find((r) => r.human);
     if (!rows.length) throw new Hold("proof_pending", "the edited turn is not here (yet)");
     if (!turn) throw new Hold("invalid", "an edit carries a captured audience its turn did not");
-    if ((turn.human.author_pid || "") !== (n.human.author_pid || "")) throw new Hold("invalid", "an edit comes only from its turn's author");
+    if (wire.agentAuthor(turn.human) || (turn.human.author_pid || "") !== (n.human.author_pid || "") || c.kind !== "group" && turn.human.author_pid && n.replica) throw new Hold("invalid", "an edit comes only from its turn's author");
     const captured = new Set(turn.human.audience.map((s) => s.pid + "|" + s.invite + "|" + s.decision));
     if (!n.human.audience.every((s) => captured.has(s.pid + "|" + s.invite + "|" + s.decision))) throw new Hold("invalid", "an edit's audience is broader than its turn's");
     const evidence = await this.humanEvidence(c, n.human, checks);
@@ -12451,6 +12449,15 @@ export class Engine {
     return [...(await this.store.controlRows("inbox", conv, ref)), ...(await this.store.controlRows("outbox", conv, ref))];
   }
 
+  dmGuestAuthor(r) {
+    return r.human?.author_pid && !wire.agentAuthor(r.human) ? r.human.author_pid : "";
+  }
+
+  guestControlAuthor(c, fp, pid) {
+    return c.fp === fp && this.dmGuestAuthor(c) === pid &&
+      [wire.SubRevision, wire.SubRetraction].includes(c.sub) ? fp : "";
+  }
+
   // exactShownBody resolves edits and retraction for one message by its exact
   // control_ref index, never reading the whole chat or store.
   async exactShownBody(r) {
@@ -12461,6 +12468,8 @@ export class Engine {
     let view = {};
     if (!conv) {
       view = this.controlsOn(ctls, fp, (c) => c.fp || this.fp, () => "", () => false);
+    } else if (this.dmGuestAuthor(r)) {
+      view = this.controlsOn(ctls, fp, c => this.guestControlAuthor(c, fp, this.dmGuestAuthor(r)), () => "", () => false);
     } else {
       const person = await this.personOfFp(fp);
       if (person) view = this.controlsOn(ctls, person, (c) => c.person || "", () => "", () => false);
@@ -12477,6 +12486,8 @@ export class Engine {
     const ctls = (await this.targetControls(conv, ref)).filter((c) => c.sub === wire.SubRetraction);
     if (!ctls.length) return false;
     if (!conv) return ctls.some((c) => (c.fp || this.fp) === fp);
+    const guest = this.dmGuestAuthor(r);
+    if (guest) return ctls.some(c => this.guestControlAuthor(c, fp, guest) === fp);
     const person = await this.personOfFp(fp);
     return !!person && ctls.some((c) => (c.person || "") === person);
   }
@@ -12596,9 +12607,12 @@ export class Engine {
       sub = wire.SubReaction;
       payload = { emoji: x.emoji, op: x.remove ? "remove" : "add", n: await this.nextCounter(conv, ref, sub, x.emoji) };
     } else if (what === "edit" || what === "delete") {
-      const targetAuthor = conv ? await this.personOfFp(targetFp) : targetFp;
-      const authorOf = (c) => (conv ? c.person || "" : (c.to ? this.fp : c.fp || ""));
-      const mine = conv ? !!targetAuthor && targetAuthor === (this.me && this.me.person) : targetFp === this.fp;
+      const guest = conv && this.dmGuestAuthor(rec);
+      const localGuest = guest && kept === "outbox" && !rec.history && !rec.forwarded && !rec.replica &&
+        targetFp === this.fp && !(rec.origin || "").startsWith("agent:");
+      const targetAuthor = conv && !guest ? await this.personOfFp(targetFp) : targetFp;
+      const authorOf = c => guest ? this.guestControlAuthor(c, targetFp, guest) : conv ? c.person || "" : c.to ? this.fp : c.fp || "";
+      const mine = guest ? localGuest : conv ? !!targetAuthor && targetAuthor === (this.me && this.me.person) : targetFp === this.fp;
       if (!mine) throw new Error(conv ? "Only the sender's person edits or deletes a message." : "Only the sender edits or deletes a message.");
       if (deleted) throw new Error(what === "edit" ? "That message was deleted; it cannot be edited." : "That message was deleted already.");
       if (what === "edit") {
@@ -12712,7 +12726,7 @@ export class Engine {
     const body = JSON.stringify(payload);
     let sent;
     try {
-      sent = conv ? await this.sendConvControl(await this.store.get("convs", conv) || await this.groupRecord(conv), ref, sub, body, plainNew, revisionFilesCap, extraChecks)
+      sent = conv ? await this.sendConvControl(await this.store.get("convs", conv) || await this.groupRecord(conv), ref, sub, body, plainNew, revisionFilesCap, extraChecks, what === "react" ? null : rec)
         : await this.sendDeviceControl(kept === "outbox" ? rec.to : rec.from, ref, sub, body, revisionFilesCap ? wire.CapControlV2 : wire.CapControl, "", false, plainNew, revisionFilesCap, extraChecks);
     } catch (e) {
       if (e instanceof StoreConflict && what === "edit") {
@@ -12796,7 +12810,7 @@ export class Engine {
   // sendConvControl sends one control about a conversation turn: one copy
   // per device of both persons, under one logical id. Social controls are
   // retained locally; each sealed copy waits until its reader supports it.
-  async sendConvControl(c, ref, sub, body, plainFiles = [], revisionFilesCap = false, extraChecks = []) {
+  async sendConvControl(c, ref, sub, body, plainFiles = [], revisionFilesCap = false, extraChecks = [], original = null) {
     if (!c) throw new Error("No such conversation here.");
     if(c.kind==="group")return this.sendGroupControl(c,ref,sub,body,plainFiles,revisionFilesCap,extraChecks);
     const checks = [...extraChecks];
@@ -12804,14 +12818,33 @@ export class Engine {
     if (!convRow) throw new Error("No such conversation here.");
     await this.groupRead(checks, "kv", "identity");
     const me = (await this.groupRead(checks, "kv", "person")) || this.me;
-    const peer = await this.groupRead(checks, "persons", convRow.peer);
-    if (peer && await this.groupRead(checks, "kv", "deleted-account/" + peer.person)) throw new Error(deletedAccountFrozen);
-    const { why: stop } = await this.gate(convRow);
-    if (stop) throw new Error(stop);
-    if (!me || !peer) throw new Error("Conversation member record is unavailable.");
-    const devices = [...peer.devices.map((d) => ({ ...d, own: false })), ...me.devices.filter((d) => d.address !== this.address).map((d) => ({ ...d, own: true }))];
+    const guest = original && this.dmGuestAuthor(original);
+    let captured, devices, fan;
+    if (guest) {
+      const stored = await this.store.get("outbox", original.id);
+      checks.push({ s: "outbox", k: original.id, v: authorityValue("outbox", stored), authority: true });
+      if (!stored || stored.conv !== c.id || stored.lid !== ref.id || ref.fingerprint !== this.fp ||
+          stored.history || stored.forwarded || stored.replica || stored.control || stored.sub ||
+          (stored.origin || "").startsWith("agent:") || this.dmGuestAuthor(stored) !== guest)
+        throw Error("Only the sending guest device can edit or delete this message.");
+      captured = await this.capturedHumanEdit(convRow, stored.human, ref, sub, checks);
+      if (!captured) throw Error("Captured guest author is no longer active.");
+      const persons = [...captured.evidence.members.values()];
+      fan = persons.map(p => ({ person: p.person, roster: p.hash }));
+      const hosts = [...captured.evidence.scopes.values()].flatMap(p =>
+        (p.host.devices || []).filter(d => d.address === p.host.address && d.fingerprint === p.host.fingerprint));
+      devices = [...new Map([...persons.flatMap(p => p.devices), ...hosts]
+        .filter(d => d.address !== this.address).map(d => [d.address, d])).values()];
+    } else {
+      const peer = await this.groupRead(checks, "persons", convRow.peer);
+      if (peer && await this.groupRead(checks, "kv", "deleted-account/" + peer.person)) throw new Error(deletedAccountFrozen);
+      const { why: stop } = await this.gate(convRow);
+      if (stop) throw new Error(stop);
+      if (!me || !peer) throw new Error("Conversation member record is unavailable.");
+      devices = [...peer.devices.map(d => ({ ...d, own: false })), ...me.devices.filter(d => d.address !== this.address).map(d => ({ ...d, own: true }))];
+      fan = [{ person: me.person, roster: me.hash }, { person: peer.person, roster: peer.hash }];
+    }
     const lid = wire.newID(), at = this.now();
-    const fan = [{ person: me.person, roster: me.hash }, { person: peer.person, roster: peer.hash }]; // the rosters the copies go to, as a turn names them
     const recs = [], skipped = [];
     for (const dev of devices) {
       const pin = await this.groupRead(checks, "pins", dev.address);
@@ -12823,14 +12856,23 @@ export class Engine {
         try { [ok, why] = await this.ctlSupport(dev.address, pin); } catch (e) { why = "server_unavailable: cannot reach your server"; }
         if (!ok) { skipped.push(dev.address + ": " + why); continue; }
       }
+      const human = captured?.h;
+      if (human) {
+        const gate = await this.humanGate(convRow, { conv: c.id, sub, kind: "message", ref, human,
+          to: dev.address, recipient_fp: dev.fingerprint, revision_files_cap: revisionFilesCap }, checks);
+        if (gate.why) {
+          skipped.push(dev.address + ": " + gate.why);
+          continue;
+        }
+      }
       const recipient = await this.pubOf(pin);
       const sealed = [];
       for (const f of plainFiles) sealed.push({ ...await wire.encryptFile(f.bytes, f.name, recipient), uploaded: false });
       const attachments = sealed.map((f) => f.attachment);
       const id = wire.newID();
       const envelope = await wire.seal({ v: wire.Version3, id, from: this.address, to: dev.address, ts: Math.floor(at / 1000), kind: "message",
-        sub, body, ref, conv: c.id, lid, replica: dev.own, fan, ...(attachments.length ? { attachments } : {}) }, this.keys, recipient);
-      recs.push({ v: 3, control: true, id, conv: c.id, lid, to: dev.address, recipient_fp:pin.fingerprint, required_cap: revisionFilesCap ? wire.CapControlV2 : wire.CapControl, fp: this.fp, own: dev.own, person: me.person, kind: "message", sub, body, ref, at, aside: true, state: "queued", detail: "", envelope, ...(revisionFilesCap ? { revision_files_cap: true } : {}), ...(attachments.length ? { attachments, files: sealed } : {}) });
+        sub, body, ref, conv: c.id, lid, replica: !!dev.own, fan, ...(human ? { human } : {}), ...(attachments.length ? { attachments } : {}) }, this.keys, recipient);
+      recs.push({ v: 3, control: true, id, conv: c.id, lid, to: dev.address, recipient_fp:pin.fingerprint, required_cap: human ? wire.CapHumanParticipation : revisionFilesCap ? wire.CapControlV2 : wire.CapControl, fp: this.fp, own: !!dev.own, person: me.person, ...(human ? { human } : {}), kind: "message", sub, body, ref, at, aside: true, state: "queued", detail: "", envelope, ...(revisionFilesCap ? { revision_files_cap: true } : {}), ...(attachments.length ? { attachments, files: sealed } : {}) });
     }
     if (!recs.length) throw new Error("No device of this conversation can read reactions, edits or deletions yet" + (skipped.length ? ": " + skipped.join("; ") : "."));
     await this.commitControls(recs, checks);
@@ -12992,9 +13034,10 @@ export class Engine {
         if (!preview && !attention.unread) continue;
         const fp = here ? this.fp : m.fp, event = m.sub === "event" || m.sub === "continuity";
         const rel = event || m.excerpt_pid ? [] : this.controlsNaming(read, ids, fp, m.lid).filter(x => x.sub !== wire.SubDecision);
-        const targetPerson = read.fpPersons.get(fp) || "";
-        const { deleted, edited, text } = event || m.excerpt_pid ? {} : this.controlsOn(rel, targetPerson, x => x.person || "", () => "", () => false);
-        const attachments = event || m.excerpt_pid || deleted ? (m.attachments || []) : this.resolveRevisionAttachments(m.attachments || [], here, rel, targetPerson, x => x.person || "", m).files;
+        const guest = this.dmGuestAuthor(m), targetPerson = guest ? fp : read.fpPersons.get(fp) || "";
+        const authorOf = x => (guest && this.guestControlAuthor(x, fp, guest)) || x.person || "";
+        const { deleted, edited, text } = event || m.excerpt_pid ? {} : this.controlsOn(rel, targetPerson, authorOf, () => "", () => false);
+        const attachments = event || m.excerpt_pid || deleted ? (m.attachments || []) : this.resolveRevisionAttachments(m.attachments || [], here, rel, targetPerson, authorOf, m).files;
         const shown = { id: m.id, lid: m.lid, dir: out ? "out" : "in", from: here ? this.address : m.from, at: iso(m.at), body: event ? "" : m.body, send_group_author: here ? this.fp : m.fp || m.claimed_key || "", attachments, deleted, edited, text, ...attention };
         if (preview) previews.set(m.id, shown);
         if (attention.unread && !deleted) unreadShown.push(shown);
@@ -13164,11 +13207,21 @@ export class Engine {
     };
     const infos = await this.messagingParticipationsOf(c, read, family), parts = new Map(infos.map((p) => [p.pid, p]));
     const ctlView = (m, here) => {
-      const targetFp = here ? this.fp : m.fp, targetPerson = read.fpPersons.get(targetFp) || "";
+      const targetFp = here ? this.fp : m.fp;
+      const guest = this.dmGuestAuthor(m);
+      const targetPerson = guest ? targetFp : read.fpPersons.get(targetFp) || "";
+      const authorOf = x => (guest && this.guestControlAuthor(x, targetFp, guest)) || x.person || "";
       const rel = this.controlsNaming(read, familyIDs, targetFp, m.lid).filter((x) => x.sub !== wire.SubDecision);
-      const view = this.controlsOn(rel, targetPerson, (x) => x.person || "", personLabel, (p) => p === (this.me && this.me.person), undefined, (pid) => parts.get(pid)?.host?.label || ""); // client: the participation host's label
-      view.can = view.deleted || !member ? [] : ["react", ...(targetPerson === this.me?.person ? ["edit", "delete"] : [])];
-      const attachments = view.deleted || (!rel.length && !m.attachments?.length) ? (m.attachments || []) : this.resolveRevisionAttachments(m.attachments || [], here, rel, targetPerson, (x) => x.person || "", m).files;
+      const view = this.controlsOn(rel, targetPerson, authorOf, personLabel, (p) => p === (this.me && this.me.person), undefined, (pid) => parts.get(pid)?.host?.label || ""); // client: the participation host's label
+      const scope = guest && m.human.audience.find(s => s.pid === guest);
+      const part = guest && parts.get(guest);
+      const ownGuest = here && guest && !m.history && !m.replica && !m.forwarded &&
+        !(m.origin || "").startsWith("agent:") && part?.state === "active" && !part.held &&
+        part.host?.address === this.address && part.host?.fingerprint === this.fp &&
+        scope?.invite === part.invite && scope?.decision === part.decision;
+      view.can = view.deleted ? [] : [...(member ? ["react"] : []),
+        ...(ownGuest || !guest && member && targetPerson === this.me?.person ? ["edit", "delete"] : [])];
+      const attachments = view.deleted || (!rel.length && !m.attachments?.length) ? (m.attachments || []) : this.resolveRevisionAttachments(m.attachments || [], here, rel, targetPerson, authorOf, m).files;
       return { view, attachments };
     };
     // One strict parse of this conversation's signed root per view: every
@@ -13736,6 +13789,12 @@ export class Engine {
       if (!c || !rec.human) throw new Error("Captured human conversation is missing.");
       const pin = await this.groupRead(checks, "pins", rec.to);
       if (!pin || pin.pending || pin.fingerprint !== rec.recipient_fp) throw new Error("Human recipient key changed.");
+      if (c.kind !== "group" && this.dmGuestAuthor(rec) && rec.sub === wire.SubRevision && wire.revisionFilesCopy(rec)) {
+        const originals = await this.authorityRows({ transfer_lid: [c.id, rec.ref.id] }, checks);
+        if (!originals.some(r => !r.history && !r.forwarded && !r.control && !r.aside && !r.sub &&
+          r.to === rec.to && r.recipient_fp === rec.recipient_fp))
+          throw Error("No original attachment audience proof.");
+      }
       const evidence = await this.humanEvidence(c, rec.human, checks);
       if(replanAudience&&[...evidence.scopes.values()].some(p=>p.state!=="active"||p.held))throw new StoreConflict();
       const x=await this.assistantOf(c,rec,checks);

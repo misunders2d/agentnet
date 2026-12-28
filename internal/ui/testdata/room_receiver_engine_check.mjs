@@ -105,6 +105,44 @@ envID = await receive(await edit(carol, G.pid, [G]), alice);
 check(await read(alice, envID), "the guest's own edit is read");
 check((await alice.store.get('inbox', envID)).person === '', "a guest's edit is kept under no member's person (shown as the core shows it)");
 
+// Exercise the guest's own menu contract and the browser's real send path.
+await receive(await seal(alice, bob, { body: "establish the DM" }), bob);
+await deliver(bob, bob, G.inv);
+await deliver(bob, bob, G.scope);
+await deliver(carol, bob, G.acc);
+await deliver(bob, carol, G.inv);
+await deliver(bob, carol, G.scope);
+await deliver(carol, carol, G.acc);
+const guestConv = await carol.store.get('convs', conv);
+const guestTurn = await carol.sendHumanTurn(guestConv, {
+  body: 'hello [assistant](agentnet:agent/' + F.pid + ')',
+}, human(G.pid, G));
+const guestRows = (await carol.store.all('outbox')).filter(r => r.lid === guestTurn.lid);
+for (const reader of [alice, bob]) {
+  await receive(guestRows.find(r => r.to === reader.address).envelope, reader);
+}
+const shown = async e => (await e.dm(conv)).messages.find(r => r.lid === guestTurn.lid);
+const own = await shown(carol);
+check(own.can.includes('edit') && own.can.includes('delete'), 'the guest sees edit and delete on its own turn');
+check(!(await shown(alice)).can.includes('edit'), 'a member cannot edit the guest turn');
+for (const [what, fields, sub] of [
+  ['edit', { text: 'corrected by the guest', files: [] }, wire.SubRevision],
+  ['delete', {}, wire.SubRetraction],
+]) {
+  await carol.messageControl(what, { conv, dir: 'out', id: own.id, ...fields });
+  const controls = (await carol.store.all('outbox')).filter(r => r.sub === sub && r.ref?.id === guestTurn.lid);
+  check(controls.length === 2 && controls.every(r => r.human.author_pid === G.pid && r.human.audience.length === 1),
+    'the browser sends controls with the exact guest author and captured audience');
+  for (const reader of [alice, bob]) {
+    await receive(controls.find(r => r.to === reader.address).envelope, reader);
+  }
+  for (const reader of [carol, alice, bob]) {
+    const row = await shown(reader);
+    check(what === 'edit' ? row.edited && row.text === fields.text : row.deleted && !row.can.length,
+      what + ' is visible at ' + reader.address);
+  }
+}
+
 // ---- delivery (ROOM_V1 §2.5): a room shape keeps its primary requirement
 // and needs rm1 besides it at its reader; anything else is unchanged.
 check(wire.agentRequirement({ sub: 'event', body: wire.eventJSON(F.inv) }) === wire.CapHumanParticipation, "a DM room event's primary is hgp1");

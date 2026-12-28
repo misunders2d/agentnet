@@ -54,6 +54,27 @@ missing realm; the learned case refused before the fix) and
 `device_bootstrap_check.mjs` (a silent server does not hold the first open). A
 real first join on Windows was not repeated by hand.
 
+## Editing or deleting your guest message in a DM
+
+The existing message menu and inline editor from MEL-811 apply to an accepted
+human guest's own message, including messages with an agent mention. The menu
+reuses the existing Slack-style Edit and Delete actions and their shared
+pending, confirm and recovery flows. Only the original signing guest device
+gets those actions while its captured participation is active. Copies use the
+original author and captured scopes, dropping scopes that have ended. File
+revisions require the exact recipient device to have been in the original
+fanout and use the existing stale-edit and kept-file checks.
+
+| Control or state | Focused evidence |
+| --- | --- |
+| Edit and Delete menu eligibility, edited text and deleted state | `TestGuestMessageControlsInADM` and `TestBrowserRoomReceiverEngine` check the author and both DM members through their message projections. |
+| Changed key or author, wider audience, ended guest, asserted replica | `TestRoomEditsInADM`, `TestGuestMessageControlsInADM` and the browser receiver fixture verify refusal. |
+| Text edit preserves files, stale file edit refused, explicit removal propagates | `TestGuestMessageControlsInADM`; browser fixture also sends an explicit file revision to the original recipient devices. |
+
+Synthetic native and browser-engine coverage only. Rendered menus, delayed
+and failing writes for this guest scenario, and Android on-device behavior
+remain to be qualified on the release candidate.
+
 ## Editing a message at every stage of sending, December 23, 2026
 
 Owner: "I should be able to edit message at ANY stage." Since December 16
