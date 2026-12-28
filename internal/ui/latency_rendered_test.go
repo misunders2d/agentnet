@@ -102,6 +102,24 @@ func TestUIResponsivenessRendered(t *testing.T) {
 		reportMu.Unlock()
 		w.WriteHeader(status)
 	})
+	// The last thing a page said about itself, for a run that never reports.
+	progress := map[string][]byte{}
+	mux.HandleFunc("POST /latency-progress", func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(io.LimitReader(r.Body, 64<<10))
+		reportMu.Lock()
+		progress[r.URL.Query().Get("run")] = b
+		reportMu.Unlock()
+		w.WriteHeader(204)
+	})
+	mux.HandleFunc("GET /latency-progress", func(w http.ResponseWriter, r *http.Request) {
+		reportMu.Lock()
+		b := progress[r.URL.Query().Get("run")]
+		reportMu.Unlock()
+		if b == nil {
+			b = []byte("the page never started")
+		}
+		w.Write(b)
+	})
 	mux.HandleFunc("GET /latency-result", func(w http.ResponseWriter, r *http.Request) {
 		reportMu.Lock()
 		b := reports[r.URL.Query().Get("run")]

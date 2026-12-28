@@ -3,7 +3,7 @@ on: {push: {branches: ['probe/repeat**']}}
 permissions: {contents: read}
 jobs:
   windows:
-    strategy: {fail-fast: false, matrix: {part: [1, 2]}}
+    strategy: {fail-fast: false, matrix: {part: [1, 2, 3]}}
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -20,14 +20,3 @@ jobs:
         run: desktop/build.sh ""
       - shell: bash
         run: bash probe/windows.sh
-  linux:
-    strategy: {fail-fast: false, matrix: {part: [1, 2, 3]}}
-    runs-on: ubuntu-22.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with: {go-version-file: go.mod}
-      - uses: actions/setup-node@v7
-        with: {node-version: '26', package-manager-cache: false}
-      - run: bash probe/linux.sh
