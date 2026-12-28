@@ -324,9 +324,8 @@ func TestGuestHistoryOfGroupLateDevice(t *testing.T) {
 
 // groupGuestWaiting is a group visit that took place while the guest's linked
 // phone was off: everything for the phone is queued and none of it is held
-// there. copies are its carriers, the guest's own post first (twice when
-// guestSettled synced beside the running device) and the signed invitation
-// apart, so a test decides what arrives before it.
+// there. copies are its carriers, the guest's own post first and the signed
+// invitation apart, so a test decides what arrives before it.
 func groupGuestWaiting(t *testing.T) (w *world, carol, guest, phone *Agent, conv, pid string, invite envelope.Envelope, copies []envelope.Envelope) {
 	t.Helper()
 	w, carol, guest, conv, _ = groupGuestWorld(t)
@@ -559,11 +558,6 @@ func TestGuestHistoryOfGroupRefusedByPreview(t *testing.T) {
 	}
 	own := refuse(copies[0])
 	for _, env := range append(slices.Clone(copies[1:]), invite) {
-		var item HistoryItem
-		if json.Unmarshal([]byte(open(env).Body), &item) == nil && item.Body == "the guest's own post" {
-			refuse(env)
-			continue
-		}
 		if err := phone.receivePage(tctx(t), []envelope.Envelope{env}); err != nil {
 			t.Fatal(err)
 		}

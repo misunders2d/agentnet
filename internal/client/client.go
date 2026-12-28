@@ -849,11 +849,14 @@ func (a *Agent) deliver(ctx context.Context, env envelope.Envelope, route *proto
 		return SendResult{ID: env.ID, State: state}, err
 	}
 	var storedHuman, storedRequired, storedSub, storedOrigin string
-	var replicationLive bool
-	if err := a.store.db.QueryRow(`SELECT coalesce(human,''),coalesce(required_cap,''),coalesce(sub,''),coalesce(origin,''),replication_live FROM outbox WHERE id=?`, env.ID).Scan(&storedHuman, &storedRequired, &storedSub, &storedOrigin, &replicationLive); err != nil {
+	var replicationLive, guestCopy bool
+	if err := a.store.db.QueryRow(`SELECT coalesce(human,''),coalesce(required_cap,''),coalesce(sub,''),coalesce(origin,''),replication_live,
+		EXISTS(SELECT 1 FROM guest_history_copies g WHERE g.carrier=outbox.id AND g.carrier<>'') FROM outbox WHERE id=?`, env.ID).Scan(&storedHuman, &storedRequired, &storedSub, &storedOrigin, &replicationLive, &guestCopy); err != nil {
 		return SendResult{}, err
 	}
-	if storedHuman != "" || storedRequired == protocol.CapHumanParticipation && storedSub == envelope.SubExcerpt {
+	// The end of a guest's visit is recorded before the check of what goes to
+	// them or to their linked devices, or after its handover, never between.
+	if guestCopy || storedHuman != "" || storedRequired == protocol.CapHumanParticipation && storedSub == envelope.SubExcerpt {
 		a.humanMu.RLock()
 		defer a.humanMu.RUnlock()
 	}

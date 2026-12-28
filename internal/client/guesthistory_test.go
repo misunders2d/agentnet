@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -243,7 +246,8 @@ func TestGuestHistoryKeepsTopicScope(t *testing.T) {
 // Dismissal while the linked device is away: a copy already queued for it
 // stops, what it had stays, it learns of the end, and nothing later comes.
 func TestGuestHistoryStopsAtDismissal(t *testing.T) {
-	w, guest, conv, _, _ := humanWorld(t)
+	w, guest, conv, _, _, stopGuest := humanWorldRun(t)
+	posts := guestPostsOf(t, guest, stopGuest)
 	phone, awaited, _ := linkPhone(t, guest, "phone")
 	if err := guest.DecideLink(tctx(t), pendingLink(t, guest).ID, true); err != nil {
 		t.Fatal(err)
@@ -260,14 +264,40 @@ func TestGuestHistoryStopsAtDismissal(t *testing.T) {
 	guestSettled(t, guest)
 	stop()
 
-	// A sealed copy still waiting here when the end is recorded.
+	// One copy handed over before the end, for the phone to fetch later.
+	guestPost(t, w.alice, conv, "sent before the end", ConvOutgoing{})
+	eventually(t, "guest holds the post", func() bool { return humanBodyCount(t, guest, conv, "sent before the end") == 1 })
+	guestSettled(t, guest)
+	sent := guestCarrier(t, guest, phone, conv, "sent before the end")
+	if got := outboxState(t, guest, sent); got != protocol.StateCustody {
+		t.Fatalf("a copy sent before the end is %q", got)
+	}
+	// A sealed copy still waiting here when the end is recorded: until then
+	// the guest device cannot reach the Hub with anything for the phone.
+	var over atomic.Bool
+	var mu sync.Mutex
+	late := map[string]bool{}
+	posts.set(func(env envelope.Envelope) error {
+		if env.To != phone.Address {
+			return nil
+		}
+		if !over.Load() {
+			return errors.New("no connection")
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		late[env.ID] = true
+		return nil
+	})
 	guestPost(t, w.alice, conv, "waiting at the end", ConvOutgoing{})
 	eventually(t, "guest holds the last post", func() bool { return humanBodyCount(t, guest, conv, "waiting at the end") == 1 })
-	guestSettled(t, guest)
+	eventually(t, "its copy", func() bool {
+		if _, _, err := guest.syncGuestHistory(tctx(t)); err != nil {
+			t.Fatal(err)
+		}
+		return guestOutbox(t, guest, `sub='history' AND state='queued'`) > 0
+	})
 	id := guestCarrier(t, guest, phone, conv, "waiting at the end")
-	if _, err := guest.store.db.Exec(`UPDATE outbox SET state='queued' WHERE id=?`, id); err != nil {
-		t.Fatal(err)
-	}
 	var raw string
 	if err := guest.store.db.QueryRow(`SELECT envelope FROM outbox WHERE id=?`, id).Scan(&raw); err != nil {
 		t.Fatal(err)
@@ -279,13 +309,44 @@ func TestGuestHistoryStopsAtDismissal(t *testing.T) {
 	if ok, err := guest.mayDeliver(env); err != nil || !ok {
 		t.Fatalf("a copy could not go before the end: %v %v", ok, err)
 	}
+	// Another look at the same time adds no second copy: this one would then
+	// go without a check of the visit.
+	scopes, err := guest.guestHistoryScopes(conv)
+	if err != nil || len(scopes) != 1 {
+		t.Fatalf("scopes: %v %v", scopes, err)
+	}
+	_, root, _, err := guest.store.conversation(conv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := guest.historySourceRows(guest.store.db, "conv=? AND dir='in' AND id=?", "conv,ms,id", 1, conv, guestRow(t, guest, conv, "waiting at the end").ID)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("source rows: %d %v", len(rows), err)
+	}
+	again, err := guest.prepareGuestHistory(tctx(t), phone.Self(), root, scopes[0], rows[0])
+	if err != nil || again == nil || again.copy == nil {
+		t.Fatalf("a second copy: %+v %v", again, err)
+	}
+	if err := guest.commitGuestHistory(phone.Self(), []guestHistoryCopy{*again}); err != nil {
+		t.Fatal(err)
+	}
+	if got := guestCarrier(t, guest, phone, conv, "waiting at the end"); got != id || guestOutbox(t, guest, `id=?`, again.copy.env.ID) != 0 {
+		t.Fatalf("a second copy replaced the first: %s, then %s", id, got)
+	}
 	if _, err := w.alice.DismissParticipation(tctx(t), pid); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "guest ended", func() bool { return pollState(t, guest, pid).State == PartDismissed })
+	over.Store(true)
+	if err := guest.FlushOutbox(tctx(t)); err != nil {
+		t.Fatal(err)
+	}
 	guest.mayDeliver(env) // the daemon may have decided it already
 	if got := outboxState(t, guest, id); got != stateNotDelivered {
 		t.Fatalf("a queued copy after the end is %q", got)
+	}
+	if got := outboxState(t, guest, sent); got != protocol.StateCustody {
+		t.Fatalf("a copy sent before the end is now %q", got)
 	}
 	guestPost(t, w.alice, conv, "after the end", ConvOutgoing{})
 
@@ -295,22 +356,28 @@ func TestGuestHistoryStopsAtDismissal(t *testing.T) {
 	if humanBodyCount(t, phone, conv, "before the end") != 1 {
 		t.Fatal("already granted history left with the end")
 	}
+	mu.Lock()
+	resent := late[id]
+	mu.Unlock()
+	if resent || humanBodyCount(t, phone, conv, "waiting at the end") != 0 {
+		t.Fatal("a copy that waited here at the end was sent")
+	}
 	if humanBodyCount(t, guest, conv, "after the end")+humanBodyCount(t, phone, conv, "after the end") != 0 {
 		t.Fatal("a post after the end was shared")
 	}
 
 	// A device linked only now is given nothing: that would be new access.
-	late, awaited, _ := linkPhone(t, guest, "tablet")
+	tablet, awaited, _ := linkPhone(t, guest, "tablet")
 	if err := guest.DecideLink(tctx(t), pendingLink(t, guest).ID, true); err != nil {
 		t.Fatal(err)
 	}
 	if out := <-awaited; out.err != nil {
 		t.Fatal(out.err)
 	}
-	runAgent(t, late)
-	humanTestCaps(t, late)
+	runAgent(t, tablet)
+	humanTestCaps(t, tablet)
 	guestSettled(t, guest)
-	if n := guestOutbox(t, guest, `recipient=? AND conv=?`, late.Address, conv); n != 0 {
+	if n := guestOutbox(t, guest, `recipient=? AND conv=?`, tablet.Address, conv); n != 0 {
 		t.Fatalf("%d copies for a device linked after the end", n)
 	}
 }
@@ -647,20 +714,12 @@ func TestGuestHistoryRefusedBeforeUpdate(t *testing.T) {
 	eventually(t, "guest holds it", func() bool { return humanBodyCount(t, guest, conv, "refused by the old build") == 1 })
 	guestSettled(t, guest)
 	id := guestCarrier(t, guest, phone, conv, "refused by the old build")
-	// guestSettled syncs beside the running device, so the same copy may be there twice.
-	for _, raw := range guestCarriers(t, guest, phone, conv) {
-		var env envelope.Envelope
-		if err := json.Unmarshal([]byte(raw), &env); err != nil {
-			t.Fatal(err)
-		}
-		if in, err := envelope.Open(env, phone.id, phone.Address, guest.Self()); err != nil {
-			t.Fatal(err)
-		} else if !strings.Contains(in.Body, "refused by the old build") {
-			continue
-		}
-		if err := phone.store.quarantine(env.ID, guest.Address, reasonInvalid, []byte(raw)); err != nil {
-			t.Fatal(err)
-		}
+	var raw string
+	if err := guest.store.db.QueryRow(`SELECT envelope FROM outbox WHERE id=?`, id).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := phone.store.quarantine(id, guest.Address, reasonInvalid, []byte(raw)); err != nil {
+		t.Fatal(err)
 	}
 	stop = runAgent(t, phone)
 	eventually(t, "the refusal at the guest device", func() bool { return guestOutbox(t, guest, `id=? AND state='quarantined'`, id) == 1 })
@@ -880,4 +939,110 @@ func TestGuestHistoryOneBrokenChat(t *testing.T) {
 		defer l.mu.Unlock()
 		return l.clean && guest.convWork.guestFailed
 	})
+}
+
+// guestPosts lets a test decide at the moment the guest device begins to send
+// a message. A stopped device gets it, and runs again.
+type guestPosts struct {
+	base   http.RoundTripper
+	before atomic.Pointer[func(envelope.Envelope) error]
+}
+
+func (g *guestPosts) RoundTrip(r *http.Request) (*http.Response, error) {
+	if before := g.before.Load(); before != nil && r.Method == "POST" && r.URL.Path == "/v1/messages" && r.GetBody != nil {
+		b, err := r.GetBody()
+		if err != nil {
+			return nil, err
+		}
+		var env envelope.Envelope
+		err = json.NewDecoder(b).Decode(&env)
+		b.Close()
+		if err != nil {
+			return nil, err
+		}
+		if err := (*before)(env); err != nil {
+			return nil, err
+		}
+	}
+	return g.base.RoundTrip(r)
+}
+
+func (g *guestPosts) set(before func(envelope.Envelope) error) { g.before.Store(&before) }
+
+func guestPostsOf(t *testing.T, guest *Agent, stop func()) *guestPosts {
+	t.Helper()
+	stop()
+	g := &guestPosts{base: guest.hub.http.Transport}
+	guest.hub.http.Transport = g
+	runAgent(t, guest)
+	return g
+}
+
+// The end of a visit is recorded either before a copy is checked, which then
+// stays here, or after it was handed over: never between its last check and
+// its sending. A copy handed over before the end stays that.
+func TestGuestHistoryHandoverAndDismissal(t *testing.T) {
+	for _, group := range []bool{false, true} {
+		t.Run(map[bool]string{false: "dm", true: "group"}[group], func(t *testing.T) {
+			var w *world
+			var host, guest, phone *Agent
+			var conv, pid string
+			var posts *guestPosts
+			if group {
+				var stop func()
+				w, host, guest, conv, stop = groupGuestWorld(t)
+				posts = guestPostsOf(t, guest, stop)
+				phone = groupGuestDevice(t, guest, "phone")
+				pid = groupGuestAccepted(t, w, host, guest, conv, nil, nil)
+			} else {
+				var stop func()
+				w, guest, conv, _, _, stop = humanWorldRun(t)
+				host = w.alice
+				posts = guestPostsOf(t, guest, stop)
+				phone = humanLinked(t, guest)
+				pid = guestAccepted(t, host, guest, conv, nil, nil)
+			}
+			guestPost(t, host, conv, "before the end", ConvOutgoing{})
+			eventually(t, "granted history on the linked device", func() bool { return humanBodyCount(t, phone, conv, "before the end") == 1 })
+			guestSettled(t, guest)
+
+			ended := func() bool { p, err := guest.Participation(pid); return err == nil && p.State == PartDismissed }
+			sending := make(chan string, 1)
+			posts.set(func(env envelope.Envelope) error {
+				if env.To != phone.Address {
+					return nil
+				}
+				in, err := envelope.Open(env, phone.id, phone.Address, guest.Self())
+				if err != nil || !strings.Contains(in.Body, "at the end") {
+					return nil
+				}
+				select {
+				case sending <- env.ID:
+				default:
+				}
+				for wait := time.Now().Add(1500 * time.Millisecond); time.Now().Before(wait); time.Sleep(10 * time.Millisecond) {
+					if ended() {
+						t.Error("a copy goes out after the end was recorded")
+						return nil
+					}
+				}
+				return nil
+			})
+			guestPost(t, host, conv, "at the end", ConvOutgoing{})
+			var id string
+			select {
+			case id = <-sending:
+			case <-time.After(10 * time.Second):
+				t.Fatal("no copy was sent")
+			}
+			if _, err := host.DismissParticipation(tctx(t), pid); err != nil {
+				t.Fatal(err)
+			}
+			eventually(t, "the end at the guest", ended)
+			eventually(t, "the copy sent before the end", func() bool {
+				s := outboxState(t, guest, id)
+				return s == protocol.StateCustody || s == protocol.StateDelivered
+			})
+		})
+	}
 }

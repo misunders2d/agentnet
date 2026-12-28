@@ -641,6 +641,15 @@ func (a *Agent) commitGuestHistory(dev identity.Public, page []guestHistoryCopy)
 	}
 	var copies []outCopy
 	for _, c := range page {
+		// A look that overlapped this one may have made the copy meanwhile. A
+		// second would replace it here, and the first go unchecked.
+		var have bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM guest_history_copies g JOIN outbox o ON o.id=g.carrier WHERE g.recipient_fp=? AND g.conv=? AND g.source_dir=? AND g.source_id=? AND o.state IN `+guestHistorySourceState+`)`,
+			dev.Fingerprint(), c.source.conv, c.source.dir, c.source.in.ID).Scan(&have); err != nil {
+			return err
+		} else if have {
+			continue
+		}
 		carrier := ""
 		if c.copy != nil {
 			if ok, err := a.guestHistoryCurrent(tx, c.source.conv, c.pid, c.source.dir, c.source.in.ID, c.hash); err != nil {
