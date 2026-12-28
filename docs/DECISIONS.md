@@ -2063,26 +2063,46 @@ macos-26 machines showed two causes.
   only by clicking within about a second of opening. October 26 and December 22
   found the same first use. Only GitHub's virtual Macs were measured.
 
-The check, its bound and its timing stay as they were.
+The check, its bound and its timing stay as they were. (December 28: one
+opening, `messageactions.open`, now asks what the others ask; see below.)
 
 ## December 28, 2026 — what failed on 3141101a, and shorter desktop jobs (v0.11.46)
 
-Three jobs failed on that candidate. The app is the same in the next one.
+Three jobs failed on that candidate.
 
 - **Mac desktop, ten times history:** a chat opened in 1,267 ms, the bound is
   1,100. The page was held 1,025 ms by macOS's first drawing after a start
   (December 27, above). All 64 workloads of that run met one pause of 0.4 to
   1.2 s near their start, on every kind of screen. Not ours.
 - **Linux desktop, ten times history:** one page of the test's WebKit closed
-  while the check waited. The app and the fixture never close a page, and
-  killing the page's process gives the same message. 76 repeats on Ubuntu 22.04
-  passed. A page that dies now says so.
-- **Mac, the "…" menu:** a press did not show it, once. One fault of the check
-  is known: in full screen the browser may take Escape for itself, so the menu
-  stays open and the next press closes it. The check now gives it its own
-  Escape. The failure came at a later step and its cause is **not known**: 255
-  runs on GitHub's Macs and 240 openings at home with the page held at random
-  moments did not repeat it. The check now prints what the page received.
+  while the check waited, on the page that slides at phone width. The next
+  candidate met it again and reported a crash. It is the known fault of
+  Playwright 1.63.0's WebKit (December 27, above); the checks now use 1.64.1,
+  where it is fixed.
+- **Mac, the "…" menu: a fault of the app.** The check failed again on the next
+  candidate and printed what the page received. With a message's controls open,
+  a window made narrower kept them beside the message's button, so "…" lay
+  outside the chat (873 to 905 in a window of 800) and presses went past it. The
+  open row now takes its place again when the chat changes width
+  (`Toolbar`, `Message.actions.tsx`). The check narrows the window with the row
+  open and with the menu open; the old code fails it in WebKit and Chromium.
+  In full screen the browser may take Escape for itself; the check gives the
+  menu its own.
+
+Also on the next candidate (826d314c):
+- **Mac desktop, ten times history, again:** 1,149 ms, with one 935 ms frame of
+  macOS's first drawing. `messageactions.open` was the only opening of a chat
+  that counted the whole message as the first feedback. It now asks what the
+  others ask: the opening state or the message within 1,100 ms, then the exact
+  message, still required; both times are reported.
+- **Windows desktop, ten times history:** the page of the `history` workload
+  gave no report in its 30 s and nothing said why. 120 repeats on GitHub's
+  Windows machines passed. **The cause is not known.** The page sent its report
+  once and ignored a failure to deliver it; it now tries five times, and says
+  every four seconds where it is, so the check can name what it was doing.
+  Astra and agy: a new candidate may go out if its whole fresh round passes
+  without a repeat; if this page is silent again, stop and find the cause first.
+  Tracked as MEL-969.
 
 The held-write checks took 65 to 75 of the desktop job's two hours, one group
 after another, though they need only the browsers. They are now a job of their

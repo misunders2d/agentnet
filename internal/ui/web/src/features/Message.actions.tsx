@@ -88,14 +88,28 @@ export function Toolbar({ m, ctx, can, acts, left, menuOpen, onMenuOpen, title, 
   // The words selected as "…" was pressed (the press may clear them), or as a key opened it.
   const pressed = useRef<ReplyQuote | null>(null);
   const [quote, setQuote] = useState<ReplyQuote | null>(null);
+  const pane = () => bar.current?.closest("[role=log]")?.parentElement || document.documentElement;
+  const place = () => {
+    const el = bar.current;
+    if (!el) return;
+    const at = el.getBoundingClientRect(), room = pane().getBoundingClientRect(), row = at.height * 6.5 + 8; // from the button's far edge: an open row makes the bar wider
+    const fits = left ? at.right - row >= room.left : at.left + row <= room.right;
+    setSide(fits ? "" : at.bottom + at.height + 8 <= room.bottom ? "below" : "above");
+  };
   const show = () => {
-    const el = bar.current, chat = el?.closest("[role=log]")?.parentElement;
-    if (!el || open || !can.react) return;
-    const at = el.getBoundingClientRect(), pane = chat?.getBoundingClientRect(), row = at.height * 5.5 + 8;
-    const fits = !pane || (left ? at.left - row >= pane.left : at.right + row <= pane.right);
-    setSide(fits ? "" : at.bottom + at.height + 8 <= pane.bottom ? "below" : "above");
+    if (!bar.current || open || !can.react) return;
+    place();
     setOpen(true);
   };
+  // An open row keeps its place in the chat when the chat gets narrower (a
+  // smaller window, an opened side panel): beside the button it would leave it.
+  const shown = open || menuOpen;
+  useEffect(() => {
+    if (!shown) return;
+    const sized = new ResizeObserver(place);
+    sized.observe(pane());
+    return () => sized.disconnect();
+  }, [shown, left]);
   const hide = () => { if (bar.current && !toolsHeld(bar.current)) setOpen(false); };
   // Its menu or window has closed: with the mouse elsewhere the row goes as well.
   const closed = (open: boolean) => { if (!open && !bar.current?.matches(":hover")) hide(); };
@@ -143,9 +157,9 @@ export function Toolbar({ m, ctx, can, acts, left, menuOpen, onMenuOpen, title, 
         <div className={pill}>
           {can.react ? <ReactPopover m={m} ctx={ctx} wide all onDone={() => setOpen(false)} onClosed={closed}
             trigger={<button type="button" aria-label="React" title="All emoji" className={btn}><IconMoodSmile size={18} /></button>} /> : more}
-          {!side && row}
+          {/* One element wherever it is placed, so that an open menu stays open as it moves. */}
+          {row && <div className={"rounded-[inherit] " + (!side ? "contents" : "absolute " + (side === "above" ? "bottom-full pb-1.5 " : "top-full pt-1.5 ") + (left ? "left-0" : "right-0"))}><div className={side ? pill : "contents rounded-[inherit]"}>{row}</div></div>}
         </div>
-        {side && row && <div className={"absolute rounded-[inherit] " + (side === "above" ? "bottom-full pb-1.5 " : "top-full pt-1.5 ") + (left ? "left-0" : "right-0")}><div className={pill}>{row}</div></div>}
       </div>
     </div>
   );

@@ -111,7 +111,7 @@ jobs:
           if [[ "$AGENTNET_NATIVE_PROFILE" == 1 && "$RUNNER_OS" == macOS ]]; then
             export AGENTNET_NATIVE_PROFILE_DIR="$evidence/native-profile"
           fi
-          npm install --prefix "$RUNNER_TEMP/agentnet-browsers" --ignore-scripts --no-audit --no-fund playwright@1.63.0
+          npm install --prefix "$RUNNER_TEMP/agentnet-browsers" --ignore-scripts --no-audit --no-fund playwright@1.64.1
           tooling="$RUNNER_TEMP/agentnet-browsers/node_modules"
           if [[ "$RUNNER_OS" == Linux ]]; then
             "$tooling/.bin/playwright" install --with-deps chromium firefox webkit
@@ -240,7 +240,7 @@ jobs:
           set -euo pipefail
           evidence="$RUNNER_TEMP/agentnet-interactions"
           mkdir -p "$evidence"
-          npm install --prefix "$RUNNER_TEMP/agentnet-browsers" --ignore-scripts --no-audit --no-fund playwright@1.63.0
+          npm install --prefix "$RUNNER_TEMP/agentnet-browsers" --ignore-scripts --no-audit --no-fund playwright@1.64.1
           tooling="$RUNNER_TEMP/agentnet-browsers/node_modules"
           # The disposable Windows Server runner needs Playwright's media pack.
           deps=--with-deps; [[ "$RUNNER_OS" != macOS ]] || deps= # macOS has bash 3.2: no empty lists

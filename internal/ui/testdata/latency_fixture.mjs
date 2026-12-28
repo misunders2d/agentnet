@@ -1446,7 +1446,8 @@ try {
   const count=n=>bar()?.querySelector('[aria-live]')?.textContent===n+' messages selected';
   const sheet=()=>[...scope().querySelectorAll('[role="dialog"]')].find(d=>shown(d)&&['Destination group','Who can receive this history'].some(t=>d.textContent.includes(t)));
   const inSheet=name=>[...(sheet()?.querySelectorAll('button')||[])].find(b=>label(b)===name&&shown(b));
-  await measure('messageactions.open',()=>initialChat().click(),()=>onScreen(bubble(newer)),'exact source message visible');
+  const sourceShown=()=>onScreen(bubble(newer)),opening=()=>[...root.querySelectorAll('section[aria-busy="true"]')].some(s=>s.getAttribute('aria-label')==='Opening '+peer.label&&onScreen(s));
+  await measure('messageactions.open',()=>initialChat().click(),()=>opening()||sourceShown(),'exact selected conversation loading state or exact source message visible',sourceShown);
   const startSelection=async key=>{
    bubble(newer).dispatchEvent(new PointerEvent('pointerover',{bubbles:true,pointerType:'mouse'}));
    const more=()=>row(newer).querySelector('button:is([aria-label="More actions"],[aria-label="Message actions"])');
@@ -3460,6 +3461,12 @@ try {
 }
 
 window.latencyReport=null;
+// A native page that never answers leaves nothing else to read: say every few
+// seconds where it is, and whether the system still draws it.
+const runName=encodeURIComponent(new URL(location.href).searchParams.get('run')||'');
+let drawnAt=0;
+const tell=()=>{if(!window.__agentnetLatencyInput)fetch('/latency-progress?run='+runName,{method:'POST',body:JSON.stringify({atMs:Math.round(performance.now()),lastFrameMs:Math.round(drawnAt),visible:document.visibilityState,focused:document.hasFocus(),action:window.latencyProgress?.active,done:window.latencyProgress?.reports?.actions?.length})}).catch(()=>{});requestAnimationFrame(now=>drawnAt=now);};
+tell();const telling=setInterval(tell,4000);
 const selectedSuite=window.__agentnetLatencySuite||new URL(location.href).searchParams.get('suite')||'history';
 const vectors=selectedSuite==='topics'?['','direct','personal','bulk']:selectedSuite==='compose'?['','schedule']:selectedSuite==='outbox'?['','reminder']:[''];
 const completed=[];
@@ -3472,4 +3479,5 @@ for(const vector of vectors){
 const actions=completed.flatMap(r=>r.actions),percentile=(values,p)=>{const a=[...values].sort((x,y)=>x-y);return a.length?a[Math.min(a.length-1,Math.ceil(a.length*p)-1)]:null;},families={};
 for(const name of new Set(actions.map(a=>a.id.split('.')[0]))){const a=actions.filter(a=>a.id.split('.')[0]===name&&a.stateVerified),values=a.map(a=>a.feedbackMs);families[name]={samples:a.length,p50:percentile(values,.5),p95:percentile(values,.95),max:values.length?Math.max(...values):null};}
 window.latencyReport={...completed[0],ok:completed.every(r=>r.ok),error:completed.filter(r=>!r.ok).map(r=>(r.portableVector||'baseline')+': '+r.error).join('\n')||undefined,actions,families,apiCalls:completed.flatMap(r=>r.apiCalls),seenControls:[...new Set(completed.flatMap(r=>r.seenControls))],pageErrors:completed.flatMap(r=>r.pageErrors),feedbackFailures:completed.flatMap(r=>r.feedbackFailures),routineOver200ms:completed.flatMap(r=>r.routineOver200ms||[]),smooth:completed.every(r=>r.smooth),variants:completed.map(({actions,apiCalls,...r})=>r),suiteVectors:vectors.map(v=>v||'baseline'),wholeWorkloadMs:performance.now()-fixtureStarted};
-if(!window.__agentnetLatencyInput)fetch('/latency-report?run='+encodeURIComponent(new URL(location.href).searchParams.get('run')||''),{method:'POST',body:JSON.stringify(window.latencyReport)}).catch(()=>{});
+clearInterval(telling);
+if(!window.__agentnetLatencyInput)for(let tries=0;tries<5;tries++){try{if((await fetch('/latency-report?run='+runName,{method:'POST',body:JSON.stringify(window.latencyReport)})).ok)break;}catch{}await new Promise(done=>setTimeout(done,300));}

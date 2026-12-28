@@ -135,7 +135,12 @@ try:
                     break
             time.sleep(.1)
         if report is None:
-            raise RuntimeError('Native fixture timeout: '+(root/'shell.log').read_text(errors='replace')[-3000:])
+            try:
+                with opener.open(result_url.replace('/latency-result', '/latency-progress'), timeout=2) as response:
+                    last = response.read().decode(errors='replace')
+            except OSError as error:
+                last = 'no answer: ' + str(error)
+            raise RuntimeError('Native fixture timeout; the page last said: '+last+'; the shell: '+(root/'shell.log').read_text(errors='replace')[-3000:])
         print(json.dumps({'engine': {'Linux':'Tauri WebKitGTK','Darwin':'Tauri WKWebView','Windows':'Tauri WebView2'}[system],
                           'nativeOS': system, 'machine': platform.machine(), 'profiled': bool(profile_dir), 'diagnostic': bool(profile_dir or paint_diagnostic), **report}))
         if not report.get('ok'):

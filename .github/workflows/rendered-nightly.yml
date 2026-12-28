@@ -33,7 +33,7 @@ jobs:
         run: |
           command -v ffmpeg >/dev/null || { sudo apt-get update && sudo apt-get install -y ffmpeg; } # TestMediaSenderRendered
           tooling="$RUNNER_TEMP/agentnet-interaction-regressions"
-          npm install --prefix "$tooling" --ignore-scripts --no-audit --no-fund playwright@1.63.0
+          npm install --prefix "$tooling" --ignore-scripts --no-audit --no-fund playwright@1.64.1
           "$tooling/node_modules/.bin/playwright" install --with-deps chromium firefox webkit
           export AGENTNET_PLAYWRIGHT="$tooling/node_modules/playwright"
           export AGENTNET_CHROMIUM="$(node -p 'require(process.env.AGENTNET_PLAYWRIGHT).chromium.executablePath()')"
