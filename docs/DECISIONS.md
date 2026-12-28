@@ -3,7 +3,7 @@
 ## 2026-12-28 — a guest's chat is on all of that person's devices
 
 Status: built (`internal/client/guesthistory.go`, `guestgroup.go`). In force from
-the release that ships it; the code names v0.11.46 as the first that reads it.
+the release that ships it; the code names v0.11.47 as the first that reads it.
 
 Owner: "one person - one chat history!!" A chat someone joined as a guest on
 their laptop was missing on their phone, because an invitation is accepted by one
@@ -36,13 +36,21 @@ which chats may use it, and the check that decides it.
   queued copies, later posts and file bytes. What was shared before stays, as on
   the guest device itself. A file belongs to the visit its message was shared
   in: a later visit to the same chat does not open it.
+- **Copies come in any order.** A device that was off gets them as they arrive.
+  What names the sending device as the guest waits for the signed invitation;
+  nothing is refused for good before it.
 - **Invited back, a guest again everywhere.** Records of a new visit wait for its
   invitation and acceptance, whatever order they come in.
 - **Older programs get nothing until they update.** They would show each copy to
   their person as unreadable. The Hub's member list names the version; it only
-  says what a program can read, never what it may. Test builds of v0.11.46 made
-  before this change carry the same version and refuse the copies; the update
-  looks once more at those refusals (`guesthistoryrecovery.go`), at no other.
+  says what a program can read, never what it may. The first is v0.11.47: the
+  v0.11.46 preview refused a group guest's own post for good when it came before
+  the invitation, so it waits like any older program and updates by itself.
+- **What was refused is repaired once, on the device that refused it**
+  (`guesthistoryrecovery.go`): history copies refused by builds that knew no
+  guest history, and, where v0.11.46 had already looked at those, the group turns
+  it refused too early. They go back to the ordinary checks. No other refusal is
+  touched, and a notice its person dismissed stays dismissed.
 
 Known limits: the browser gets no copies, since it signs no continuation
 capability. A file not opened before the visit ended cannot be fetched on the

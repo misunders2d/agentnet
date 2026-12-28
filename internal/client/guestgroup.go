@@ -87,6 +87,15 @@ func guestGroupInvite(q dbq, in envelope.Inner, fromFP string, host identity.Pub
 	return err == nil && inv.Hash() == ev.Hash()
 }
 
+// guestTurnOf reports whether item's own captured audience names host as a
+// person guest of conv: then it is guest history, never a member's. It says
+// only which checks apply; every one of them is still to come.
+func guestTurnOf(conv string, item HistoryItem, host identity.Public) bool {
+	return item.Human != nil && item.Human.Validate(conv) == nil && slices.ContainsFunc(item.Human.Proof, func(ev protocol.ParticipationEvent) bool {
+		return ev.Type == protocol.EventScope && ev.Role == protocol.RoleHuman && ev.Host != nil && ev.Host.Address == host.Address && ev.Host.Fingerprint == host.Fingerprint()
+	})
+}
+
 // groupVisitorReader is the invited device a visitor's group carrier is for:
 // this one, or the own guest device that sends it on.
 func (a *Agent) groupVisitorReader(root protocol.ConvRoot, pid string, sender identity.Public) identity.Public {
@@ -190,7 +199,13 @@ func (a *Agent) admitGroupGuestHistory(ctx context.Context, env envelope.Envelop
 	}
 	if !guest {
 		var item HistoryItem
-		if json.Unmarshal([]byte(in.Body), &item) != nil || item.Sub != envelope.SubEvent {
+		if json.Unmarshal([]byte(in.Body), &item) != nil {
+			return false, nil
+		}
+		if guestTurnOf(in.Conv, item, sender) { // copies come in any order: nothing is decided before the invitation
+			return true, hold(reasonProof, "guest history waits for its signed invitation")
+		}
+		if item.Sub != envelope.SubEvent {
 			return false, nil
 		}
 		ev, err := protocol.ParseParticipationEvent([]byte(item.Body))
