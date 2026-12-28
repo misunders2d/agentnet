@@ -9,7 +9,9 @@ const results = {}, limit = {};
 // WebKit refuses more than 100 history state changes in 10 s (History.cpp,
 // stateObjectTimeSpan/perStateObjectTimeSpanLimit), and the page stamps each followed
 // link. Past WebKit's 100-entry cap the links therefore come at a person's pace.
-const pace = i => engine === 'webkit' && i === 90 ? new Promise(r => setTimeout(r, 10500)) : undefined;
+// Firefox 157 drops changes after 200 in 10 s ("Too many attempts to navigate or
+// modify history"; 155 took 450): the link and its stamp are two.
+const pace = i => engine !== 'chromium' && i === 90 ? new Promise(r => setTimeout(r, 10500)) : undefined;
 const run = async (name, fn) => {
   try { await fn(); results[name] = 'PASS'; } catch (e) { results[name] = 'FAIL: ' + String(e.message).split('\n')[0].slice(0, 160); }
 };

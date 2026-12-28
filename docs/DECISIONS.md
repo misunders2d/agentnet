@@ -2104,6 +2104,13 @@ Also on the next candidate (826d314c):
   without a repeat; if this page is silent again, stop and find the cause first.
   Tracked as MEL-969.
 
+On e41190b8 one check failed, the browser Back limits in Firefox. Playwright
+1.64.1 brings Firefox 157, which drops address changes after 200 in ten seconds;
+Firefox 155 took 450, both measured on a page without AgentNet. The check follows
+110 links, each with its stamp, at once. It already pauses for WebKit's limit of
+the same kind and now does for Firefox. It had not been run in Firefox at home:
+a change of the test browsers needs every engine variant of `native-rendered`.
+
 The held-write checks took 65 to 75 of the desktop job's two hours, one group
 after another, though they need only the browsers. They are now a job of their
 own (`desktop / held`), in three parts per system beside the app's. Every
