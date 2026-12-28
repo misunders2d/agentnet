@@ -28,9 +28,48 @@ const server=http.createServer((req,res)=>{if(req.url==='/entry.mjs'){res.setHea
   const original=await page.locator('[data-pane="first"]').elementHandle();
   await original.evaluate(el=>{el.style.height='360px';el.style.overflow='auto';el.scrollTop=1756;});
   assert.equal(await original.evaluate(el=>el.scrollTop),1756);
-  const started=Date.now();await page.getByRole('button',{name:'Switch pane'}).click();
-  await page.waitForFunction(()=>{const old=document.querySelector('[data-swap-side="leaving"]'),now=document.querySelector('[data-swap-side="current"] h1');if(!old||!now)return false;const rect=now.getBoundingClientRect(),style=getComputedStyle(old);return now.textContent==='Pane second'&&rect.left<innerWidth&&rect.right>0&&rect.top<innerHeight&&rect.bottom>0&&(style.visibility==='hidden'||style.display==='none'||style.opacity==='0');},null,{polling:10,timeout:500});
-  assert(Date.now()-started<500,'new navigation must be visible while animation and cleanup wait');assert.equal(await page.locator('[data-swap-side="leaving"]').count(),1,'cleanup timer must still be held');
+  const switchPane=page.getByRole('button',{name:'Switch pane'});
+  await switchPane.evaluate(button=>{
+   // Start at browser input and sample across a paint opportunity. Neither
+   // Playwright actionability checks nor its result transport are UI latency.
+   let started;
+   button.addEventListener('pointerdown',event=>{
+    if(!event.isTrusted)return;
+    const now=performance.now(),stamp=event.timeStamp;
+    started=stamp>0&&stamp<=now?stamp:now;
+   },{capture:true,once:true});
+   button.addEventListener('click',event=>{
+    if(!event.isTrusted||started===undefined)return;
+    let visibleLastFrame=false;
+    function sample(){
+     const old=document.querySelector('[data-swap-side="leaving"]');
+     const now=document.querySelector('[data-swap-side="current"] h1');
+     let visible=false;
+     if(old&&now&&now.textContent==='Pane second'){
+      const rect=now.getBoundingClientRect(),style=getComputedStyle(old);
+      visible=now.checkVisibility({opacityProperty:true,visibilityProperty:true,contentVisibilityAuto:true})
+       &&rect.left<innerWidth&&rect.right>0&&rect.top<innerHeight&&rect.bottom>0
+       &&(style.visibility==='hidden'||style.display==='none'||style.opacity==='0');
+     }
+     const elapsed=performance.now()-started;
+     if((visible&&visibleLastFrame)||elapsed>=500){
+      window.pausedNavigation={elapsed,visible:visible&&visibleLastFrame};
+      return;
+     }
+     visibleLastFrame=visible;
+     requestAnimationFrame(sample);
+    }
+    requestAnimationFrame(sample);
+   },{capture:true,once:true});
+  });
+  const started=performance.now();
+  await switchPane.click();
+  const clickRoundTripMs=performance.now()-started;
+  const result=await page.waitForFunction(()=>window.pausedNavigation,null,{polling:10,timeout:500});
+  const navigation=await result.jsonValue();
+  console.log(JSON.stringify({width,reducedMotion,clickRoundTripMs,pausedNavigation:navigation}));
+  assert(navigation.visible&&navigation.elapsed<500,'new navigation must be visible while animation and cleanup wait');
+  assert.equal(await page.locator('[data-swap-side="leaving"]').count(),1,'cleanup timer must still be held');
   assert(await original.evaluate(el=>{
    const side=el.closest('[data-swap-side="leaving"]'),s=getComputedStyle(side);
    return side.inert&&(s.display==='none'||(s.contentVisibility==='hidden'&&s.opacity==='0'));
