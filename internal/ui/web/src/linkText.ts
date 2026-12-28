@@ -22,27 +22,29 @@ function underline(this: TokenizerThis, source: string): Tokens.Generic | undefi
 // Canonical portable navigation anchors; the host still validates local access.
 export const portableLink = (value: string): boolean => /^agentnet:\/\/open#realm=[0-9a-f]{32}&(?:conv=[0-9a-f]{64}&topic=(?:main|[0-9a-f]{32})|thread=[0-9a-f]{32})$/.test(value);
 
-const portableStart = /(?:^|[\s(\[])agentnet:\/\/open#/;
-const portableBoundary = /[\s(\[]$/;
+const portableStart = "agentnet://open#";
+const portableBoundary = /(?:[(\["'“‘—]|(?:\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Regional_Indicator})\uFE0F?)$/u;
 
 function barePortable(this: TokenizerThis, source: string, tokens: Token[]): Tokens.Link | undefined {
-  if (this.lexer.state.inLink || this.lexer.state.inRawBlock || !source.startsWith("agentnet://open#")) return;
+  if (this.lexer.state.inLink || this.lexer.state.inRawBlock || !source.startsWith(portableStart)) return;
   const previous = tokens.at(-1);
-  if (previous && !portableBoundary.test(previous.raw)) return;
+  if (previous) {
+    const prefix = /\S*$/.exec(previous.raw)![0];
+    // Recognize the prose label "Link:" without treating arbitrary schemes
+    // or punctuation inside a URL or path as the start of a new link.
+    if (prefix && !/^link:$/i.test(prefix) && (!portableBoundary.test(prefix) || /[/:\\]/.test(prefix))) return;
+  }
 
   // Validate the whole word after removing closing prose punctuation. Never
   // link a valid prefix of a URL with extra parameters, a path or a fragment.
   const word = /^\S+/.exec(source)![0];
-  const href = word.replace(/[.,!?;:)\]]+$/, "");
+  const href = word.replace(/[.,!?;:)\]"'”’…]+$/, "");
   if (portableLink(href)) return {type: "link", raw: href, href, text: href, tokens: [{type: "text", raw: href, text: href}]};
 }
 
 const markdownOptions = { gfm: true, breaks: true };
 const portableExtensions: Extensions = {
-  renderers: {}, childTokens: {}, inline: [barePortable], startInline: [source => {
-    const match = portableStart.exec(source);
-    return match ? match.index + match[0].indexOf("agentnet:") : -1;
-  }],
+  renderers: {}, childTokens: {}, inline: [barePortable], startInline: [source => source.indexOf(portableStart)],
 };
 const underlineExtensions: Extensions = {
   ...portableExtensions,
