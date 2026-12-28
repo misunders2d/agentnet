@@ -198,9 +198,10 @@ are unchanged.
   `reconnect_rows` setting.
 - `TestUIResponsivenessRendered` runs its held-write pass (every write held
   1100 ms, suites `actions,outbox,permissions,storage`) after the normal pass unless
-  `AGENTNET_LATENCY_HELD` says otherwise. desktop.yml runs the normal pass per
-  workload group with `separate`, then runs the default held pass plus the
-  remaining workloads with `only` and `AGENTNET_LATENCY_WRITE_SUITES`.
+  `AGENTNET_LATENCY_HELD` says otherwise. In desktop.yml the `app` job runs the
+  normal pass per workload group with `separate`; the `held` job runs the
+  default held pass plus the remaining workloads with `only` and
+  `AGENTNET_LATENCY_WRITE_SUITES`, in three parts side by side per OS.
   It uses the daemon UI fixture for local agents and permissions. Focused runs
   retain the default held group and exercise the requested suites. Each OS and
   paint mode requires every group's

@@ -183,36 +183,6 @@ jobs:
               export AGENTNET_LATENCY_VIEWPORTS=1440x960,390x844
               if ! AGENTNET_LATENCY_HELD=separate go test ./internal/ui -run '^TestUIResponsivenessRendered$' -count=1 -timeout 600s -v 2>&1 | tee "$evidence/browser-$mode-$suites.log"; then failed=1; fi
             done
-            # Keep the original held pass on every invocation. Split additional
-            # workloads at their existing deadline. Browser devices offer no
-            # local agents or native grants, so also exercise the daemon UI.
-            held_groups=(actions,outbox,permissions,storage)
-            if [[ -z "$REQUESTED_INTERACTION_SUITES" ]]; then
-              held_groups+=(history,navigation,settings,unread topics groups,compose media review,profile teams workspaces agents,permissions chatmenu,messageactions,requestdetails scheduleedit,topicdetails,soundchoices requestcards,transferdetails invitechoices,workspacechoices messagechoices,linkchoices,deliverychoices,roomchoices,nativechoices contactchoices,teamchoices,profilechoices threadchoices,identitychoices,htmlchoices decisionchoices,inlinechoices,cardchoices soundchoices connectchoices,recoverychoices,reminderchoices formatchoices,picturechoices guestchoices,reportchoices,filechoices systemchoices,searchchoices,adminchoices agentpathchoices,sharechoices,transferchoices,headers gallerychoices,editchoices,notifychoices agentmore,settinglinks requestlinks,saverecovery topicmore,guestupdate)
-            else
-              for suites in "${groups[@]}"; do
-                case "$suites" in
-                  actions|outbox|storage) ;;
-                  *) held_groups+=("$suites") ;;
-                esac
-              done
-            fi
-            for suites in "${held_groups[@]}"; do
-              platform=browser
-              case "$suites" in agents|permissions|agents,permissions|threadchoices|threadchoices,*|agentmore|agentmore,*|settinglinks) platform=daemon ;; esac
-              held_log="$evidence/$platform-$mode-held-$suites.log"
-              if ! AGENTNET_LATENCY_HELD=only AGENTNET_LATENCY_HOST_PLATFORM="$platform" \
-                AGENTNET_LATENCY_WRITE_SUITES="$suites" AGENTNET_LATENCY_LOG_SLOW=1 LATENCY_EVIDENCE="${held_log%.log}.png" \
-                go test ./internal/ui -run '^TestUIResponsivenessRendered$' -count=1 -timeout 600s -v >"$held_log" 2>&1; then
-                tail -c 2000 "$held_log"
-                failed=1
-              fi
-              # A skip or "no tests to run" also exits 0.
-              if ! grep -- '--- PASS: TestUIResponsivenessRendered/held-writes ' "$held_log"; then
-                echo "Held writes failed for $platform $mode $suites" >&2
-                failed=1
-              fi
-            done
           done
           exit "$failed"
       - name: retain interaction timings and screenshots
@@ -236,3 +206,98 @@ jobs:
         timeout-minutes: 5
         shell: pwsh
         run: scripts/test-windows-login-window.ps1 -Shell desktop/src-tauri/target/release/agentnet-app.exe
+  # The same checks with every write held 1,100 ms. They need the browsers, not
+  # the built app, and take twice as long as the rest: a job of their own, in
+  # parts side by side. Every group runs in exactly one part.
+  held:
+    if: inputs.interaction_qualification
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.os || '["ubuntu-22.04","windows-latest","macos-latest"]') }}
+        part: [0, 1, 2]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          package-manager-cache: false
+      - name: held writes in the browsers
+        shell: bash
+        env:
+          PART: ${{ matrix.part }}
+          PARTS: '3' # as many as matrix.part has
+          AGENTNET_LATENCY_HISTORY_SCALE: ${{ inputs.tenfold_history && '10' || '1' }}
+          AGENTNET_PAINT_DIAGNOSTIC: ${{ inputs.paint_diagnostic && '1' || '' }}
+          REQUESTED_INTERACTION_SUITES: ${{ inputs.interaction_suites }}
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/agentnet-interactions"
+          mkdir -p "$evidence"
+          npm install --prefix "$RUNNER_TEMP/agentnet-browsers" --ignore-scripts --no-audit --no-fund playwright@1.63.0
+          tooling="$RUNNER_TEMP/agentnet-browsers/node_modules"
+          # The disposable Windows Server runner needs Playwright's media pack.
+          deps=(); [[ "$RUNNER_OS" == macOS ]] || deps=(--with-deps)
+          "$tooling/.bin/playwright" install "${deps[@]}" chromium firefox webkit
+          # Headless Firefox and WebKitGTK need an audio output even for silence.
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            sudo apt-get install -y pulseaudio pulseaudio-utils
+            pulseaudio --check || pulseaudio --start --exit-idle-time=-1
+          fi
+          export AGENTNET_PLAYWRIGHT="$tooling/playwright"
+          export AGENTNET_LATENCY_ENGINES=chromium,firefox,webkit
+          export AGENTNET_LATENCY_VIEWPORTS=1440x960,390x844
+          failed=0
+          modes=(qualification)
+          [[ "$AGENTNET_PAINT_DIAGNOSTIC" != 1 ]] || modes=(baseline no-shadow no-radius no-filter no-scrim)
+          for mode in "${modes[@]}"; do
+            unset AGENTNET_LATENCY_PAINT_DIAGNOSTIC
+            if [[ "$mode" != qualification ]]; then export AGENTNET_LATENCY_PAINT_DIAGNOSTIC="$mode"; fi
+            # Keep the original held pass on every invocation. Split additional
+            # workloads at their existing deadline. Browser devices offer no
+            # local agents or native grants, so also exercise the daemon UI.
+            held_groups=(actions,outbox,permissions,storage)
+            if [[ -z "$REQUESTED_INTERACTION_SUITES" ]]; then
+              held_groups+=(history,navigation,settings,unread topics groups,compose media review,profile teams workspaces agents,permissions chatmenu,messageactions,requestdetails scheduleedit,topicdetails,soundchoices requestcards,transferdetails invitechoices,workspacechoices messagechoices,linkchoices,deliverychoices,roomchoices,nativechoices contactchoices,teamchoices,profilechoices threadchoices,identitychoices,htmlchoices decisionchoices,inlinechoices,cardchoices soundchoices connectchoices,recoverychoices,reminderchoices formatchoices,picturechoices guestchoices,reportchoices,filechoices systemchoices,searchchoices,adminchoices agentpathchoices,sharechoices,transferchoices,headers gallerychoices,editchoices,notifychoices agentmore,settinglinks requestlinks,saverecovery topicmore,guestupdate)
+            else
+              IFS=, read -r -a groups <<< "$REQUESTED_INTERACTION_SUITES"
+              for suites in "${groups[@]}"; do
+                case "$suites" in
+                  actions|outbox|storage) ;;
+                  *) held_groups+=("$suites") ;;
+                esac
+              done
+            fi
+            for i in "${!held_groups[@]}"; do
+              (( i % PARTS == PART )) || continue
+              suites="${held_groups[i]}"
+              platform=browser
+              case "$suites" in agents|permissions|agents,permissions|threadchoices|threadchoices,*|agentmore|agentmore,*|settinglinks) platform=daemon ;; esac
+              held_log="$evidence/$platform-$mode-held-$suites.log"
+              if ! AGENTNET_LATENCY_HELD=only AGENTNET_LATENCY_HOST_PLATFORM="$platform" \
+                AGENTNET_LATENCY_WRITE_SUITES="$suites" AGENTNET_LATENCY_LOG_SLOW=1 LATENCY_EVIDENCE="${held_log%.log}.png" \
+                go test ./internal/ui -run '^TestUIResponsivenessRendered$' -count=1 -timeout 600s -v >"$held_log" 2>&1; then
+                tail -c 2000 "$held_log"
+                failed=1
+              fi
+              # A skip or "no tests to run" also exits 0.
+              if ! grep -- '--- PASS: TestUIResponsivenessRendered/held-writes ' "$held_log"; then
+                echo "Held writes failed for $platform $mode $suites" >&2
+                failed=1
+              fi
+            done
+          done
+          exit "$failed"
+      - name: retain held timings and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: interactions-held-${{ matrix.part }}-${{ inputs.os && matrix.os || runner.os }}
+          path: ${{ runner.temp }}/agentnet-interactions
+          if-no-files-found: error

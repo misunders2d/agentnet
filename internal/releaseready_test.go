@@ -40,6 +40,12 @@ func TestReleaseReady(t *testing.T) {
 	}
 	done := func(name, how string) job { return job{name, "completed", &how, "2026-12-26T10:00:00Z"} }
 	const android, mac, desktop = "android-qualification / android", "native (macos-latest)", "desktop / app (macos-latest)"
+	var held []string
+	for _, system := range []string{"ubuntu-22.04", "windows-latest", "macos-latest"} {
+		for part := range 3 {
+			held = append(held, fmt.Sprintf("%s, %d", system, part))
+		}
+	}
 	// A full run with the named jobs changed; the Windows probe never runs in it.
 	full := func(changed ...job) run {
 		r := run{"full", "completed", "2026-12-26T09:00:00Z", []job{done(android, "success"), done("container", "success"), done("race-build", "success"), done("race-plan", "success"), done("a job added later", "success"), done("windows-task-probe", "skipped")}}
@@ -57,6 +63,7 @@ func TestReleaseReady(t *testing.T) {
 			add("race (client-%s)", strconv.Itoa(i))
 		}
 		add("desktop / app (%s)", "ubuntu-22.04", "windows-latest", "macos-latest")
+		add("desktop / held (%s)", held...)
 		for _, c := range changed {
 			for i := range r.Jobs {
 				if r.Jobs[i].Name == c.Name {
@@ -73,6 +80,9 @@ func TestReleaseReady(t *testing.T) {
 		return run{title, "completed", "2026-12-26T10:30:00Z", jobs}
 	}
 	ten := later("10x history", done(android, "success"), done(desktop, "success"), done("desktop / app (ubuntu-22.04)", "success"), done("desktop / app (windows-latest)", "success"), done(mac, "skipped"))
+	for _, x := range held {
+		ten.Jobs = append(ten.Jobs, done("desktop / held ("+x+")", "success"))
+	}
 	noAndroid := full()
 	noAndroid.Jobs = noAndroid.Jobs[1:]
 	noRace := full()
@@ -109,6 +119,8 @@ func TestReleaseReady(t *testing.T) {
 		{"a newer failure counts", []run{later("whole jobs", done("race (client-3)", "failure")), full()}, "race (client-3): failure"},
 		{"macos-26 for a Mac that never came", []run{noMac, later("whole jobs", done("native (macos-26)", "success"), done("macos-client (0)", "success"), done("desktop / app (macos-26)", "success"))}, ""},
 		{"a timed job slow at ten times the history", []run{full(), slow}, desktop + " with ten times the history: failure"},
+		{"held writes failed in one part", []run{full(done("desktop / held (macos-latest, 2)", "failure"))}, "desktop / held (macos-latest, 2): failure"},
+		{"a held part on macos-26", []run{full(done("desktop / held (macos-latest, 2)", "cancelled")), later("whole jobs", done("desktop / held (macos-26, 2)", "success"))}, ""},
 		{"macos-26 failed", []run{noMac, later("whole jobs", done("native (macos-26)", "failure"), done("macos-client (0)", "success"), done("desktop / app (macos-26)", "success"))}, mac + ": failure"},
 		{"macos-26 without the client half", []run{noMac, later("whole jobs", done("native (macos-26)", "success"), done("desktop / app (macos-26)", "success"))}, "macos-client (0): cancelled"},
 	} {

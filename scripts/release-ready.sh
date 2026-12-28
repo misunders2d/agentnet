@@ -46,7 +46,7 @@ problems=$(jq -r '
 	def expected: ("ubuntu-latest", "macos-latest", "windows-latest" | "native (\(.))", "native-rendered (\(.))"),
 		(range(6) | "windows-client (\(.))"), (range(2) | "macos-client (\(.))"), "race-build", "race-plan",
 		((range(28) | "client-\(.)"), "pkgs", "cmd-0", "cmd-1", "ui-0", "ui-1", "ui-2" | "race (\(.))"), "container",
-		("ubuntu-22.04", "windows-latest", "macos-latest" | "desktop / app (\(.))"), "android-qualification / android";
+		("ubuntu-22.04", "windows-latest", "macos-latest" | "desktop / app (\(.))", "desktop / held (\(.), \(range(3)))"), "android-qualification / android";
 	(map(select(.title == "full")) | sort_by(.created_at) | last) as $full
 	| if $full == null then "no full run of go.yml on this commit"
 	  elif $full.status != "completed" then "the full run has not ended: \($full.status)"

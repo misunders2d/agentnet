@@ -210,7 +210,9 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://local
   const fullRow=page.locator('[data-mid]').last();await fullRow.scrollIntoViewIfNeeded();await openTools(fullRow);
   await fullRow.getByRole('button',{name:'More actions',exact:true}).click();
   await page.getByRole('menuitem',{name:'Copy text',exact:true}).waitFor();await page.keyboard.press('Escape');
+  // The browser may take this Escape to leave full screen; the menu then needs its own.
   report.fullscreen=true;await page.evaluate(()=>document.fullscreenElement?document.exitFullscreen():undefined);
+  await page.waitForFunction(()=>!document.fullscreenElement);const left=page.locator('[data-message-menu]');if(await left.count())await page.keyboard.press('Escape');await left.waitFor({state:'detached'});
   await page.setViewportSize({width:1440,height:900});
  }
  let row=page.locator('[data-mid]').last();await row.scrollIntoViewIfNeeded();await openTools(row);await row.getByRole('button',{name:'More actions',exact:true}).click();await page.getByRole('menuitem',{name:'Copy text',exact:true}).waitFor();await page.keyboard.press('Escape');
