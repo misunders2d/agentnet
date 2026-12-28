@@ -228,7 +228,14 @@ const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://local
  if(!process.env.INTERACTION_BASELINE)for(const menu of [false,true]){
   await page.setViewportSize({width:1440,height:900});await page.mouse.move(2,2);await openTools(row);const more=row.getByRole('button',{name:'More actions',exact:true}),copy=page.getByRole('menuitem',{name:'Copy text',exact:true});
   if(menu){await more.click();await copy.waitFor();await copy.hover();await page.evaluate(()=>window.openMenu=document.querySelector('[data-message-menu]'));}
-  const at=async()=>!menu&&!await more.count()?{inside:true,closed:true}:more.evaluate(b=>{const r=b.getBoundingClientRect(),c=(b.closest('[role=log]')?.parentElement||document.documentElement).getBoundingClientRect();return{left:Math.round(r.left),right:Math.round(r.right),chat:[c.left,c.right].map(Math.round),inside:r.left>=c.left&&r.right<=c.right};});
+  // Resizing can dismiss a hovered toolbar between count() and evaluate().
+  // Read presence and geometry together. An open menu must keep its trigger.
+  const at=()=>more.evaluateAll((buttons,menu)=>{
+   if(!buttons.length)return {closed:true,inside:!menu};
+   if(buttons.length!==1)throw Error('Expected one More actions button');
+   const b=buttons[0],r=b.getBoundingClientRect(),c=(b.closest('[role=log]')?.parentElement||document.documentElement).getBoundingClientRect();
+   return {left:Math.round(r.left),right:Math.round(r.right),chat:[c.left,c.right].map(Math.round),inside:r.left>=c.left&&r.right<=c.right};
+  },menu);
   await page.setViewportSize({width:800,height:800});let place;for(let i=0;i<20&&!(place=await at()).inside;i++)await page.waitForTimeout(50);assert(place.inside,'a narrower window leaves the message controls outside the chat '+JSON.stringify({menu,...place}));
   if(menu){await copy.waitFor();assert(await page.evaluate(()=>window.openMenu.isConnected&&window.openMenu.contains(window.openMenu.getRootNode().activeElement)),'the open menu was rebuilt as its row moved');await page.keyboard.press('Escape');await copy.waitFor({state:'detached'});}
  }
