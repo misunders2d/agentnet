@@ -110,7 +110,7 @@ func TestConversationLinksRendered(t *testing.T) {
 		f.person = &PersonView{Person: strings.Repeat("1", 32), Label: "Alice", Address: f.me.Address, State: PersonSelf, Published: true}
 		f.role = RolePerson
 		f.dms = []*fxDM{{id: conv, peer: PersonView{Person: strings.Repeat("2", 32), Label: "Bob", Address: "bob/desk", State: PersonPinned, Published: true}, created: time.Now(), msgs: []DMMessage{
-			{ID: strings.Repeat("3", 32), Dir: "in", From: "bob/desk", Kind: KindMessage, Body: "Main fixture message\n[Open renamed topic](agentnet://open#realm=" + strings.Repeat([]string{"a", "f"}[i], 32) + "&conv=" + conv + "&topic=" + topic + ")", At: time.Now(), State: "received"},
+			{ID: strings.Repeat("3", 32), Dir: "in", From: "bob/desk", Kind: KindMessage, Body: "Main fixture message\n[Open renamed topic](agentnet://open#realm=" + strings.Repeat([]string{"a", "f"}[i], 32) + "&conv=" + conv + "&topic=" + topic + ")\nOr paste this: (agentnet://open#realm=" + strings.Repeat([]string{"a", "f"}[i], 32) + "&conv=" + conv + "&topic=" + topic + ").", At: time.Now(), State: "received"},
 			{ID: strings.Repeat("4", 32), Dir: "in", From: "bob/desk", Kind: KindMessage, Topic: topic, Body: "Exact named topic message", At: time.Now(), State: "received"},
 		}}}
 		p := &conversationLinkFixture{filesFixture: &filesFixture{Fixture: f, staged: map[string][]byte{}}, topic: topic}

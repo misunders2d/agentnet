@@ -19,18 +19,45 @@ function underline(this: TokenizerThis, source: string): Tokens.Generic | undefi
   if (pair && !/\s$/.test(pair[1])) return {type: "underline", raw: pair[0], text: pair[1], tokens: this.lexer.inlineTokens(pair[1])};
 }
 
+// Canonical portable navigation anchors; the host still validates local access.
+export const portableLink = (value: string): boolean => /^agentnet:\/\/open#realm=[0-9a-f]{32}&(?:conv=[0-9a-f]{64}&topic=(?:main|[0-9a-f]{32})|thread=[0-9a-f]{32})$/.test(value);
+
+const portableStart = /(?:^|[\s(\[])agentnet:\/\/open#/;
+const portableBoundary = /[\s(\[]$/;
+
+function barePortable(this: TokenizerThis, source: string, tokens: Token[]): Tokens.Link | undefined {
+  if (this.lexer.state.inLink || this.lexer.state.inRawBlock || !source.startsWith("agentnet://open#")) return;
+  const previous = tokens.at(-1);
+  if (previous && !portableBoundary.test(previous.raw)) return;
+
+  // Validate the whole word after removing closing prose punctuation. Never
+  // link a valid prefix of a URL with extra parameters, a path or a fragment.
+  const word = /^\S+/.exec(source)![0];
+  const href = word.replace(/[.,!?;:)\]]+$/, "");
+  if (portableLink(href)) return {type: "link", raw: href, href, text: href, tokens: [{type: "text", raw: href, text: href}]};
+}
+
 const markdownOptions = { gfm: true, breaks: true };
-const underlineExtensions: Extensions = {
-  renderers: {}, childTokens: {}, inline: [underline], startInline: [source => source.indexOf("^^")],
+const portableExtensions: Extensions = {
+  renderers: {}, childTokens: {}, inline: [barePortable], startInline: [source => {
+    const match = portableStart.exec(source);
+    return match ? match.index + match[0].indexOf("agentnet:") : -1;
+  }],
 };
+const underlineExtensions: Extensions = {
+  ...portableExtensions,
+  inline: [underline, ...portableExtensions.inline!],
+  startInline: [source => source.indexOf("^^"), ...portableExtensions.startInline!],
+};
+const markdownExtensions = (text: string) => text.includes("^^") ? underlineExtensions : portableExtensions;
 
 export function markdownInlineTokens(text: string): Token[] {
-  return new Lexer(text.includes("^^") ? { ...markdownOptions, extensions: underlineExtensions } : markdownOptions).inlineTokens(text);
+  return new Lexer({ ...markdownOptions, extensions: markdownExtensions(text) }).inlineTokens(text);
 }
 
 export function markdownTokens(text: string, spoilers: SpoilerMode = "mask"): Token[] {
   if (!text.includes("||") || spoilers === "literal") {
-    return new Lexer(text.includes("^^") ? { ...markdownOptions, extensions: underlineExtensions } : markdownOptions).lex(text);
+    return new Lexer({ ...markdownOptions, extensions: markdownExtensions(text) }).lex(text);
   }
   if (spoilers === "mask") return markdownTokens(maskSpoilers(text), "literal");
   const ranges = spoilerRanges(text);
@@ -43,7 +70,7 @@ export function markdownTokens(text: string, spoilers: SpoilerMode = "mask"): To
   while (occupied.has(String(nonce))) nonce++;
   const prefix = "\uE000AN" + nonce + ":";
   const seen = new Set<number>();
-  const underlined = text.includes("^^");
+  const prose = markdownExtensions(text);
   const extensions: Extensions = {
     renderers: {}, childTokens: {},
     inline: [source => {
@@ -55,8 +82,8 @@ export function markdownTokens(text: string, spoilers: SpoilerMode = "mask"): To
       if (!range) return;
       seen.add(index);
       return {type: "spoiler", raw: prefix + match[0], text: text.slice(range.start + 2, range.end - 2)};
-    }, ...(underlined ? underlineExtensions.inline! : [])],
-    startInline: [source => source.indexOf(prefix), ...(underlined ? underlineExtensions.startInline! : [])],
+    }, ...prose.inline!],
+    startInline: [source => source.indexOf(prefix), ...prose.startInline!],
   };
   function shield(onlySeen = false) {
     let source = "", at = 0;
@@ -151,9 +178,6 @@ export function shortLinkLabel(label: string, href: string): string {
 
 export type LinkPart = string | { href: string; label: string };
 
-// Canonical portable navigation anchors; the host still validates local access.
-export const portableLink = (value: string): boolean => /^agentnet:\/\/open#realm=[0-9a-f]{32}&(?:conv=[0-9a-f]{64}&topic=(?:main|[0-9a-f]{32})|thread=[0-9a-f]{32})$/.test(value);
-
 // Plain-text skins (the Classic and Zoom packages in agentnet-skins) keep
 // their formatting and take this as skins/shared/link-text.mjs (build.sh).
 // Use the same Markdown lexer as Comic to recognize raw links without
@@ -181,7 +205,7 @@ export function rawLinkParts(text: string): LinkPart[] {
       }
     }
   }
-  scan(text, new Lexer({ gfm: true }).lex(text), 0);
+  scan(text, new Lexer({ gfm: true, extensions: portableExtensions }).lex(text), 0);
   const parts: LinkPart[] = [];
   let cursor = 0;
   for (const link of links) {

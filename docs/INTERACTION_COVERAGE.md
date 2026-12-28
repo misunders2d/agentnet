@@ -8773,7 +8773,17 @@ address once, with the anchor's own exact `href`. Code, mentions (a picture
 nested in a mention draws no link), message references, unrevealed
 spoilers and closed sections draw none, so they offer none; a destination
 with literal `||` markers is offered exactly as its anchor opens it, never
-re-parsed into a partial address. The actions list one Copy link, or each
+re-parsed into a partial address. Bare canonical AgentNet links use the same anchor and the Telegram link
+actions cited above. The shared Marked tokenizer validates the whole pasted
+address, leaves sentence punctuation outside the anchor, and skips code
+and existing Markdown link labels. Clicking follows the host's existing
+exact landing and access checks. `TestConversationLinkParser` covers Main,
+named topics and thread roots in both lexer consumers.
+`TestConversationLinksRendered` clicks a pasted link after prose in Comic
+at desktop and phone widths and checks exact topic, preserved draft and
+files, and absence of join or history requests.
+
+The actions list one Copy link, or each
 link by its shown label ("Copy link: Useful guide"), every choice with its
 exact full address under it. A touch hold on a link uses the message row's
 own hold (`Message.press.ts`: 200 ms deadline, 8 px movement and

@@ -11,18 +11,17 @@ import { createContext, useContext, useRef, useState, type KeyboardEvent, type M
 import { Menu } from "@base-ui/react/menu";
 import { IconCopy, IconExternalLink } from "@tabler/icons-react";
 import { StoreContext } from "../context";
-import { hasSpoilerPlaceholder } from "../linkText";
+import { hasSpoilerPlaceholder, portableLink } from "../linkText";
 import { OwnedContext } from "../owned";
 import type { Store } from "../store";
 import { copyText } from "./Settings.parts";
 import { useLongPress } from "./Message.press";
 
 const safeHref = /^(https?:\/\/|mailto:)/i;
-export const portableHref = /^agentnet:\/\/open#realm=[0-9a-f]{32}&(?:conv=[0-9a-f]{64}&topic=(?:main|[0-9a-f]{32})|thread=[0-9a-f]{32})$/;
 export const sourceHref = /^agentnet:message\/([0-9a-f]{32})(?:\?conv=([0-9a-f]{64}))?$/;
 export const InteractiveMarkdownLinks = createContext(true);
 /** webLink: an address Markdown shows as an ordinary link (web, mail or a portable AgentNet link). */
-export const webLink = (href: string) => portableHref.test(href) || safeHref.test(href);
+export const webLink = (href: string) => portableLink(href) || safeHref.test(href);
 export const imageLink = (href: string) => safeHref.test(href) && !hasSpoilerPlaceholder(href);
 
 export type ShownLink = { href: string; label: string };
