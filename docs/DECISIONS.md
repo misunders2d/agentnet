@@ -2064,3 +2064,27 @@ macos-26 machines showed two causes.
   found the same first use. Only GitHub's virtual Macs were measured.
 
 The check, its bound and its timing stay as they were.
+
+## December 28, 2026 — what failed on 3141101a, and shorter desktop jobs (v0.11.46)
+
+Three jobs failed on that candidate. The app is the same in the next one.
+
+- **Mac desktop, ten times history:** a chat opened in 1,267 ms, the bound is
+  1,100. The page was held 1,025 ms by macOS's first drawing after a start
+  (December 27, above). All 64 workloads of that run met one pause of 0.4 to
+  1.2 s near their start, on every kind of screen. Not ours.
+- **Linux desktop, ten times history:** one page of the test's WebKit closed
+  while the check waited. The app and the fixture never close a page, and
+  killing the page's process gives the same message. 76 repeats on Ubuntu 22.04
+  passed. A page that dies now says so.
+- **Mac, the "…" menu:** a press did not show it, once. One fault of the check
+  is known: in full screen the browser may take Escape for itself, so the menu
+  stays open and the next press closes it. The check now gives it its own
+  Escape. The failure came at a later step and its cause is **not known**: 255
+  runs on GitHub's Macs and 240 openings at home with the page held at random
+  moments did not repeat it. The check now prints what the page received.
+
+The held-write checks took 65 to 75 of the desktop job's two hours, one group
+after another, though they need only the browsers. They are now a job of their
+own (`desktop / held`), in three parts per system beside the app's. Every
+workload runs once, as before; `scripts/release-ready.sh` asks for each part.
