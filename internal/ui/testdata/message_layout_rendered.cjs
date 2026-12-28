@@ -50,6 +50,39 @@ assert.equal(sentState({ state: 'custody', delivery: 'delivered' }).s, 'delivere
       });
       assert.deepEqual(hidden, [], name + ': the controls cover the words or the time, leave the chat or lie under something');
     };
+    if (touch) {
+      const prose = bubble(mine).locator('[data-quote-root]').first(), sheet = page.getByRole('dialog');
+      await prose.scrollIntoViewIfNeeded();
+      const point = await prose.evaluate(el => {
+        const word = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode();
+        const range = document.createRange();
+        range.setStart(word, 0); range.setEnd(word, 3);
+        const r = range.getBoundingClientRect();
+        return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+      });
+      const cdp = await page.context().newCDPSession(page);
+      const checkHold = async () => {
+        assert.equal(await sheet.count(), 1, name + ': precisely one action sheet');
+        assert.equal(await sheet.getByRole('button', { name: 'Quote', exact: true }).count(), 0);
+        await sheet.getByRole('button', { name: 'Copy text', exact: true }).waitFor();
+        assert.equal(await prose.evaluate(el => (el.getRootNode().getSelection?.() || getSelection()).toString()), '');
+        assert.equal(await prose.evaluate(el => getComputedStyle(el.closest('[data-message-bubble]')).userSelect), 'none');
+      };
+      try {
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+        await sheet.waitFor();
+        // Stay down past Chromium's native long-press threshold.
+        await page.waitForTimeout(750);
+        await checkHold();
+      } finally {
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await cdp.detach();
+      }
+      await checkHold();
+      await page.keyboard.press('Escape');
+      await sheet.waitFor({state:'hidden'});
+      assert.notEqual(await prose.evaluate(el => getComputedStyle(el.closest('[data-message-bubble]')).userSelect), 'none');
+    }
     if (width === 800) {
       // A narrower window with a mouse has the same controls, on the inner side of your own messages.
       for (const text of [mine, theirs]) {

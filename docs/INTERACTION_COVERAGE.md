@@ -54,6 +54,23 @@ missing realm; the learned case refused before the fix) and
 `device_bootstrap_check.mjs` (a silent server does not hold the first open). A
 real first join on Windows was not repeated by hand.
 
+## Touch-hold message actions and native text selection
+
+Comic and Office use the existing Telegram Web A gesture recorded under
+MEL-900 (revision `f67a40879a7d78c2683ec5a296cf55bc22417d56`).
+The recognized touch hold opens the existing sheet after 200 ms. It checks
+for a quote that was already selected before the press and suppresses new
+native selection in the pressed bubble while the sheet is open. A late
+native context-menu event cannot reopen the sheet or pick a word from that
+same hold. Link holds and the active edit field keep their own gestures.
+
+`TestMessageLayoutRendered` holds over actual prose with trusted Chromium
+touch input past the native hold threshold in Comic and Office, in DMs and
+groups at 390 px. It checks one sheet, Copy text, no Quote and no selected
+text while held and after release. Closing the sheet restores selection.
+The same suite exercises intentional selection and Quote via desktop
+message actions. Android WebView selection handles still need a device check.
+
 ## Editing or deleting your guest message in a DM
 
 The existing message menu and inline editor from MEL-811 apply to an accepted

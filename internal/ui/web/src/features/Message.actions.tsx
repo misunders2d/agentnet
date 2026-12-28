@@ -330,6 +330,7 @@ export function useTouchGestures(onLongPress: () => void, onSwipe: (() => void) 
   };
   return {
     dx,
+    releasing: press.releasing,
     handlers: {
       onPointerDown: (e: PointerEvent) => {
         // A link's own hold opens its menu (Message.links.tsx).

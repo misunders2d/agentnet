@@ -92,7 +92,19 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
   const [sheet, setSheet] = useState<boolean | null>(null);
   // Text selected in this message when its actions open: offered as Quote (MEL-905).
   const [picked, setPicked] = useState<Picked | null>(null);
-  const openSheet = () => { setPicked(selectedQuote(bubbleRef.current, m, text)); setSheet(true); };
+  const [holdSheet, setHoldSheet] = useState(false);
+  const beforeHold = useRef<Picked | null>(null);
+  const openHoldSheet = () => {
+    if (sheet) return;
+    // The browser may start selecting the pressed word after our sheet
+    // opens. Only offer a quote that existed before this touch.
+    const quote = beforeHold.current;
+    beforeHold.current = null;
+    setPicked(quote);
+    setHoldSheet(!quote);
+    setSheet(true);
+  };
+  const openSheet = () => { setHoldSheet(false); setPicked(selectedQuote(bubbleRef.current, m, text)); setSheet(true); };
   // A mouse's right-click opens the same small menu as "…", where it clicked.
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   const [details, setDetails] = useState<boolean | null>(null);
@@ -162,7 +174,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
     remind: () => setRemind(true),
     reminded: !!reminder,
   };
-  const touch = useTouchGestures(() => (readOnly ? undefined : openSheet()), can.reply ? acts.reply : null);
+  const touch = useTouchGestures(() => (readOnly ? undefined : openHoldSheet()), can.reply ? acts.reply : null);
   // Rendering mentions depends on author/participant metadata, not unrelated
   // messages or the overview's change counter. Keep text subtrees reusable.
   const mention = useMemo(() => mentionFor(ctx), [ctx.overview?.person, ctx.dm?.guests, ctx.dm?.agents, ctx.dm?.peer, ctx.dm?.members, ctx.names]);
@@ -233,7 +245,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
   const body = (
     <div ref={bubbleRef} data-bare-gif={bare ? "" : undefined} data-message-bubble data-part="bubble" tabIndex={(wide || tabStop !== undefined) && (menu || attention) && !selecting ? tabStop === false ? -1 : 0 : undefined} role={(wide || tabStop !== undefined) && (menu || attention) ? "group" : undefined} aria-label={(wide || tabStop !== undefined) && (menu || attention) ? who.name + ", " + formatTime(m.at) : undefined}
       style={editing && editWidth ? { width: Math.max(editWidth, 260) } : undefined}
-      className={"relative min-w-0 " + (pictures ? pictureMeasure + (bare ? "" : "min-w-[min(100%,200px)] ") : measure) + "focus-visible:outline-offset-2 " + (bare ? "rounded-[var(--an-bubble-radius,18px)]" : "stroke px-3.5 py-2 " + shape) + editClass + (selected ? " ring-[3px] ring-agent-ink ring-offset-2 ring-offset-canvas" : "")}>
+      className={"relative min-w-0 " + (sheet && holdSheet ? "select-none " : "") + (pictures ? pictureMeasure + (bare ? "" : "min-w-[min(100%,200px)] ") : measure) + "focus-visible:outline-offset-2 " + (bare ? "rounded-[var(--an-bubble-radius,18px)]" : "stroke px-3.5 py-2 " + shape) + editClass + (selected ? " ring-[3px] ring-agent-ink ring-offset-2 ring-offset-canvas" : "")}>
       {tools && (hot || menuOpen) && (menu || attention) && !selecting && !editing && <Toolbar m={m} ctx={ctx} can={can} acts={acts} left={who.mine && !roomy} menuOpen={menuOpen} onMenuOpen={setMenuOpen} onMoreEmoji={() => setEmoji(true)} quoteOf={() => selectedQuote(bubbleRef.current, m, text)} title={outcomeOnly ? exactRequestLabel(m, ctx) : undefined} />}
       {!roomy && last && !who.mine && !inRun && <span className="absolute -left-10 bottom-0">{face}</span>}
       {link && <button type="button" className={"mb-1 block truncate text-left text-[14px] text-muted " + (bare ? "rounded-lg px-2 py-1 " + overBare : "max-w-full")} onClick={()=>onJump?.(request!.id)}>↳ {m.kind==="message"?"update on":"answer to"} {plain(maskSpoilers(mediaWords(replyText(shownText(request!))))).split("\n")[0]}</button>}
@@ -284,12 +296,19 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
         onPointerLeave={tools ? (e) => { if (!toolsHeld(e.currentTarget)) setHot(false); } : undefined}
         onBlur={tools ? (e) => { const row = e.currentTarget; if (row.contains(e.target) && !row.contains(e.relatedTarget) && !row.matches(":hover") && !toolsHeld(row)) setHot(false); } : undefined}
         {...(readOnly || selecting ? {} : touch.handlers)}
+        onPointerDown={readOnly || selecting ? undefined : e => {
+          if (editing && (e.target as Element).closest("textarea")) return;
+          if (e.pointerType === "touch" && inside(e) && !(e.target as Element).closest("a[href]")) {
+            beforeHold.current = selectedQuote(bubbleRef.current, m, text);
+          }
+          touch.handlers.onPointerDown(e);
+        }}
         onPointerMove={e => { if (tools && !hot) setHot(true); if (!readOnly && !selecting) touch.handlers.onPointerMove(e); }}
         onContextMenu={readOnly || selecting ? undefined : e => {
-          if (!inside(e) || (e.target as Element).closest("a[href]")) return;
+          if (!inside(e) || (e.target as Element).closest(editing ? "a[href], textarea" : "a[href]")) return;
           if (!menu && !attention) return;
           e.preventDefault();
-          if ((e.nativeEvent as globalThis.PointerEvent).pointerType === "touch") { openSheet(); return; }
+          if ((e.nativeEvent as globalThis.PointerEvent).pointerType === "touch" || touch.releasing()) { openHoldSheet(); return; }
           const at = bubbleRef.current?.getBoundingClientRect();
           setPicked(selectedQuote(bubbleRef.current, m, text));
           setMenuAt({ x: e.clientX || at?.left || 0, y: e.clientY || at?.bottom || 0 }); // the keyboard's menu key has no point
