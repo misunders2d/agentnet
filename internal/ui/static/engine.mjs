@@ -11445,7 +11445,7 @@ export class Engine {
     const own = this.me.devices.some((d) => d.address === env.from && d.fingerprint === pin.fingerprint), sp = own ? this.me : await this.personOf(env.from, pin, admission);
     const rec = { id: env.id, v: 3, control: true, from: env.from, fp: pin.fingerprint, kind: "message", sub: n.sub, body: n.body, ref: n.ref, at: this.now(), read: true,
       conv: n.conv, lid: n.lid, replica: !!n.replica, own, person: evidence.members.has(sp.person) ? sp.person : "", human: n.human, fan: n.fan || null, ...(n.attachments?.length ? { attachments: n.attachments } : {}) };
-    if (n.sub === wire.SubRevision && (await this.refTombstoned(n.conv, n.ref))) { rec.body = ""; delete rec.attachments; }
+    if (n.sub === wire.SubRevision && (await this.refTombstoned(n.conv, n.ref, this.dmGuestAuthor(turn)))) { rec.body = ""; delete rec.attachments; }
     const ops = [{ s: "inbox", k: env.id, v: rec }, { s: "lids", k: key, v: { id: env.id, hash: "" } }];
     if (n.sub === wire.SubRetraction) ops.push(...(await this.dropCached(turn, rec, checks)), ...(await this.blankRetracted(turn, turn.fp ? "inbox" : "outbox", checks)));
     ops.checks = checks; return ops;
@@ -11925,12 +11925,11 @@ export class Engine {
   // refTombstoned is tombstoned for a reference alone (conv "" or id, the
   // target's key and its logical/message id): a retraction by that key's
   // author is pinned here, whether or not the target row itself is.
-  async refTombstoned(conv, ref) {
+  async refTombstoned(conv, ref, guest = "") {
     const ctls = await this.retractions();
     if (!ctls.length) return false;
-    const authorPerson = conv ? await this.personOfFp(ref.fingerprint) : "";
-    return ctls.some((c) => c.ref && c.ref.id === ref.id && c.ref.fingerprint === ref.fingerprint && (c.conv || "") === (conv || "") &&
-      (conv ? !!authorPerson && (c.person || "") === authorPerson : (c.fp || this.fp) === ref.fingerprint));
+    const authorPerson = conv && !guest ? await this.personOfFp(ref.fingerprint) : "";
+    return this.retractedRefBy(conv || "", ref.id, ref.fingerprint, ctls, authorPerson, guest);
   }
 
   // retractions are the retraction rows held in inbox and outbox, kept in
@@ -11970,8 +11969,12 @@ export class Engine {
   // Anything else is somebody else's word and moves nothing here.
   retractedBy(r, ctls, authorPerson) {
     const key = r.conv ? r.lid : r.id, fp = r.fp || this.fp, conv = r.conv || "";
+    return this.retractedRefBy(conv, key, fp, ctls, authorPerson, this.dmGuestAuthor(r));
+  }
+
+  retractedRefBy(conv, key, fp, ctls, authorPerson, guest = "") {
     return ctls.some((c) => c.sub === wire.SubRetraction && c.ref && c.ref.id === key && c.ref.fingerprint === fp && (c.conv || "") === conv &&
-      (conv ? !!authorPerson && (c.person || "") === authorPerson : (c.fp || this.fp) === fp));
+      (conv ? guest ? this.guestControlAuthor(c, fp, guest) === fp : !!authorPerson && (c.person || "") === authorPerson : (c.fp || this.fp) === fp));
   }
 
   // dropCached is the store ops that forget this device's cached ciphertext
@@ -12295,8 +12298,9 @@ export class Engine {
     const retracted = (r) => retractedRows.has(r); // a row its own author retracted (as controlsOn would see it)
     const retractedRef = async (r) => {
       if (!r.ref) return false;
-      const author = r.conv ? await personOf(r.ref.fingerprint) : "";
-      return ctls.some((c) => c.sub === wire.SubRetraction && (c.conv || "") === (r.conv || "") && c.ref?.id === r.ref.id && c.ref?.fingerprint === r.ref.fingerprint && (r.conv ? c.person === author : (c.fp || this.fp) === r.ref.fingerprint));
+      const guest = this.dmGuestAuthor(r);
+      const author = r.conv && !guest ? await personOf(r.ref.fingerprint) : "";
+      return this.retractedRefBy(r.conv || "", r.ref.id, r.ref.fingerprint, ctls, author, guest);
     };
     const sameRow = (r) => (r.conv || "") === targetConv && (r.conv ? r.lid === m.lid : r.id === m.id) && (r.fp || this.fp) === targetFP && !!r.to === !!m.to;
     const live = [];
@@ -12389,6 +12393,8 @@ export class Engine {
     const ctls = (await this.targetControls(conv, ref)).filter((c) => c.sub === wire.SubRevision);
     if (!ctls.length) return base;
     if (!conv) return this.resolveRevisionAttachments(m.attachments || [], storedOut, ctls, fp, (c) => (c.to ? this.fp : c.fp || ""), m).files;
+    const guest = this.dmGuestAuthor(m);
+    if (guest) return this.resolveRevisionAttachments(m.attachments || [], storedOut, ctls, fp, (c) => this.guestControlAuthor(c, fp, guest), m).files;
     const person = await this.personOfFp(fp);
     if (!person) return hasFileRev(ctls) ? [] : base;
     return this.resolveRevisionAttachments(m.attachments || [], storedOut, ctls, person, (c) => c.person || "", m).files;

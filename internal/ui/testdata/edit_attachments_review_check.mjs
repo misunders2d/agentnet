@@ -15,6 +15,7 @@
 //    and deleted DM account.
 import assert from "node:assert/strict";
 import { world } from "./human_engine_check.mjs";
+import { Engine } from "../static/engine.mjs";
 import * as wire from "../static/wire.mjs";
 import { WorkspaceShell } from "../static/workspaces.mjs";
 
@@ -65,7 +66,64 @@ async function makeGroupWorld() {
   return { ...w, joinGroup };
 }
 
+async function checkGuestFilesAndRetraction() {
+  const e = Object.create(Engine.prototype);
+  const original = { name: "old.txt", size: 1, sha256: "a".repeat(64) };
+  const replacement = { name: "new.txt", size: 1, sha256: "b".repeat(64) };
+  const human = { author_pid: "visit-one", audience: [] };
+  const turn = { id: "message", conv: "dm", lid: "turn", fp: "guest-key", human, attachments: [original] };
+  const ref = { id: turn.lid, fingerprint: turn.fp };
+  const edit = { control: true, conv: turn.conv, fp: turn.fp, human, ref, sub: wire.SubRevision,
+    body: JSON.stringify({ rev: 1, text: "changed", files: [replacement] }), attachments: [replacement] };
+  const retract = { ...edit, sub: wire.SubRetraction, body: "{}", attachments: [] };
+  const otherVisit = { ...human, author_pid: "visit-two" };
+  const wrongKey = { fp: "other-key" };
+  const wrongVisit = { human: otherVisit };
+  let controls;
+  Object.assign(e, {
+    fp: "receiver-key",
+    me: { devices: [] },
+    store: { get: async () => ({ kind: "dm" }) },
+    targetControls: async () => controls,
+    retractions: async () => controls,
+    authorityRows: async () => [turn],
+    humanEvidence: async () => ({ members: new Map() }),
+    humanTurnAuthorization: async () => {},
+    groupRead: async () => undefined,
+    personOf: async () => ({ person: "nonmember" }),
+    now: () => 1,
+  });
+  for (const person of ["nonmember", ""]) {
+    e.personOfFp = async () => person;
+    controls = [edit];
+    assert.equal((await e.effectiveAttachmentsFor(turn, false))[0]._sourceRow, edit);
+    controls = [{ ...edit, body: JSON.stringify({ rev: 1, text: "removed", files: [] }) }];
+    assert.deepEqual(await e.effectiveAttachmentsFor(turn, false), []);
+    for (const wrong of [wrongKey, wrongVisit]) {
+      controls = [{ ...edit, ...wrong }];
+      assert.equal((await e.effectiveAttachmentsFor(turn, false))[0]._sourceRow, turn);
+      controls = [{ ...retract, ...wrong }];
+      assert.equal(await e.isRetracted(turn), false);
+      assert.equal(await e.refTombstoned(turn.conv, ref, human.author_pid), false);
+    }
+    controls = [retract];
+    assert.equal(await e.isRetracted(turn), true);
+    const ops = await e.admitHumanEdit({ ...edit, lid: "revision" }, { id: "late", from: "guest" }, { fingerprint: turn.fp });
+    const stored = ops.find(op => op.s === "inbox").v;
+    assert.equal(stored.body, "");
+    assert.equal(stored.attachments, undefined);
+  }
+  const memberTurn = { ...turn, human: undefined };
+  e.personOfFp = async () => "member";
+  controls = [{ ...edit, human: undefined, person: "member" }];
+  assert.equal((await e.effectiveAttachmentsFor(memberTurn, false))[0].name, replacement.name);
+  controls = [{ ...retract, human: undefined, person: "member" }];
+  assert.equal(await e.isRetracted(memberTurn), true);
+  assert.equal(await e.refTombstoned(turn.conv, ref), true);
+}
+
 export async function runEditAttachmentsReviewChecks() {
+  await checkGuestFilesAndRetraction();
   // ---- 1. Legacy no-files edits after explicit file change + reordering + ties ----
   {
     const w = await makeGroupWorld();
