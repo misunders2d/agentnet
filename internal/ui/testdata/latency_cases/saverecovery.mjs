@@ -33,9 +33,14 @@ await tap('saverecovery.lookup',lookup,brief(()=>lookup.disabled||!!control('Kee
  ()=>!!control('Keep draft and finish review',slot())&&slot().textContent.includes(recoveredSchedule.body)&&preserved());
 assert(reads().length===before+1&&!writes().length,'lookup is one read with no schedule mutation');
 const row=()=>[...list()?.querySelectorAll('article')||[]].find(a=>a.textContent.includes(recoveredSchedule.body));
+// Outbox replaces the phone chat. Its departing textarea may be gone
+// before the next frame. Check the chat's saved draft throughout, then
+// the visible composer again on return.
+const draftKey='agentnet.messenger.drafts.'+host.workspace.id+'.draft.v1.'+view.id;
+const keptInOutbox=()=>JSON.parse(localStorage.getItem(draftKey))?.text===draft&&(!root.querySelector('[data-part="composer-field"] textarea')||preserved());
 await tap('saverecovery.release',control('Keep draft and finish review',slot()),()=>!!list()&&!slot(),
  'recovery card disappears and Scheduled messages opens',
- ()=>!!row()&&preserved()&&!localStorage.getItem(recoveryKey)&&!writes().length);
+ ()=>!!row()&&keptInOutbox()&&!localStorage.getItem(recoveryKey)&&!writes().length);
 const checkbox=()=>row()?.querySelector('input[type="checkbox"]');
 await tap('saverecovery.edit',control('Edit schedule',row()),()=>onScreen(control('Close details',row()))&&shown(checkbox())&&!checkbox().checked,
  'exact schedule expands and attachment removal defaults to unchecked');
@@ -48,6 +53,7 @@ await tap('saverecovery.keep-saved',control('Keep saved schedule',row()),()=>!ch
 await tap('saverecovery.back-to-chat',button(/^Chats/),()=>!list()&&(!!text()||!!initialChat()),
  'Chats returns to the composer or conversation list');
 if(!text())await chat();
+assert(text()?.value===draft,'returning from Outbox lost the recovered draft');
 await plus('saverecovery.create-menu');
 await tap('saverecovery.create',control(/^Schedule…/),()=>!!create(),
  'Schedule message sheet opens',()=>control('Save schedule',create())?.disabled===false&&create().textContent.includes(draft));
