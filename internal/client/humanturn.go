@@ -16,6 +16,8 @@ import (
 )
 
 var errHumanHistoryConsent = errors.New("human: captured consent differs from local proof")
+var errHumanCapturedConsent = errors.New("human: captured consent differs from local proof")
+var errHumanParticipationEnded = errors.New("human: author or reader participation ended or is held")
 
 // humanAuthorization authenticates author and reader independently against the
 // CAPTURED scopes. It never adds a recipient or turns a guest into a member.
@@ -125,7 +127,7 @@ func humanAuthority(q dbq, conv string, h *envelope.HumanTurn, from, fromFP, to,
 			if historical && m.group != nil && len(context) == 0 {
 				return errHumanHistoryConsent // exact own history may try its verified original witness
 			}
-			return errors.New("human: captured consent differs from local proof")
+			return errHumanCapturedConsent
 		}
 		if scope.PID == h.AuthorPID && (p.Role == "") != h.AgentAuthor() {
 			return errors.New("human: the author's role differs from its captured scope")
@@ -138,7 +140,7 @@ func humanAuthority(q dbq, conv string, h *envelope.HumanTurn, from, fromFP, to,
 		if exactSender || exactReader {
 			retained := historical && (exactSender || memberReader) && p.Held == 0 && p.State == PartDismissed && p.Conflict == ""
 			if !p.Following() && !retained {
-				return errors.New("human: author or reader participation ended or is held")
+				return errHumanParticipationEnded
 			}
 		}
 		sender = sender || exactSender

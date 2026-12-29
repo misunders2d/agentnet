@@ -201,13 +201,13 @@ func (a *Agent) addArchiveConvInbox(ctx context.Context, in envelope.Inner, veri
 	return a.store.addConvInboxWithEntry(ctx, archiveEntry(ctx, in.ID), in, verifiedBy, "", fromQuarantine, also)
 }
 
-func (s *store) addConvInboxWithEntry(ctx context.Context, entry *archiveImportEntry, in envelope.Inner, verifiedBy, state string, fromQuarantine bool, also func(*sql.Tx) error) (string, error) {
+func (s *store) addConvInboxWithEntry(ctx context.Context, entry *archiveImportEntry, in envelope.Inner, verifiedBy, state string, fromQuarantine bool, also func(*sql.Tx) error, beforeInsert ...func(*sql.Tx) error) (string, error) {
 	tx, err := entry.begin(ctx, s)
 	if err != nil {
 		return "", err
 	}
 	defer tx.Rollback()
-	res, keep, err := addConvInboxTx(tx, nil, in, verifiedBy, state, fromQuarantine, also)
+	res, keep, err := addConvInboxTx(tx, nil, in, verifiedBy, state, fromQuarantine, also, beforeInsert...)
 	if err != nil || !keep {
 		return res, err
 	}
@@ -218,7 +218,7 @@ func (s *store) addConvInboxWithEntry(ctx context.Context, entry *archiveImportE
 // wrote stands (a duplicate stored nothing new, a conflict nothing at all,
 // and tx must be rolled back to before the call). st prepares its insert
 // once for a page of messages (receivepage.go); nil runs it directly.
-func addConvInboxTx(tx *sql.Tx, st txStmts, in envelope.Inner, verifiedBy, state string, fromQuarantine bool, also func(*sql.Tx) error) (res string, keep bool, err error) {
+func addConvInboxTx(tx *sql.Tx, st txStmts, in envelope.Inner, verifiedBy, state string, fromQuarantine bool, also func(*sql.Tx) error, beforeInsert ...func(*sql.Tx) error) (res string, keep bool, err error) {
 	hash := contentHash(in)
 	// A copy forwarded as history of this message (same claimed key and
 	// logical id) gives way to the one received directly: the direct copy
@@ -274,6 +274,20 @@ func addConvInboxTx(tx *sql.Tx, st txStmts, in envelope.Inner, verifiedBy, state
 	case !errors.Is(err, sql.ErrNoRows):
 		return "", false, err
 	}
+	// Check only new envelopes. An ID already held follows the normal
+	// INSERT OR IGNORE path without running admission hooks.
+	if len(beforeInsert) != 0 {
+		var exists int
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM inbox WHERE id=?)`, in.ID).Scan(&exists); err != nil {
+			return "", false, err
+		}
+		if exists == 0 {
+			if err := beforeInsert[0](tx); err != nil {
+				return "", false, err
+			}
+		}
+	}
+
 	now := time.Now()
 	// The direct copy takes the history copy's place, never now: its local
 	// arrival stays where this chat already showed it (MEL-941).

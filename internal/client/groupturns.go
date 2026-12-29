@@ -731,8 +731,30 @@ func (a *Agent) admitGroupTurn(ctx context.Context, env envelope.Envelope, in en
 	if groupTurnPreCommit != nil {
 		groupTurnPreCommit()
 	}
+	var beforeInsert []func(*sql.Tx) error
+	if fromQuarantine && in.Human != nil {
+		beforeInsert = append(beforeInsert, func(tx *sql.Tx) error {
+			// Preserve the in-transaction context check's precedence.
+			if check(tx) != nil {
+				return nil
+			}
+			// If any carried proof is new, let normal admission install it
+			// before judging the captured audience.
+			for _, event := range in.Human.Proof {
+				var exists int
+				if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM participation_events WHERE hash=?)`, event.Hash()).Scan(&exists); err != nil || exists == 0 {
+					return nil
+				}
+			}
+			err := humanTurnAuthorization(tx, in, sender.Address, sender.Fingerprint(), a.Address, a.Self().Fingerprint(), false)
+			if errors.Is(err, errHumanCapturedConsent) || errors.Is(err, errHumanParticipationEnded) {
+				return err
+			}
+			return nil
+		})
+	}
 	var checkErr error
-	result, err := a.store.addConvInbox(in, sender.Fingerprint(), "", fromQuarantine, func(tx *sql.Tx) error {
+	result, err := a.store.addConvInboxWithEntry(context.Background(), nil, in, sender.Fingerprint(), "", fromQuarantine, func(tx *sql.Tx) error {
 		if in.Human != nil {
 			if e := insertHumanProof(tx, in.Human); e != nil {
 				return e
@@ -791,7 +813,7 @@ func (a *Agent) admitGroupTurn(ctx context.Context, env envelope.Envelope, in en
 			return e
 		}
 		return queueAlert(tx, in, sender.Fingerprint(), now)
-	})
+	}, beforeInsert...)
 	if errors.Is(err, ErrSharedTopicTitleConflict) {
 		return hold(reasonInvalid, err.Error())
 	}
