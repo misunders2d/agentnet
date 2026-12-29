@@ -1802,10 +1802,11 @@ try {
  // Observe the real exit. Toggling inert here and restoring the chat just
  // for this check made WebKit lay out all 4,000 messages an extra time.
  const checkExit=phoneCard&&(phoneRows.childElementCount>500||phoneRows.hasAttribute('data-long'));
- let skipped=false;
+ let skipped=false, phoneDisplay;
  const exitObserver=checkExit?new MutationObserver(()=>{
   if(!phoneCard.inert||!retained.isConnected)return;
-  skipped=getComputedStyle(phoneCard).display==='none'||getComputedStyle(retained.parentElement).contentVisibility==='hidden'&&getComputedStyle(phoneCard).contentVisibility==='visible';
+  phoneDisplay=getComputedStyle(phoneCard).display;
+  skipped=phoneDisplay==='none'||getComputedStyle(retained.parentElement).contentVisibility==='hidden'&&getComputedStyle(phoneCard).contentVisibility==='visible';
  }):null;
  exitObserver?.observe(phoneCard,{attributes:true,attributeFilter:['inert']});
  // One measurement inside the leaving chat makes the browser style all of its
@@ -1822,6 +1823,7 @@ try {
  reports.historyCloseMs=performance.now()-closeStart;performance.mark('latency:left');
  assert(reports.historyCloseMs<1100,'leaving long history took '+reports.historyCloseMs+'ms');
  if(checkExit)assert(skipped,'a long phone chat still takes part in layout while it leaves');
+ if(checkExit&&CSS.supports('(-moz-appearance: none)'))assert(phoneDisplay==='none','Firefox must remove the long departing phone card from layout');
  assert(!leavingReads,'a leaving long chat was measured '+leavingReads+' times');
  // Swap deliberately retains this exact pane (and its window) if reopened
  // during exit. Wait for retirement before asserting a fresh mount.

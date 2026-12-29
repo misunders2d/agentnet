@@ -1260,6 +1260,20 @@ the same change to Firefox lost the reading position on a quick return.
 element. Chromium, Firefox and WebKit retained the 1,756 px offset at
 both widths, with normal and reduced motion.
 
+The Firefox 157 phone exit later hit 1,441 ms in the Colab held-write
+run. A two-CPU local probe measured 286 ms in the Chats list's scroll
+restore alone. Suppressing the zero-offset write moved that cost to the
+next style read. Firefox now skips layout of the already hidden long
+phone card, as WebKit does. The rebuilt Comic bundle passed the original
+390 px Firefox history gate in 136 ms for older history and 68 ms for
+recent history, with zero layout reads inside the departing log. A
+private warm-return probe retained the same connected long scroller,
+110,743 px offset, visible message and draft. The existing exit observer
+now also requires Firefox to drop the long card from layout. The timed
+exit runs first, without a warmup or altered cleanup timer. Firefox's pane
+test preserved the bare 501-row phone scroller at 1,756 px and passed both
+widths and motion settings.
+
 With 10× history, all six Linux engine and viewport combinations passed
 the same 61 actions. From host activation until Chats had a visible row
 and the old log was inert or gone, plus two animation frames, WebKit

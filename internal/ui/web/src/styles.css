@@ -95,7 +95,7 @@
   .an-swap-gone { position: absolute; inset: 0; pointer-events: none; opacity: 0; content-visibility: hidden; animation: none !important; }
   /* A long phone log can take over a second to lay out just to slide
      away. Keep its scroll container for a quick return, skip its contents.
-     WebKit also needs display:none, which loses the position in Firefox.
+     The engine-specific layout skips below keep short cards animated.
      Never count the rows here (:nth-child): WebKit then counts them all again
      for each row that goes. */
   [data-card][inert]:has([data-part=message-rows][data-long]) { visibility: hidden; }
@@ -106,10 +106,11 @@
   @supports (-webkit-nbsp-mode: space) {
     .an-swap-gone, [data-card][inert]:has([data-part=message-rows][data-long]) { display: none !important; }
   }
-  /* Firefox builds the whole leaving side anew when it leaves the flow. Swap
-     and the timeline put the scrolling back on a quick return. */
+  /* Firefox can lay out an entire retained long phone card when Chats
+     restores its scroll. Skip the already hidden card. Swap and the
+     timeline restore the same scrollers on a quick return. */
   @supports (-moz-appearance: none) {
-    .an-swap-gone { display: none !important; }
+    .an-swap-gone, [data-card][inert]:has([data-part=message-rows][data-long]) { display: none !important; }
   }
   .an-pane-in { animation: an-nudge-in 220ms var(--ease-out-soft) both; }
   /* What leaves is gone quickly (90-100 ms) so the two never sit muddled
