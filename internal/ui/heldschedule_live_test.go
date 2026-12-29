@@ -273,8 +273,9 @@ func TestBrowserHeldAskLive(t *testing.T) {
 		}
 		return requests == 1 && answers == 1
 	}
-	due := time.Now().Add(25 * time.Second)
-	for _, conv := range []string{pair.conv, group} {
+	conversations := []string{pair.conv, group}
+	participants := make(map[string]string, len(conversations))
+	for _, conv := range conversations {
 		p, err := laptop.InviteAgent(ctx, conv, bob.Address, nil, nil, "")
 		if err != nil {
 			t.Fatal(err)
@@ -302,9 +303,14 @@ func TestBrowserHeldAskLive(t *testing.T) {
 			w.api("/api/dm/agent/ask", map[string]any{"id": now.id, "pid": p.PID, "body": now.body})
 			waitFor(t, "the answer at once", func() bool { ms, _ := laptop.ConversationMessages(group); return once(ms, now) })
 		}
+		participants[conv] = p.PID
+	}
+	due := time.Now().Add(15 * time.Second)
+	for _, conv := range conversations {
+		pid := participants[conv]
 		for _, kind := range []string{"question", "task"} {
 			a := ask{conv: conv, body: "phone " + kind, topic: protocol.NewID(), answer: "answer"}
-			a.id = w.ok(map[string]any{"op": "schedule", "do": "create", "body": map[string]any{"conv": conv, "body": a.body, "ask_pid": p.PID, "kind": kind,
+			a.id = w.ok(map[string]any{"op": "schedule", "do": "create", "body": map[string]any{"conv": conv, "body": a.body, "ask_pid": pid, "kind": kind,
 				"topic": a.topic, "due": due.UTC().Format("2006-01-02T15:04:05.000Z"), "timezone": "Asia/Tokyo"}})["v"].(map[string]any)["id"].(string)
 			if kind == "task" {
 				a.answer = "result"
@@ -312,7 +318,7 @@ func TestBrowserHeldAskLive(t *testing.T) {
 			asks = append(asks, a)
 		}
 		in := client.ScheduledSendInput{Conv: conv, Body: "laptop question", Due: due, Timezone: "Europe/Kyiv"}
-		s, err := laptop.ScheduleAsk(in, p.PID, "question", "")
+		s, err := laptop.ScheduleAsk(in, pid, "question", "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -342,7 +348,38 @@ func TestBrowserHeldAskLive(t *testing.T) {
 		return func() bool { ms, _ := agent.ConversationMessages(a.conv); return once(ms, a) }
 	}
 	for _, a := range asks {
-		waitFor(t, "Bob's agent answers "+a.body, has(bob, a))
+		scope := "DM"
+		if a.conv == group {
+			scope = "group"
+		}
+		label := scope + " / " + a.body
+		var requests, replies int
+		complete := false
+		t.Cleanup(func() {
+			if !complete {
+				t.Logf("%s: canonical request rows=%d, linked reply rows=%d, elapsed since due=%s", label, requests, replies, time.Since(due))
+			}
+		})
+		waitFor(t, "Bob's agent answers "+label, func() bool {
+			ms, _ := bob.ConversationMessages(a.conv)
+			requests, replies = 0, 0
+			for _, m := range ms {
+				if m.LID == a.id {
+					requests++
+					if m.Sent < due.Unix() {
+						t.Fatalf("%s: request stamped before the scheduled second", label)
+					}
+				}
+				if m.ReplyTo == a.id && m.Kind == a.answer {
+					replies++
+					if m.Sent < due.Unix() {
+						t.Fatalf("%s: worker reply stamped before the scheduled second", label)
+					}
+				}
+			}
+			complete = once(ms, a)
+			return complete
+		})
 	}
 	runDaemon(t, laptop)
 	w.ok(map[string]any{"op": "reload", "base": pair.base})
