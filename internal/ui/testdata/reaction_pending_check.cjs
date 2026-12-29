@@ -2,12 +2,14 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),http=require('node:http');
 const {createRequire}=require('node:module'),{execFileSync}=require('node:child_process');
 const webDir=path.resolve(__dirname,'../web'),web=createRequire(path.join(webDir,'package.json'));
-const {chromium}=require(process.env.AGENTNET_PLAYWRIGHT||'/media/misunderstood/DATA/projects/mellanni-ai/website/node_modules/playwright');
+const {chromium}=require(process.env.AGENTNET_PLAYWRIGHT||'playwright');
 const work=fs.mkdtempSync(path.join(os.tmpdir(),'agentnet-reaction-pending-'));
 const entry=`
 import React from'react';import{createRoot}from'react-dom/client';
 import{Store,useStore}from'./src/store';import{StoreContext}from'./src/context';import{OwnedContext}from'./src/owned';import{Reactions,useReact}from'./src/features/Message.reactions';
+import{loadEmojiFont}from'./src/features/Emoji';
 const root=document.getElementById('root'),app=document.getElementById('app'),portals=document.getElementById('portals');
+loadEmojiFont('daemon');
 const conv='c'.repeat(64),id='a'.repeat(32),person='linked-person';let kind='dm',store,overview,view,listeners=new Set();
 const peer={id:'peer',label:'Peer'},agent={id:'assistant',label:'Agent',assistant:true,pid:'agent-pid',agent_id:'named-agent'};
 const f=window.fixture={calls:[],reads:[],timings:{},holdNextRead:false,heldReads:[],failRead:false};
@@ -38,10 +40,18 @@ f.grouped=async()=>{view.messages.push({...structuredClone(view.messages[0]),id:
 f.reset();
 function Panel(){const dm=useStore(store,s=>s.dm),thread=useStore(store,s=>s.thread),m=(dm||thread).messages[f.active||0],ctx={conv:(dm||thread).id,dm,thread,overview,canReply:true,names:{}};const react=useReact(m,ctx);return <div data-workspace={store.host.workspace.id} data-generation={f.generation}><button id="add" onClick={()=>{f.timings={input:performance.now(),remove:false};react('👍',false);}}>Add chosen reaction</button><button id="remove" onClick={()=>{f.timings={input:performance.now(),remove:true};react('👍',true);}}>Remove chosen reaction</button><section id="chips"><Reactions m={m} ctx={ctx} can={true} wide={true}/></section><div id="errors">{useStore(store,s=>s.toasts).map(t=><p key={t.id}>{t.text}</p>)}</div></div>}
 // Frame timestamps are measured in the browser, independent of Node/RPC delay.
+// Separate a late DOM update from a stalled renderer. Sample just the
+// first frame after input, independently of the pending-state observer.
+document.addEventListener('click',event=>{
+ if(event.target.id!=='add')return;
+ const timing=f.timings;
+ requestAnimationFrame(()=>{timing.nextFrame=performance.now();});
+});
 new MutationObserver(()=>{
  const timing=f.timings;if(!timing.input)return;
  const pending=!!app.querySelector('#chips [data-reaction-pending]'),mine=!!app.querySelector('#chips [aria-pressed="true"]');
  const m=(store.get().dm||store.get().thread)?.messages[f.active||0];
+ if(pending&&mine===!timing.remove)timing.pendingDOM??=performance.now();
  if(pending&&mine===!timing.remove&&!timing.pendingPaint)requestAnimationFrame(()=>{if(f.timings===timing&&app.querySelector('#chips [data-reaction-pending]'))timing.pendingPaint??=performance.now();});
  if(!pending&&timing.durable&&!!m?.reactions?.some(r=>r.emoji==='👍'&&r.mine)===!timing.remove&&!timing.authoritativePaint)requestAnimationFrame(()=>{if(f.timings===timing&&!app.querySelector('#chips [data-reaction-pending]'))timing.authoritativePaint??=performance.now();});
 }).observe(app,{subtree:true,childList:true,attributes:true});
@@ -51,8 +61,32 @@ const aliases={'optimistic.mjs':'static/optimistic.mjs','pictures.mjs':'static/p
 fs.cpSync(path.join(webDir,'src'),path.join(work,'src'),{recursive:true});for(const[k,v]of Object.entries(aliases))fs.copyFileSync(path.resolve(webDir,'../',v),path.join(work,'src',k));fs.symlinkSync(path.join(webDir,'node_modules'),path.join(work,'node_modules'),'dir');
 const bundle=web('esbuild').buildSync({stdin:{contents:entry,resolveDir:work,loader:'tsx'},bundle:true,format:'esm',platform:'browser',target:'es2022',jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'},write:false,logLevel:'silent'}).outputFiles[0].text;
 const cssFile=path.join(work,'style.css');execFileSync(process.execPath,[path.join(webDir,'node_modules/@tailwindcss/cli/dist/index.mjs'),'-i',path.join(work,'src/styles.css'),'-o',cssFile,'--minify'],{cwd:work,stdio:'pipe'});const css=fs.readFileSync(cssFile,'utf8');
-const server=http.createServer((req,res)=>{if(req.url==='/style.css'){res.setHeader('Content-Type','text/css');return res.end(css);}if(req.url==='/fixture.mjs'){res.setHeader('Content-Type','text/javascript');return res.end(bundle);}res.setHeader('Content-Type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><link rel="stylesheet" href="/style.css"><style>body{font:16px system-ui}button{min-height:44px;margin:3px}#chips{padding:12px}</style><div id="root" class="an-root" data-theme="light"><div id="app" class="an-app"></div><div id="portals"></div></div><script type="module" src="/fixture.mjs"></script>');});
+// Serve the same document-level font faces as the installed Comic skin.
+// Only package assets are routable. No filesystem paths come from requests.
+const skinDir=path.resolve(webDir,'../static/skins/comic');
+const manifest=JSON.parse(fs.readFileSync(path.join(skinDir,'skin.json'),'utf8'));
+const assets=new Map([
+ ['/style.css',['text/css',css]],
+ ['/fixture.mjs',['text/javascript',bundle]],
+ ['/'+manifest.document,['text/css',fs.readFileSync(path.join(skinDir,manifest.document))]],
+]);
+for(const file of manifest.files.filter(file=>file.startsWith('m/fonts/'))){
+ assets.set('/'+file,['font/woff2',fs.readFileSync(path.join(skinDir,file))]);
+}
+const server=http.createServer((req,res)=>{
+ const asset=assets.get(req.url);
+ if(asset){res.setHeader('Content-Type',asset[0]);return res.end(asset[1]);}
+ if(req.url!=='/'){res.writeHead(404);return res.end();}
+ res.setHeader('Content-Type','text/html');
+ res.end(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,">
+ <link rel="stylesheet" href="/${manifest.document}"><link rel="stylesheet" href="/style.css">
+ <style>body{font:16px system-ui}button{min-height:44px;margin:3px}#chips{padding:12px}</style>
+ <div id="root" class="an-root" data-theme="light"><div id="app" class="an-app relative"></div><div id="portals" class="an-portals"></div></div>
+ <script type="module" src="/fixture.mjs"></script>`);
+});
 (async()=>{let browser;try{await new Promise(r=>server.listen(0,'127.0.0.1',r));browser=await chromium.launch({executablePath:process.env.AGENTNET_CHROMIUM||'/usr/bin/chromium',headless:true});const page=await browser.newPage({viewport:{width:1000,height:700}}),errors=[];page.on('pageerror',e=>errors.push(String(e)));await page.goto('http://127.0.0.1:'+server.address().port);await page.locator('#add').waitFor();
+ assert(await page.evaluate(()=>Array.from(document.fonts).some(face=>face.family==='Twemoji')),
+  'installed Comic document stylesheet must register Twemoji');
  const report=[];
  const chips=page.locator('#chips'),own=()=>chips.locator('[aria-pressed="true"]');
  const reset=async(mode='dm',mine=false)=>{const generation=await page.evaluate(({mode,mine})=>{fixture.setup(mode,mine);return fixture.generation;},{mode,mine});await page.waitForFunction(generation=>Number(document.querySelector('[data-generation]')?.dataset.generation)===generation,generation);await page.locator('#add').waitFor();};
@@ -62,8 +96,17 @@ const server=http.createServer((req,res)=>{if(req.url==='/style.css'){res.setHea
   await reset(mode);
   await page.locator('#add').click();
   try{await page.waitForFunction(()=>Number.isFinite(fixture.timings.pendingPaint),{},{timeout:500});}
-  catch(e){console.log(JSON.stringify({case:mode+' pending timeout',diagnostic:await page.evaluate(()=>({timings:fixture.timings,now:performance.now(),calls:fixture.calls.length,text:document.querySelector('#chips')?.textContent,errors:document.querySelector('#errors')?.textContent}))}));throw e;}
-  const pending=await page.evaluate(()=>({input:fixture.timings.input,paint:fixture.timings.pendingPaint,calls:fixture.calls.length,durable:fixture.calls[0]?.durable,pending:document.querySelector('#chips').textContent,authoritative:(fixture.store.get().dm||fixture.store.get().thread).messages[0].reactions[0].mine}));
+  catch(e){
+   const diagnostic=await page.evaluate(()=>({
+    timings:fixture.timings,now:performance.now(),calls:fixture.calls.length,visibility:document.visibilityState,
+    pending:!!document.querySelector('#chips [data-reaction-pending]'),
+    pressed:!!document.querySelector('#chips [aria-pressed="true"]'),
+    emoji:Array.from(document.fonts).find(face=>face.family==='Twemoji')?.status,
+    text:document.querySelector('#chips')?.textContent,errors:document.querySelector('#errors')?.textContent
+   }));
+   console.log(JSON.stringify({case:mode+' pending timeout',diagnostic}));throw e;
+  }
+  const pending=await page.evaluate(()=>({input:fixture.timings.input,dom:fixture.timings.pendingDOM,frame:fixture.timings.nextFrame,paint:fixture.timings.pendingPaint,calls:fixture.calls.length,durable:fixture.calls[0]?.durable,pending:document.querySelector('#chips').textContent,authoritative:(fixture.store.get().dm||fixture.store.get().thread).messages[0].reactions[0].mine}));
   assert(pending.paint-pending.input<500,'local pending reaction exceeds owner’s 500ms target');assert(!pending.durable,'pending paint precedes deliberately delayed durable API');assert.equal(pending.authoritative,false,'local feedback never mutates authoritative DTO');assert.match(pending.pending,/updating|saving|pending/i,'pending is truthful');
   await page.evaluate(()=>{fixture.frames=[];fixture.frameTimes=[];fixture.sampling=true;const tick=()=>{if(!fixture.sampling)return;fixture.frames.push(document.querySelectorAll('#chips [aria-pressed="true"]').length);fixture.frameTimes.push(performance.now());requestAnimationFrame(tick);};requestAnimationFrame(tick);});
   if(mode==='dm'&&process.env.AGENTNET_REACTION_EVIDENCE){fs.mkdirSync(process.env.AGENTNET_REACTION_EVIDENCE,{recursive:true});await page.screenshot({path:path.join(process.env.AGENTNET_REACTION_EVIDENCE,'pending-dm.png')});}
@@ -74,7 +117,7 @@ const server=http.createServer((req,res)=>{if(req.url==='/style.css'){res.setHea
   const timing=await page.evaluate(()=>({input:fixture.timings.input,durable:fixture.calls[0].durable,paint:fixture.timings.authoritativePaint,body:fixture.calls[0].body}));
   assert.equal(timing.body.conv,mode==='thread'?undefined:'c'.repeat(64));assert.equal(timing.body.id,'a'.repeat(32));assert.equal(timing.body.dir,'in');assert.equal(timing.body.emoji,'👍');
   const frameGaps=await page.evaluate(()=>fixture.frameTimes.slice(1).map((at,i)=>at-fixture.frameTimes[i]));
-  report.push({case:mode+' delayed add',localPending:pending.paint-pending.input,durableAPI:timing.durable-timing.input,authoritativePaint:timing.paint-timing.input,sampledFrames:frames.length,maxFrameGap:Math.max(0,...frameGaps)});
+  report.push({case:mode+' delayed add',localPending:pending.paint-pending.input,domMs:pending.dom-pending.input,nextFrameMs:pending.frame-pending.input,durableAPI:timing.durable-timing.input,authoritativePaint:timing.paint-timing.input,sampledFrames:frames.length,maxFrameGap:Math.max(0,...frameGaps)});
   await page.locator('#remove').click();await page.waitForFunction(()=>!document.querySelector('#chips [aria-pressed="true"]'),{},{timeout:500});assert.match(await chips.innerText(),/Updating your reaction/);assert.match(await chips.innerText(),/👍/);assert.equal(await chips.getByRole('img',{name:/an agent/}).count(),1,'agent mark survives local removal');await count(2);await page.evaluate(()=>fixture.finish(1));await settled();assert.equal(await own().count(),0);
  }
  await reset();await page.locator('#add').click();await count(1);await page.evaluate(()=>fixture.finish(0,true));await settled();assert.equal(await own().count(),0);await page.getByText('Reaction could not be stored. Try again when connected.',{exact:true}).waitFor();assert.equal(await chips.getByRole('img',{name:/an agent/}).count(),1);report.push({case:'rollback',ok:true});
@@ -91,6 +134,8 @@ const server=http.createServer((req,res)=>{if(req.url==='/style.css'){res.setHea
  await reset();await page.locator('#add').click();await count(1);await page.evaluate(()=>{fixture.store.set({tab:'settings'});fixture.finish(0,true);});await settled();assert.equal(await page.locator('#errors').innerText(),'','a hidden chat does not send its late error into Settings');assert.equal(await own().count(),0);report.push({case:'hidden chat tab completion fenced',ok:true});
  await reset();await page.locator('#add').click();await count(1);await page.evaluate(()=>{fixture.old=fixture.calls[0];fixture.setup('group',false);fixture.old.reject(Error('OLD WORKSPACE ERROR'));});await page.locator('[data-workspace="fixture-group"]').waitFor();assert.equal(await page.locator('#errors').innerText(),'');assert.equal(await own().count(),0);assert.equal(await page.evaluate(()=>fixture.calls.length),0);report.push({case:'old workspace completion fenced',ok:true});
  await reset();await page.locator('#add').click();await count(1);await page.evaluate(()=>fixture.deleted());await page.waitForFunction(()=>!document.querySelector('#chips').textContent);await page.evaluate(()=>fixture.finish(0,true));assert.equal(await page.locator('#errors').innerText(),'');assert.equal(await chips.innerText(),'');report.push({case:'deletion',ok:true});
+ assert(await page.evaluate(()=>Array.from(document.fonts).some(face=>face.family==='Twemoji'&&face.status==='loaded')),
+  'installed Comic emoji font must load during the interaction');
  assert.deepEqual(errors,[]);console.log(JSON.stringify({ok:true,report,pageErrors:errors}));
 
  }finally{await browser?.close();server.closeAllConnections();await new Promise(r=>server.close(r));fs.rmSync(work,{recursive:true,force:true});}})().catch(e=>{console.error(e.stack);process.exitCode=1;});
