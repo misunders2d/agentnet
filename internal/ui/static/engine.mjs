@@ -11431,7 +11431,11 @@ export class Engine {
     const checks = [], c = await this.store.get("convs", n.conv) || await this.groupRecord(n.conv);
     if (!c) throw new Hold("proof_pending", "the conversation is not here (yet)");
     if (n.ref.fingerprint !== pin.fingerprint) throw new Hold("invalid", "an edit to a captured audience comes only from the key that sent its turn");
-    const rows = (await this.authorityRows({ conv: n.conv, lid: n.ref.id }, checks)).filter((r) => !r.control && !r.aside && !r.history && !r.to && r.fp === n.ref.fingerprint); // received under that key
+    // A linked DM member may only have the original via verified own-device
+    // history. Its retained author key and captured proof still bind the edit.
+    const rows = (await this.authorityRows({ conv: n.conv, lid: n.ref.id }, checks)).filter((r) =>
+      !r.control && !r.aside && !r.to && r.fp === n.ref.fingerprint &&
+      (!r.history || c.kind !== "group" && r.replica && r.synced_key && wire.rootMember(wire.parseRoot(c.root), this.me.person)));
     const turn = rows.find((r) => r.human);
     if (!rows.length) throw new Hold("proof_pending", "the edited turn is not here (yet)");
     if (!turn) throw new Hold("invalid", "an edit carries a captured audience its turn did not");

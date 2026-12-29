@@ -616,6 +616,50 @@ for (const ending of ['original', 'self']) {
  check((await b.groupThread(conv)).guests.find(x=>x.pid===leave.pid).state==='dismissed','guest may leave without member rights');
  check((await b.groupThread(conv)).messages.some(m=>m.pid===leave.pid&&m.event_type==='dismiss'&&m.event===g.me.label+' left this group.'),'self departure retains person/group wording');
 }
+// A newly linked member receives an original only through own-device history.
+{
+ const w=await world(),{alice:a,bob:b,carol:c,mallory:d,conv}=w;
+ await w.receive(await w.from(a,b,{body:'establish member DM'}),b);
+ const first=await a.changeHuman('invite',{conv,host:c.address});
+ await w.drain(c);await w.drain(b);await w.accept(first.pid);
+ const sent=await b.sendDM({conv,body:'historical captured original'});
+ await w.drain(a);
+ const original=(await a.store.all('inbox')).find(r=>r.lid===sent.lid);
+ check(original?.human?.audience.length===1,'member turn has one captured guest scope');
+ const second=await a.changeHuman('invite',{conv,host:d.address});
+ await w.drain(d);await w.drain(b);await d.changeHuman('decide',{pid:second.pid,accept:true});
+ await w.drain(a);await w.drain(b);
+ const wider=await b.sendDM({conv,body:'newer audience'});
+ const widerProof=(await b.store.all('outbox')).find(r=>r.lid===wider.lid)?.human;
+ check(widerProof?.audience.length===2,'broader control carries real consent for two guests');
+
+ const phone=await w.sibling(a,'alice/edit-phone',true),dev=a.me.devices.find(x=>x.address===phone.address),chat=await a.store.get('convs',conv);
+ await w.receive(await w.from(a,phone,{body:'establish linked member DM'}),phone);
+ const ref={id:original.lid,fingerprint:b.fp};
+ const control=(fields={},sender=b)=>w.from(sender,phone,{v:3,root:undefined,sub:wire.SubRevision,body:JSON.stringify({rev:1,text:'historical correction'}),ref,human:original.human,...fields});
+ const revision=await w.receive(await control(),phone);
+ check((await phone.store.get('held',revision))?.reason==='proof_pending','captured edit waits for the exact original');
+ const history=await a.historyCopy(dev,chat,a.itemOf(original,false));
+ await w.receive(history.envelope,phone);
+ const stored=await phone.store.get('inbox',original.id);
+ check(stored?.history&&stored.fp===b.fp&&stored.conv===conv&&stored.lid===ref.id&&JSON.stringify(stored.human)===JSON.stringify(original.human),'history keeps exact conversation, target, author key and captured consent');
+
+ await phone.retryHeld();
+ const shown=async()=>(await phone.dm(conv)).messages.find(r=>r.lid===ref.id);
+ check(!await phone.store.get('held',revision)&&(await shown())?.text==='historical correction','exact historical original releases the held edit and shows its revision');
+
+ for(const [raw,reason,message] of [
+  [await control({ref:{...ref,id:id()}}),'proof_pending','different target remains missing'],
+  [await control({},a),'invalid','different signer cannot edit'],
+  [await control({human:widerProof}),'invalid','wider captured audience cannot edit'],
+ ]){
+  const rejected=await w.receive(raw,phone);
+  check((await phone.store.get('held',rejected))?.reason===reason&&!await phone.store.get('inbox',rejected),message);
+ }
+ const deletion=await w.receive(await control({sub:wire.SubRetraction,body:'{}'}),phone);
+ check(!!await phone.store.get('inbox',deletion)&&(await shown())?.deleted&&(await phone.store.get('inbox',original.id)).body==='','exact historical original accepts deletion and blanks original text');
+}
+
 // Pre-upgrade forwarded lifecycle copies used the transport member as author.
 // Repair a completed own-human job without resetting history or hiding holds.
 {
