@@ -817,7 +817,7 @@ if(process.env.AGENTNET_REPLY_AGENT_TAG==='1'){
    // Time real input through a paint opportunity. The next actionable control
    // must be visible before a menu/reveal stage ends.
    const stage=async(name,input,kind,action,selector,{hidden=false,text,also}={})=>{
-    await input.evaluate((target,{kind,selector,hidden,text,also})=>{
+    const point=await input.evaluate((target,{kind,selector,hidden,text,also})=>{
      const root=target.getRootNode();
      window.replyFeedback=null;
      const events=kind==='hover'?['pointerenter']:kind==='key'?['keydown']:['pointerdown','mousedown'];
@@ -852,9 +852,16 @@ if(process.env.AGENTNET_REPLY_AGENT_TAG==='1'){
       requestAnimationFrame(frame);
      }
      for(const type of events)target.addEventListener(type,begin,true);
+     // Use the target we just instrumented. A second locator.hover() lookup
+     // would scroll and wait for stability again between real pointer moves.
+     if(kind==='hover'){
+      const rect=target.getBoundingClientRect(),x=rect.left+rect.width/2,y=rect.top+rect.height/2;
+      if(!target.contains(root.elementFromPoint(x,y)))throw Error('Reply hover target is not under the pointer');
+      return {x,y};
+     }
     },{kind,selector,hidden,text,also});
     const start=performance.now();
-    await action();
+    await action(point);
     const feedback=await page.waitForFunction(()=>window.replyFeedback,null,{timeout:1100});
     const {elapsed,visible}=await feedback.jsonValue();
     const driverMs=Math.round(performance.now()-start);
@@ -876,8 +883,9 @@ if(process.env.AGENTNET_REPLY_AGENT_TAG==='1'){
     }else if(measure){
      const tools='[data-mid="'+id+'"] [data-part=message-tools]';
      const bubble=row.locator('[data-message-bubble]').first(),bar=row.locator('[data-part=message-tools]').first();
-     await observe('reveal corner',bubble,'hover',()=>bubble.hover(),tools+(menu?' button[aria-label="More actions"]':' button[aria-label="React"]'));
-     await observe('hover tools',bar,'hover',()=>bar.hover(),menu?tools+':hover button[aria-label="More actions"]':tools+'[data-open] button[aria-label="Reply"]');
+     const move=({x,y})=>page.mouse.move(x,y);
+     await observe('reveal corner',bubble,'hover',move,tools+(menu?' button[aria-label="More actions"]':' button[aria-label="React"]'));
+     await observe('hover tools',bar,'hover',move,menu?tools+':hover button[aria-label="More actions"]':tools+'[data-open] button[aria-label="Reply"]');
     }else await openTools(row);
     if(menu){
      const more=row.getByRole('button',{name:'More actions',exact:true});
@@ -902,22 +910,23 @@ if(process.env.AGENTNET_REPLY_AGENT_TAG==='1'){
    const journeyStart=performance.now();
    await reply('foreign-answer',true);
    await chip.waitFor({timeout:1100});
-   const blockedBetweenStagesMs=await page.evaluate(()=>{
+   const {blocked:blockedBetweenStagesMs,gaps}=await page.evaluate(()=>{
     const journey=window.replyJourney;
     cancelAnimationFrame(journey.frame);
     delete window.replyJourney;
     const end=journey.stages.at(-1)[1];
     if(end-journey.last>=50)journey.gaps.push([journey.last,end]);
-    return journey.gaps.reduce((sum,[from,to])=>{
+    const blocked=journey.gaps.reduce((sum,[from,to])=>{
      to=Math.min(to,end);
      if(to<=from)return sum;
      const overlap=journey.stages.reduce((ms,[start,finish])=>
       ms+Math.max(0,Math.min(finish,to)-Math.max(start,from)),0);
      return sum+Math.max(0,to-from-overlap);
     },0);
+    return {blocked,gaps:journey.gaps.map(([from,to])=>({fromFirstInputMs:from-journey.stages[0][0],durationMs:to-from}))};
    });
    const replyBrowserMs=Object.values(timings).reduce((sum,stage)=>sum+stage.browserMs,blockedBetweenStagesMs);
-   timings.replyJourney={browserMs:replyBrowserMs,blockedBetweenStagesMs,driverMs:Math.round(performance.now()-journeyStart)};
+   timings.replyJourney={browserMs:replyBrowserMs,blockedBetweenStagesMs,gaps,driverMs:Math.round(performance.now()-journeyStart)};
    console.log('reply journey timings',skin,room,width,JSON.stringify(timings));
    assert(replyBrowserMs<1100,`${skin} ${room} ${width} reply journey took ${replyBrowserMs} ms in browser`);
    await quote.waitFor();
