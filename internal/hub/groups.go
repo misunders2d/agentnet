@@ -244,7 +244,10 @@ func (s *store) groupChain(caller, conv, bootstrap string, after int64) (protoco
 }
 func (s *store) groupHeads(caller string) ([]protocol.GroupHead, error) {
 	out := []protocol.GroupHead{}
-	tx, err := s.db.Begin()
+	// Every pass of a push stream reads these, so one committed snapshot is
+	// enough: on the writer, each live message waited behind other senders'
+	// disk syncs before it was pushed.
+	tx, err := s.reader().Begin()
 	if err != nil {
 		return out, err
 	}

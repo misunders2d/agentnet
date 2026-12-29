@@ -14,6 +14,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/misunders2d/agentnet/internal/envelope"
 	"github.com/misunders2d/agentnet/internal/protocol"
 )
 
@@ -69,6 +70,56 @@ func TestStreamReadsCommittedStateWhileWriterIsHeld(t *testing.T) {
 	if err != nil || len(receipts) != 1 || receipts[0].ID != id || receipts[0].State != protocol.StateDelivered {
 		t.Fatalf("receipts after commit: %v, %v", receipts, err)
 	}
+}
+
+// A committed live message is pushed while another write still waits for the
+// disk: no read a stream makes on each pass may queue behind the Hub's writer.
+func TestStreamPushesLiveMessageWhileWriterIsHeld(t *testing.T) {
+	h, _, _ := testHub(t)
+	alice, bob := enroll(t, h, "alice"), enroll(t, h, "bob")
+	first := sendMessage(t, h, alice, bob)
+	events := pushStream(t, h, bob)
+	pushed := func(id string) {
+		t.Helper()
+		timeout := time.After(5 * time.Second)
+		for {
+			select {
+			case e, ok := <-events:
+				if !ok {
+					t.Fatal("stream ended")
+				}
+				if e.name == "message" && strings.Contains(e.data, id) {
+					return
+				}
+			case <-timeout:
+				t.Fatalf("live message %s waited for the Hub's writer", id)
+			}
+		}
+	}
+	pushed(first)
+
+	r, err := bob.id.Public(bob.addr).Recipient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, err := envelope.Seal(envelope.Inner{ID: protocol.NewID(), From: alice.addr, To: bob.addr, TS: time.Now().Unix(), Kind: envelope.KindMessage, Body: "x"}, alice.id.Sign, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.store.putMessage(env, raw, alice.id.Public(alice.addr).Fingerprint(), time.Now(), protocol.MessageLaneLive); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := h.store.db.Begin() // the next writer holds the connection
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	h.streams.notify(bob.addr)
+	pushed(env.ID)
 }
 
 // An HTTP/2 push stream stays open while idle for longer than the per-write
