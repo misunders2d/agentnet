@@ -240,7 +240,8 @@ try {
  const counts={overview:0,dm:0,typing:0,catalogs:0},listeners=new Set();
  const emit=hint=>{seq++;for(const fn of listeners)fn({type:'change',seq,...(hint?{hint}:{})});};
  let openTarget;
- const host={version:1,platform:window.__agentnetLatencyPlatform||query.get('platform')||'daemon',workspace:{id:suite==='workspaces'?'latency':'latency-'+suite+'-'+(p1||'baseline')+'-'+crypto.randomUUID(),name:'Fixture',state:'enrolled'},skins:[{id:'comic',name:'Comic',api:1}],onSkinsChange:()=>()=>{},onOpen:fn=>{openTarget=fn;},listen:fn=>{listeners.add(fn);return()=>listeners.delete(fn);},
+ const mediaReady=window.__agentnetBundledMediaReady;
+ const host={version:1,...(typeof mediaReady==='function'?{waitForMediaPlayback:()=>mediaReady()}:{}),platform:window.__agentnetLatencyPlatform||query.get('platform')||'daemon',workspace:{id:suite==='workspaces'?'latency':'latency-'+suite+'-'+(p1||'baseline')+'-'+crypto.randomUUID(),name:'Fixture',state:'enrolled'},skins:[{id:'comic',name:'Comic',api:1}],onSkinsChange:()=>()=>{},onOpen:fn=>{openTarget=fn;},listen:fn=>{listeners.add(fn);return()=>listeners.delete(fn);},
   async api(path,body){
    if(extended){
     const u=new URL(path,location.href),p=u.pathname;

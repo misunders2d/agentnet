@@ -1,5 +1,5 @@
-// Play reads the file, then waits for window.__agentnetBundledMediaReady (the
-// Linux app finds its bundled players off the page's thread). Close during
+// Play reads the file, then waits for the host to finish preparing bundled
+// Linux players off the page’s thread. Close during
 // that wait must end the attempt: when the promise settles later, nothing may
 // mount, play or touch a newer attempt (filechip_text_rendered_test.go).
 // The promise and play() are stand-ins, the file is synthetic silence, and
@@ -30,6 +30,9 @@ async function check(browser, width) {
       URL.revokeObjectURL = u => { w.revoked.push(u); revoke(u); };
     });
     await p.goto(process.argv[2]);
+    await p.waitForFunction(() => typeof window.agentnet?.waitForMediaPlayback === 'function');
+    // The loader must capture the native bridge. The skin only sees its host.
+    await p.evaluate(() => { delete window.__agentnetBundledMediaReady; });
     await p.getByRole('button', { name: /^Bob/ }).first().click();
     const card = p.getByRole('group', { name: 'Audio ' + name, exact: true });
     const play = card.getByRole('button', { name: 'Play audio ' + name, exact: true });

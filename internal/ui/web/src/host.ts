@@ -148,6 +148,8 @@ export interface Host {
   stage(file: File): Promise<unknown>;
   /** Optional native OS file grants; return true only for this visible target. */
   onFileDrop?(handler: (drop: FileDrop) => boolean): () => void;
+  /** AppImage only. Wait for this window's local decoder preparation before mounting a player. */
+  waitForMediaPlayback?(): Promise<void>;
   /** Optional authenticated local sender preparation; never a relay service. */
   prepareVideo?(file: File, signal: AbortSignal): Promise<File>;
   /** Desktop shell only; actions on this computer, never membership APIs. */

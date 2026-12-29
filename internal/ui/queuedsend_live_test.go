@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -132,8 +131,8 @@ func TestLiveFileSendToHumanReceiverQueuesWhileSpoolBusy(t *testing.T) {
 	}
 }
 
-// The incident in MEL-748, end to end through the app's own calls: a chain
-// request that hangs must not make the composer wait, cancel the message or show
+// The incident in MEL-748, end to end through the app's own calls: a message
+// submission that hangs must not make the composer wait, cancel the message or show
 // a request URL, and the same message sent again stays one message.
 func TestLiveSendAcceptsThroughAStalledRequest(t *testing.T) {
 	alice, bob, live, hub := liveWorldHub(t)
@@ -159,7 +158,8 @@ func TestLiveSendAcceptsThroughAStalledRequest(t *testing.T) {
 	}
 	release := make(chan struct{})
 	var once sync.Once
-	var held atomic.Int64
+	var entered sync.Once
+	held := make(chan struct{})
 	free := func() {
 		once.Do(func() {
 			hub.SetHold(nil)
@@ -168,14 +168,11 @@ func TestLiveSendAcceptsThroughAStalledRequest(t *testing.T) {
 	}
 	defer free()
 	hub.SetHold(func(r *http.Request) {
-		if r.Header.Get(protocol.HeaderAgent) == bob.Address && (strings.HasPrefix(r.URL.Path, "/v1/persons/") || r.URL.Path == "/v1/stream") {
-			if strings.HasPrefix(r.URL.Path, "/v1/persons/") {
-				held.Add(1)
-			}
+		if r.Header.Get(protocol.HeaderAgent) == bob.Address && r.Method == http.MethodPost && r.URL.Path == "/v1/messages" {
+			entered.Do(func() { close(held) })
 			<-release
 		}
 	})
-	bob.NetworkChanged() // end live-list currency so this send stalls on its roster GET
 
 	id, started := protocol.NewID(), time.Now()
 	sent, err := live.SendDM(DMDraft{ID: id, Conv: conv, Body: "kept through a stall"})
@@ -197,6 +194,12 @@ func TestLiveSendAcceptsThroughAStalledRequest(t *testing.T) {
 			t.Fatalf("request text in the chat: %q", words)
 		}
 	}
+	select {
+	case <-held:
+	case <-ctx.Done():
+		t.Fatal("no message submission reached the stall")
+	}
+
 	// Send again while the first attempt is still out: the same message.
 	again, err := live.SendDM(DMDraft{ID: id, Conv: conv, Body: "kept through a stall"})
 	if err != nil {
@@ -237,16 +240,14 @@ func TestLiveSendAcceptsThroughAStalledRequest(t *testing.T) {
 		t.Fatalf("a held message left its chat or lost its words: %+v", rows)
 	}
 
-	if rows = queuedRowsOf(t, live, conv, id); len(rows) != 1 || rows[0].QueuedSend == nil {
+	// The queued draft has reached the outbox, but the Hub has not accepted it.
+	if rows = queuedRowsOf(t, live, conv, id); len(rows) != 1 || rows[0].Delivery != "queued" {
 		t.Fatalf("not waiting on the stall: %+v", rows)
-	}
-	if held.Load() == 0 {
-		t.Fatal("no request ever hit the stall")
 	}
 	free()
 	var stored DMMessage
 	for deadline := time.Now().Add(60 * time.Second); ; time.Sleep(50 * time.Millisecond) {
-		if rows = queuedRowsOf(t, live, conv, id); len(rows) == 1 && rows[0].QueuedSend == nil {
+		if rows = queuedRowsOf(t, live, conv, id); len(rows) == 1 && rows[0].QueuedSend == nil && (rows[0].Delivery == "custody" || rows[0].Delivery == "delivered") {
 			stored = rows[0]
 			break
 		}

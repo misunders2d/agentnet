@@ -111,6 +111,9 @@ that person.
   `EventSource`, page globals (`window.agentnet…`) or anything outside the
   root: no `document.body`/`documentElement` writes (theme, `lang`, classes,
   styles), no `document.querySelector`/`activeElement` (use `owned.tsx`).
+  Media playback waits through optional `host.waitForMediaPlayback()`, not
+  through a shell global. Keep the existing loading and cancel controls and
+  recheck the active attempt before mounting a player after the wait.
   Every Base UI portal gets `container={usePortal()}`; dialogs use
   `modal="trap-focus"` and spread `useModal(open)` on their `Dialog.Popup`
   (aria-modal, the app behind inert, Tab kept inside), and menus use

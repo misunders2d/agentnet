@@ -951,9 +951,8 @@ function VideoFile({ m, f, inViewer = false, bare = false }: { m: AnyMsg; f: Fil
       if (webkitGTK && (type === "video/mp4" || type === "video/quicktime")) {
         try { b = interleaveMp4(b); type = "video/mp4"; } catch { /* the bytes as sent */ }
       }
-      const prepare = (window as Window & { __agentnetBundledMediaReady?: () => Promise<void> }).__agentnetBundledMediaReady;
-      if (prepare) {
-        await prepare();
+      if (store.api.host.waitForMediaPlayback) {
+        await store.api.host.waitForMediaPlayback();
         if (!mounted.current || leavingRef.current || generation.current !== visit || !store.isActive()) return;
       }
       const blob = new Blob([b as BlobPart], { type });

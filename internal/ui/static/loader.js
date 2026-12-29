@@ -235,8 +235,10 @@
     } catch (e) { settle(); throw e; }
   };
   const onBack = window.__agentnetPlatform === "android" ? window.__agentnetOnBack : !nativeAppJSON ? browserBackNavigation() : undefined;
+  const mediaReady = window.__agentnetBundledMediaReady;
   const common = {
     version: 1,
+    ...(typeof mediaReady === "function" ? { waitForMediaPlayback: () => mediaReady() } : {}),
     ...(onBack ? { onBack } : {}),
     openLink: (value) => openPortable(value),
     ...(window.__agentnetPlatform === "android" ? { platform: "android", android: window.__agentnetAndroid, onBack: window.__agentnetOnBack } : {}),
