@@ -283,14 +283,20 @@ func TestNeedsHumanInChatNotRepeatedAsOwnReport(t *testing.T) {
 		w.bob.store.db.QueryRow(`SELECT count(*) FROM reported WHERE item=? AND recipient=?`, id, phone.Address).Scan(&n)
 		return n
 	}
-	w.bob.sendReviewNoticeInPass(tctx(t))
-	if n := told(q.ID); n != 0 {
-		t.Fatalf("the question posted in chat was also reported to the host's phone (%d)", n)
-	}
-	// Control: the same question without its chat reply is reported.
-	if _, err := w.bob.store.db.Exec(`UPDATE inbox SET result_id=NULL WHERE id=?`, q.ID); err != nil {
-		t.Fatal(err)
-	}
-	w.bob.sendReviewNoticeInPass(tctx(t))
+	func() {
+		// Both passes must run, with no background pass between the
+		// negative assertion and the control mutation.
+		w.bob.reviewMu.Lock()
+		defer w.bob.reviewMu.Unlock()
+		w.bob.sendReviewNoticeInPass(tctx(t))
+		if n := told(q.ID); n != 0 {
+			t.Fatalf("the question posted in chat was also reported to the host's phone (%d)", n)
+		}
+		// Control: the same question without its chat reply is reported.
+		if _, err := w.bob.store.db.Exec(`UPDATE inbox SET result_id=NULL WHERE id=?`, q.ID); err != nil {
+			t.Fatal(err)
+		}
+		w.bob.sendReviewNoticeInPass(tctx(t))
+	}()
 	eventually(t, "the unposted question reported to the phone", func() bool { return told(q.ID) == 1 })
 }
