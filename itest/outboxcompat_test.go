@@ -47,7 +47,7 @@ func TestCLIOutboxCompat(t *testing.T) {
 	os.MkdirAll(work, 0o700)
 	c.run("--home", "bob", "responder", "set", "--harness", "claude", "--dir", work, "--timeout", "30s")
 	c.env = []string{"PATH=" + stubDir + string(os.PathListSeparator) + os.Getenv("PATH")}
-	c.start("bob.log", "--home", "bob", "daemon")
+	stopBob := c.start("bob.log", "--home", "bob", "daemon")
 	c.env = nil
 	old.start("alice.log", "--home", "alice", "daemon")
 
@@ -84,8 +84,35 @@ func TestCLIOutboxCompat(t *testing.T) {
 			t.Fatalf("bob's task: %+v", m)
 		}
 	}
+	runs := filepath.Join(c.dir, "bob", "runs")
+	waitFor(t, "bob's job files removed while warm", func() bool {
+		return outboxRunFilesGone(runs)
+	})
+	stopBob()
 	waitFor(t, "bob's run folder removed", func() bool {
-		entries, err := os.ReadDir(filepath.Join(c.dir, "bob", "runs"))
+		entries, err := os.ReadDir(runs)
 		return err == nil && len(entries) == 0
 	})
+}
+
+// The fixture runs one worker. Its private warm directory can outlive the
+// task, but the worker must leave no input, result or other entries in it.
+func outboxRunFilesGone(runs string) bool {
+	entries, err := os.ReadDir(runs)
+	if err != nil || len(entries) > 1 {
+		return false
+	}
+	if len(entries) == 0 {
+		return true
+	}
+	entry := entries[0]
+	if !entry.IsDir() || !strings.HasPrefix(entry.Name(), "warm-") {
+		return false
+	}
+	info, err := entry.Info()
+	if err != nil || info.Mode() != os.ModeDir|0o700 {
+		return false
+	}
+	files, err := os.ReadDir(filepath.Join(runs, entry.Name()))
+	return err == nil && len(files) == 0
 }

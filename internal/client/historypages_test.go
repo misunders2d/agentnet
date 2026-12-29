@@ -22,6 +22,8 @@ func pageDescriptors(t *testing.T, a, phone *Agent) []envelope.Envelope {
 	t.Helper()
 	a.stopBackgroundPosts()
 	a.stopArchivePosts()
+	recipient, fp := phone.Address, phone.Self().Fingerprint()
+	settled := false
 	for i := 0; i < 400; i++ {
 		more, err := a.pageByHand(tctx(t), phone.Self())
 		if err != nil {
@@ -37,7 +39,10 @@ func pageDescriptors(t *testing.T, a, phone *Agent) []envelope.Envelope {
 			if err := a.FlushOutbox(tctx(t)); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := a.store.db.Exec(`UPDATE outbox SET state='delivered' WHERE sub=? AND state IN ('queued','waiting','custody')`, envelope.SubHistoryArchive); err != nil {
+			// Retain the fixture's window bypass only after relay custody.
+			// Leave children staged until the caller applies delivery receipts.
+			if _, err := a.store.db.Exec(`UPDATE outbox SET state=? WHERE sub=? AND recipient=? AND recipient_fp=? AND state=?`,
+				protocol.StateDelivered, envelope.SubHistoryArchive, recipient, fp, protocol.StateCustody); err != nil {
 				t.Fatal(err)
 			}
 			if !step {
@@ -45,16 +50,27 @@ func pageDescriptors(t *testing.T, a, phone *Agent) []envelope.Envelope {
 			}
 		}
 		if !more {
-			var staged int
-			if err := a.store.db.QueryRow(`SELECT count(*) FROM outbox WHERE state=?`, archiveStaged).Scan(&staged); err != nil {
+			// A staged child already bound to a retained descriptor is
+			// intentionally waiting for the receipt, not another pack turn.
+			var pending int
+			if err := a.store.db.QueryRow(`SELECT count(*) FROM outbox o WHERE o.recipient=? AND o.recipient_fp=? AND (
+                (o.state=? AND NOT EXISTS(SELECT 1 FROM history_archive_entries e JOIN outbox m ON m.id=e.manifest
+                    WHERE e.child=o.id AND m.recipient=o.recipient AND m.recipient_fp=o.recipient_fp AND m.sub=? AND m.state=?))
+                OR (o.sub=? AND o.state<>?))`, recipient, fp, archiveStaged, envelope.SubHistoryArchive,
+				protocol.StateDelivered, envelope.SubHistoryArchive, protocol.StateDelivered).Scan(&pending); err != nil {
 				t.Fatal(err)
 			}
-			if staged == 0 {
+			if pending == 0 {
+				settled = true
+				t.Logf("history descriptor staging settled after %d rounds", i+1)
 				break
 			}
 		}
 	}
-	rows, err := a.store.db.Query(`SELECT envelope FROM outbox WHERE sub=? ORDER BY rowid`, envelope.SubHistoryArchive)
+	if !settled {
+		t.Fatal("history descriptor staging did not settle in 400 rounds")
+	}
+	rows, err := a.store.db.Query(`SELECT envelope FROM outbox WHERE sub=? AND recipient=? AND recipient_fp=? ORDER BY rowid`, envelope.SubHistoryArchive, recipient, fp)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,6 +86,9 @@ func pageDescriptors(t *testing.T, a, phone *Agent) []envelope.Envelope {
 			t.Fatal(err)
 		}
 		out = append(out, env)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
 	}
 	return out
 }

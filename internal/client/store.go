@@ -480,6 +480,10 @@ type storeDB struct {
 	hotMu sync.Mutex
 	hots  map[string]*sql.Stmt
 
+	readMu    sync.Mutex
+	readStmts map[string]*sql.Stmt // prepared; nil until the first, and once closed
+	closed    bool
+
 	// trace, when set (tests), sees every plain statement on this handle.
 	trace atomic.Pointer[func(query string)]
 }
@@ -538,23 +542,74 @@ func execHot(tx *sql.Tx, st *sql.Stmt, query string, args ...any) (sql.Result, e
 	return tx.Exec(query, args...)
 }
 
+// maxReadStmts bounds the statements prepared keeps: texts built for a list
+// of ids differ with its length. Past it a read is parsed each time.
+const maxReadStmts = 256
+
+// prepared returns query prepared once on the reader, or nil when it is to
+// run directly. A daemon repeats the same reads for every message it sends
+// or stores, and parsing them cost more than running them. Only the parsing
+// is kept: every call reads the database again. A snapshot's own
+// handle (readsOn) prepares nothing.
+func (d *storeDB) prepared(ctx context.Context, query string) *sql.Stmt {
+	if d.reads == d.DB {
+		return nil
+	}
+	d.readMu.Lock()
+	st, full := d.readStmts[query], d.closed || len(d.readStmts) >= maxReadStmts
+	d.readMu.Unlock()
+	if st != nil || full {
+		return st
+	}
+	// Not under readMu: this waits for the one connection.
+	st, err := d.reads.PrepareContext(ctx, query)
+	if err != nil {
+		return nil // run directly, it reports its own error
+	}
+	d.readMu.Lock()
+	kept := d.readStmts[query]
+	if kept == nil && !d.closed && len(d.readStmts) < maxReadStmts {
+		if d.readStmts == nil {
+			d.readStmts = map[string]*sql.Stmt{}
+		}
+		d.readStmts[query], kept = st, st
+	}
+	d.readMu.Unlock()
+	if kept != st {
+		st.Close() // another call kept its own meanwhile, or there is no room
+	}
+	return kept
+}
+
 func (d *storeDB) Query(query string, args ...any) (*sql.Rows, error) {
 	d.traced(query)
+	if st := d.prepared(context.Background(), query); st != nil {
+		return st.Query(args...)
+	}
 	return d.reads.Query(query, args...)
 }
 
 func (d *storeDB) QueryRow(query string, args ...any) *sql.Row {
 	d.traced(query)
+	if st := d.prepared(context.Background(), query); st != nil {
+		return st.QueryRow(args...)
+	}
 	return d.reads.QueryRow(query, args...)
 }
 
 func (d *storeDB) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
 	d.traced(query)
+	if st := d.prepared(ctx, query); st != nil {
+		return st.QueryContext(ctx, args...)
+	}
 	return d.reads.QueryContext(ctx, query, args...)
 }
 
 func (d *storeDB) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
 	d.traced(query)
+	if st := d.prepared(ctx, query); st != nil {
+		return st.QueryRowContext(ctx, args...)
+	}
 	return d.reads.QueryRowContext(ctx, query, args...)
 }
 
@@ -573,6 +628,9 @@ func (d *storeDB) Close() error {
 	}
 	d.hots = nil
 	d.hotMu.Unlock()
+	d.readMu.Lock()
+	d.readStmts, d.closed = nil, true // closing the reader closes them
+	d.readMu.Unlock()
 	err := errors.Join(d.checkpoints.Close(), d.DB.Close())
 	if d.reads != d.DB {
 		err = errors.Join(err, d.reads.Close())
