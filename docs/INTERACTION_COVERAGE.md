@@ -1,5 +1,17 @@
 # Next-release interaction coverage and responsiveness
 
+## Retrying an invitation lookup and closing audio, December 29, 2026
+
+In Bring someone in, Try again replaces the previous error with the pending
+message before the chat or history lookup starts. The invitation stays
+disabled until the history check succeeds. `TestInviteOpenRendered` checks
+both retries. `invitechoices.retry-history` measures the pending state.
+
+`TestFileChipTextPreviewRendered` holds the media preparation step after the
+file arrives. Closing audio restores Play immediately. A late answer cannot
+start playback or replace a newer attempt, even if both await the same result.
+The Linux desktop `filechoices` check measures frames through first decode.
+
 ## Time, marks and controls of a message, December 26, 2026
 
 Owner: the marks were gone, the time showed only on hover, and the bar of

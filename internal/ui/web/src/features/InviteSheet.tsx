@@ -209,9 +209,11 @@ function InviteFlow({ invite, open }: { invite: Invite; open: boolean }) {
     store.clearInvitationSend(invite.conv, submission.targets);
   }
 
-  const refsNote = refsError ? <Problem text={refsError} onRetry={() => setAttempt((n) => n + 1)} /> : <p role="status" className="mt-2.5 text-[14px] text-muted">Checking which messages can be shared…</p>;
+  // The click itself replaces the problem with the pending text: cleared only
+  // in the effect, a quick answer could overtake it on a busy device.
+  const refsNote = refsError ? <Problem text={refsError} onRetry={() => { setRefsError(""); setAttempt((n) => n + 1); }} /> : <p role="status" className="mt-2.5 text-[14px] text-muted">Checking which messages can be shared…</p>;
   const body = submission ? <InvitationProgress pending={submission} reveal={open} offline={offline} retry={() => void submit(submission.targets)} finish={finishSubmission} close={() => store.closeInvite()} /> : !contentReady ? <Quiet>Opening the invitation picker…</Quiet> : !t ? (
-    loadError ? <Problem text={loadError} onRetry={() => setAttempt((n) => n + 1)} /> : <Quiet>Opening this chat…</Quiet>
+    loadError ? <Problem text={loadError} onRetry={() => { setLoadError(""); setAttempt((n) => n + 1); }} /> : <Quiet>Opening this chat…</Quiet>
   ) : !allowed ? (
     <Quiet>{t.frozen ? "This chat can’t change right now, so no one can be brought in." : guest ? "Open your accepted topic to bring in your own agent." : "Only the people in this chat can bring someone in."}</Quiet>
   ) : (

@@ -11,11 +11,13 @@ const overview={seq:1,version:'fixture',role:'person',agents:true,groups:true,pe
 const thread={id:'fixture-group',kind:'group',title:'Fixture group',role:'member',members:[{...overview.person,admin:true}],peer:{label:'Fixture group'},messages:[],agents:[],guests:[],topics:[]};
 if(mode==='lists'){const peer={person:'peer',label:'Peer person',state:'pinned',address:'peer/pc',devices:[{address:'peer/pc'}]};overview.people=[peer];overview.agent_devices=['peer/pc'];thread.messages=[{id:'1'.repeat(32),lid:'1'.repeat(32),kind:'message',body:'Earlier words',at:new Date().toISOString(),dir:'out',from:'self/laptop'}]}
 const f=window.fixture={refs:[],reads:[],writes:[],opened:false};
+// What the dialog says at the moment a read starts, before any answer exists.
+const shown=()=>{const d=document.querySelector('[role="dialog"]');return {alert:!!d?.querySelector('[role="alert"]'),text:d?.textContent||''}};
 const host={platform:'daemon',workspace:{id:'invite-open',state:'enrolled'},listen(){return()=>{}},async api(p,b){
  if(p.startsWith('/api/overview'))return structuredClone(overview);
- if(p.includes('group_refs=1')){f.refs.push(p);const d=structuredClone(thread);for(const m of d.messages)m.group_ref={id:m.id};if(mode==='lists')await new Promise(r=>f.releaseRefs=r);return d}
+ if(p.includes('group_refs=1')){f.refs.push({p,shown:shown()});const d=structuredClone(thread);for(const m of d.messages)m.group_ref={id:m.id};if(mode==='lists')await new Promise((resolve,reject)=>{f.releaseRefs=resolve;f.refuseRefs=()=>reject(Error('Invented history refusal'))});return d}
  if(p.startsWith('/api/dm/guest/check'))return {ready:true};
- if(f.opened&&(p.startsWith('/api/dm?')||p.startsWith('/api/agents')))return new Promise((resolve,reject)=>f.reads.push({p,resolve,reject}));
+ if(f.opened&&(p.startsWith('/api/dm?')||p.startsWith('/api/agents')))return new Promise((resolve,reject)=>f.reads.push({p,resolve,reject,shown:shown()}));
  if(p.startsWith('/api/agents'))return {agents:[]};
  if(b){f.writes.push(p);throw Error('Unexpected fixture mutation '+p)}return {};
 }};
@@ -44,6 +46,7 @@ const server=http.createServer((req,res)=>{if(req.url==='/entry.mjs'){res.setHea
   const dialog=page.getByRole('dialog',{name:'Bring someone in',exact:true});await page.waitForFunction(()=>fixture.reads.length===1);await capture(page,mode+'-pending-'+width);
   if(mode==='fetch'){
    await page.evaluate(()=>fixture.finish(0,true));await dialog.getByRole('alert').waitFor();await capture(page,mode+'-error-'+width);await dialog.getByRole('button',{name:'Try again',exact:true}).click();await page.waitForFunction(()=>fixture.reads.length===2);
+   const retry=await page.evaluate(()=>fixture.reads[1].shown);assert.equal(retry.alert,false,'retry replaces the refusal before the chat read starts');assert(retry.text.includes('Opening this chat…'),'retry shows the chat opening before its read starts');
   }else await dialog.getByRole('searchbox',{name:'Search people and agents'}).fill('Draft search');
   await dialog.getByRole('button',{name:'Close',exact:true}).click();await dialog.waitFor({state:'hidden'});await page.getByRole('textbox',{name:'Unrelated draft'}).fill('Still editable');
   const pending=mode==='fetch'?1:0;await open.click();await page.waitForFunction(n=>fixture.reads.length===n,pending+2);await page.evaluate(n=>fixture.finish(n),pending);await page.waitForTimeout(40);
@@ -59,6 +62,9 @@ const server=http.createServer((req,res)=>{if(req.url==='/entry.mjs'){res.setHea
   const local=await page.evaluate(()=>fixture.reads.findIndex(r=>!r.p.includes('host=')));await page.evaluate(n=>fixture.finish(n),local);await dialog.getByText('Helper · Claude').first().waitFor();assert.equal(await looking.count(),1,'one list still loads');
   await page.evaluate(n=>fixture.finish(n,true),1-local);await looking.waitFor({state:'hidden'});assert.equal(await dialog.getByText('Helper · Claude').count(),1,'an unreachable device takes nothing away');
   await dialog.getByText('Peer person').first().click();await checking.waitFor();const bring=dialog.getByRole('button',{name:/Peer person/}).last();assert(await bring.isDisabled(),'no invitation before its history is known');
+  // A refused history lookup: the retry shows it is checking before the new lookup starts, so no answer, however quick, can skip that.
+  await page.evaluate(()=>fixture.refuseRefs());await dialog.getByRole('alert').getByText('Invented history refusal').waitFor();assert(await bring.isDisabled(),'no invitation after a refused history lookup');
+  await dialog.getByRole('button',{name:'Try again',exact:true}).click();await page.waitForFunction(()=>fixture.refs.length===2);const retry=await page.evaluate(()=>fixture.refs[1].shown);assert.equal(retry.alert,false,'retry replaces the refusal before the history lookup starts');assert(retry.text.includes('Checking which messages can be shared…'),'retry shows it is checking before the history lookup starts');assert(await bring.isDisabled(),'no invitation while checking again');
   await page.evaluate(()=>fixture.releaseRefs());await checking.waitFor({state:'hidden'});await dialog.getByText(/Shares 1 earlier message/).waitFor();assert(await bring.isEnabled());assert.deepEqual(errors,[]);await page.close();}
  console.log(JSON.stringify({ok:true,reports,scope:'trusted opening of actual InviteSheet, first-frame destination before catalog/history preparation, held reads/failure/retry/Close/reopen/late results and preserved unrelated draft; synthetic native host'}));
  }finally{await browser?.close();await new Promise(r=>server.close(r));fs.rmSync(work,{recursive:true,force:true})}

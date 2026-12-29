@@ -20,6 +20,10 @@ This record starts with v0.8.1; earlier releases remain on the
   into a queue. Requests waiting for your decision still show as pending.
 - On mobile, holding a message opens its actions without treating the
   pressed word as a text selection.
+- In the invitation picker, Try again clears the previous error immediately
+  and shows when AgentNet is checking which messages you can share.
+- The Linux AppImage prepares its media players in the background so the
+  chat stays responsive the first time you play audio.
 - The background service does far less work while idle. Its regular check for
   waiting work reread much of a long message history each time; now it reads
   only what is waiting.

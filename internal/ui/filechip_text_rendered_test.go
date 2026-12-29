@@ -3,6 +3,7 @@ package ui
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"image"
 	"image/png"
@@ -25,6 +26,7 @@ type chipTextFixture struct {
 	*pictureFixture
 	mu    sync.Mutex
 	reads map[string]int
+	track []byte // set: the chat holds one audio file instead
 }
 
 func newChipTextFixture() *chipTextFixture {
@@ -40,6 +42,11 @@ var chipTextFiles = map[string][]string{
 func (f *chipTextFixture) DM(id string) (DMThread, error) {
 	dm, err := f.pictureFixture.DM(id)
 	dm.Messages = nil
+	if f.track != nil {
+		dm.Messages = []DMMessage{{ID: "chip-track", LID: "chip-track", Dir: "in", From: "bob/desk", Kind: "message", Body: "One track", At: f.now(), State: "received",
+			Attachments: []FileView{{Index: 0, Name: "silent.wav", Size: int64(len(f.track)), Openable: true}}}}
+		return dm, err
+	}
 	for i, mid := range []string{"chip-held", "chip-flaky", "chip-photo"} {
 		m := DMMessage{ID: mid, LID: mid, Dir: "in", From: "bob/desk", Kind: "message", Body: "Files: " + mid, At: f.now().Add(time.Duration(i-3) * time.Minute), State: "received"}
 		for j, name := range chipTextFiles[mid] {
@@ -51,6 +58,9 @@ func (f *chipTextFixture) DM(id string) (DMThread, error) {
 }
 
 func (f *chipTextFixture) OpenFile(ctx context.Context, dir, id string, index int) (io.ReadCloser, string, error) {
+	if f.track != nil && dir == "in" && id == "chip-track" && index == 0 {
+		return io.NopCloser(bytes.NewReader(f.track)), "silent.wav", nil
+	}
 	names := chipTextFiles[id]
 	if dir != "in" || index < 0 || index >= len(names) {
 		return nil, "", ErrNotFound
@@ -105,4 +115,38 @@ func TestFileChipTextPreviewRendered(t *testing.T) {
 		t.Fatalf("no pass line:\n%s", out)
 	}
 	t.Logf("%s", out)
+
+	// Play on the Linux app also waits, after its read, until the bundled
+	// players are found. The page here holds that promise itself.
+	t.Run("play closed while players are prepared", func(t *testing.T) {
+		f := newChipTextFixture()
+		f.track = silentWAV()
+		ts := httptest.NewUnstartedServer(nil)
+		ts.Config.Handler = New(f, ts.Listener.Addr().String(), testToken).Handler()
+		ts.Start()
+		defer ts.Close()
+		out := browserCheck(t, "testdata/play_prepare_cancel_check.cjs", ts.URL+"/?t="+testToken)
+		if !strings.Contains(out, "play prepare cancel rendered PASS") {
+			t.Fatalf("no pass line:\n%s", out)
+		}
+		t.Logf("%s", out)
+	})
+}
+
+// silentWAV is one second of 8 kHz, 8-bit mono silence.
+func silentWAV() []byte {
+	const rate = 8000
+	b := []byte("RIFF")
+	b = binary.LittleEndian.AppendUint32(b, 36+rate)
+	b = append(b, "WAVEfmt "...)
+	b = binary.LittleEndian.AppendUint32(b, 16)
+	b = binary.LittleEndian.AppendUint16(b, 1) // PCM
+	b = binary.LittleEndian.AppendUint16(b, 1) // mono
+	b = binary.LittleEndian.AppendUint32(b, rate)
+	b = binary.LittleEndian.AppendUint32(b, rate)
+	b = binary.LittleEndian.AppendUint16(b, 1)
+	b = binary.LittleEndian.AppendUint16(b, 8)
+	b = append(b, "data"...)
+	b = binary.LittleEndian.AppendUint32(b, rate)
+	return append(b, bytes.Repeat([]byte{128}, rate)...)
 }

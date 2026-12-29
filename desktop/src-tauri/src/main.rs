@@ -15,6 +15,8 @@ mod appcontrols;
 mod external;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+mod linux_media;
 #[cfg(any(windows, test))]
 mod login_window;
 mod navigation;
@@ -72,6 +74,11 @@ struct Shell {
 
 fn main() {
     #[cfg(target_os = "linux")]
+    if std::env::args().nth(1).as_deref() == Some(linux_media::HELPER) {
+        linux::configure_media();
+        std::process::exit(if linux_media::prepare() { 0 } else { 1 });
+    }
+    #[cfg(target_os = "linux")]
     let installation = {
         linux::configure_media();
         linux::configure_zones();
@@ -92,7 +99,7 @@ fn main() {
         .plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![clipboard::agentnet_clipboard_image, clipboard::agentnet_clipboard_text, droppedfiles::agentnet_dropped_file, skinfolder::agentnet_skin_folder, download::agentnet_download_blob, download::agentnet_cancel_download, download::agentnet_reveal_download, appcontrols::agentnet_app_controls])
+        .invoke_handler(tauri::generate_handler![clipboard::agentnet_clipboard_image, clipboard::agentnet_clipboard_text, droppedfiles::agentnet_dropped_file, skinfolder::agentnet_skin_folder, download::agentnet_download_blob, download::agentnet_cancel_download, download::agentnet_reveal_download, appcontrols::agentnet_app_controls, #[cfg(target_os = "linux")] linux_media::agentnet_bundled_media_ready])
         .manage(Shell::default())
         .setup(move |app| {
             #[cfg(target_os = "linux")]
@@ -102,6 +109,10 @@ fn main() {
                     .title("AgentNet installation needs attention").show(move |_| handle.exit(1));
                 return Ok(());
             }
+            // Single-instance handling has run before setup. Select the
+            // registry before the primary window creates a WebKit context.
+            #[cfg(target_os = "linux")]
+            app.manage(linux_media::MediaRegistry::start());
             let handle = app.handle().clone();
             // A login start on Windows follows the person's choice (MEL-909);
             // elsewhere it stays in the tray. An ordinary start opens the window.
@@ -116,6 +127,16 @@ fn main() {
                 .initialization_script(include_str!("contextmenu.js"))
                 .initialization_script(if cfg!(target_os = "linux") { include_str!("droppedfiles.js") } else { "" })
                 .initialization_script(if cfg!(target_os = "linux") { concat!("window.__agentnetLinuxDownloads=true;", include_str!("download.js")) } else { include_str!("download.js") });
+            #[cfg(target_os = "linux")]
+            let builder = if app.state::<linux_media::MediaRegistry>().enabled() { builder.initialization_script(r#"(() => {
+                const invoke = window.__TAURI_INTERNALS__?.invoke;
+                if (typeof invoke === "function") {
+                    let ready;
+                    Object.defineProperty(window, "__agentnetBundledMediaReady", {
+                        value: () => ready ??= invoke("agentnet_bundled_media_ready").catch(() => {}),
+                    });
+                }
+            })();"#) } else { builder };
             // Windows needs HTML5 handling. Linux WebKit supplies URI strings
             // instead of File objects, so use its trusted native OS drop.
             #[cfg(not(target_os = "linux"))]
@@ -247,7 +268,12 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("AgentNet could not start")
         .run(|app, event| match event {
-            RunEvent::ExitRequested { .. } | RunEvent::Exit => stop_program(app),
+            RunEvent::ExitRequested { .. } => stop_program(app),
+            RunEvent::Exit => {
+                stop_program(app);
+                #[cfg(target_os = "linux")]
+                if let Some(media) = app.try_state::<linux_media::MediaRegistry>() { media.stop(); }
+            }
             #[cfg(target_os = "macos")]
             RunEvent::Reopen { .. } => show(app),
             _ => {}

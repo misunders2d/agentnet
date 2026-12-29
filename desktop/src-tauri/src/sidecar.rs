@@ -83,7 +83,9 @@ pub fn clean_env(vars: impl Iterator<Item = (OsString, OsString)>, appdir: Optio
     let mut out = Vec::new();
     for (k, v) in vars {
         #[cfg(target_os = "linux")]
-        if k == crate::linux::SLICE_ALLOCATOR.0 && v == crate::linux::SLICE_ALLOCATOR.1 {
+        if (k == crate::linux::SLICE_ALLOCATOR.0 && v == crate::linux::SLICE_ALLOCATOR.1)
+            || (k == "GST_REGISTRY" && crate::linux_media::owns_registry(&v))
+        {
             out.push((k, None));
             continue;
         }
