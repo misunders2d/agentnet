@@ -80,6 +80,7 @@ async function fixture() {
   check(opened.target.agent_id === f.agentA.id && opened.target.address === f.peerAddress && opened.target.fingerprint === f.peer.fingerprint && out.required_cap === wire.CapAgentIdentity, "device exact host/ID and durable capability");
   const progress = await f.receive(await f.fromPeer({ kind: "message", status: wire.StatusProgress, body: "checking", reply_to: r.id, agent_id: f.agentA.id }));
   check((await f.store.get("inbox", progress))?.status === wire.StatusProgress && (await e.threadSummaries()).find((t) => t.peer === f.peerAddress)?.waiting === true, "named executor progress stored; the request still waits");
+  check((await e.topicOverview(true)).threads.find((t) => t.peer === f.peerAddress)?.waiting === false, "progress without an execution report keeps the request pending without a work clock");
   const wrongProgress = await f.receive(await f.fromPeer({ kind: "message", status: wire.StatusProgress, body: "checking", reply_to: r.id, agent_id: f.agentB.id }));
   check((await f.store.get("held", wrongProgress))?.reason === "invalid", "progress for another named agent refused");
   const answer = await f.receive(await f.fromPeer({ reply_to: r.id, agent_id: f.agentA.id }));

@@ -293,9 +293,10 @@ func summarize(self, peer string, g []string, rows map[string]threadRow, l topic
 	}
 	v := deriveTopic(facts, l, now)
 	pending := pendingTopicRows(facts)
-	t.Waiting, t.Unconfirmed = topicWaiting(facts, pending)
+	t.WorkWaiting, t.Unconfirmed = topicWaiting(facts, pending)
 	for _, i := range pending {
 		t.PendingIDs = append(t.PendingIDs, facts[i].id)
+		t.Waiting = t.Waiting || !facts[i].in
 	}
 	t.State, t.DoneBy, t.Pending, t.conclusionID, t.QuietSince = v.State, v.DoneBy, v.Pending, v.Conclusion, time.Unix(v.QuietSince, 0)
 	if v.Conclusion != "" {

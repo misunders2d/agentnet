@@ -124,7 +124,7 @@ func TestTopicLifecycle(t *testing.T) {
 
 	// C: an unanswered question without active work stays pending.
 	c := send(envelope.KindQuestion, "Is the truck here?", "")
-	if tc := topicOf(t, w.alice, c); tc.State != TopicActive || !tc.Pending || tc.Waiting {
+	if tc := topicOf(t, w.alice, c); tc.State != TopicActive || !tc.Pending || !tc.Waiting || tc.WorkWaiting {
 		t.Fatalf("pending question: %+v", tc)
 	}
 

@@ -138,8 +138,12 @@ func (s *Server) changeTopic(w http.ResponseWriter, r *http.Request) {
 
 // threadSummary is a client thread summary as the page lists it.
 func threadSummary(t client.ThreadSummary, keyChanged bool) ThreadSummary {
+	waiting := t.Waiting
+	if t.Conv == "" {
+		waiting = t.WorkWaiting
+	}
 	return ThreadSummary{Conv: t.Conv, ID: t.ID, Peer: t.Peer, Title: t.Title, Last: t.Last, LastAt: t.LastAt,
-		Count: t.Count, Review: t.Review, Unread: t.Unread, Running: t.Running, Waiting: t.Waiting, Unconfirmed: t.Unconfirmed, KeyChanged: keyChanged,
+		Count: t.Count, Review: t.Review, Unread: t.Unread, Running: t.Running, Waiting: waiting, Unconfirmed: t.Unconfirmed, KeyChanged: keyChanged,
 		Notices: t.Notices, NoticeOnly: t.NoticeOnly, State: t.State, DoneBy: t.DoneBy, Conclusion: t.Conclusion,
 		ConcludedBy: t.ConcludedBy, Pending: t.Pending, PendingIDs: t.PendingIDs, Renamed: t.Renamed, AutoTitle: t.AutoTitle, QuietSince: t.QuietSince, AgentID: t.AgentID, AgentHost: t.AgentHost, AgentLegacy: t.AgentLegacy, AgentKey: t.AgentKey, Redirect: t.Redirect}
 }

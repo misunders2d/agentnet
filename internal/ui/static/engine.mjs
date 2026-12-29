@@ -6385,18 +6385,18 @@ export class Engine {
 
   // threadSummaries summarizes every device thread, archived topics
   // included, as topics (client peerTopics, topicText), newest first.
-  async threadSummaries(view = null) {
+  async threadSummaries(view = null, display = false) {
     const out = [], now = Math.floor(this.now() / 1000), locals = await this.topicLocals(), pins = new Map();
     for (const g of await this.v1Threads(view)) {
       const peer = g[0].peer;
       if (!pins.has(peer)) pins.set(peer, await this.store.get("pins", peer)); // one read per peer, not per topic
-      out.push(this.topicSummary(g, locals, now, pins.get(peer)));
+      out.push(this.topicSummary(g, locals, now, pins.get(peer), true, display));
     }
     if(view?.collectUnread){const titles=new Map(out.map(t=>[t.peer+"/"+t.id,t.title]));for(const row of view.unreadDeviceRows)row.topic_title=titles.get(row.peer+"/"+row.thread)||"";}
     return out.sort(byNewest);
   }
 
-  topicSummary(g, locals, now, pin, includeText=true) {
+  topicSummary(g, locals, now, pin, includeText=true, display=true) {
     const first = g.find(m=>m.id===g[0].display_topic)||g[0], last = g[g.length - 1];
     // A review notice is a report from that machine (client.ThreadSummary):
     // counted while open, and a thread of nothing but reports is not a
@@ -6414,7 +6414,7 @@ export class Engine {
     const pending=pendingTopicRows(facts), work=topicWaiting(facts,pending);
     const t = { id: g[0].display_topic||first.id, peer: first.peer, title: line(first), last: line(last), last_at: iso(last.at), count: g.length, ...(destination?{agent_id:destination.agent_id||"",agent_host:destination.host,agent_key:destination.fingerprint,agent_legacy:!destination.agent_id&&g.some(m=>["question","task","answer","result"].includes(m.kind)||m.status==="progress")}:{}),
       review: g.filter((m) => m.dir === "in" && m.state === "held" && !m.deleted).length, unread: g.filter((m) => m.personal_attention?.unread).length, running: 0,
-      waiting: work.waiting,
+      waiting: display ? work.waiting : pending.some(i=>!facts[i].in),
       ...(work.unconfirmed ? { unconfirmed: work.unconfirmed } : {}),
       key_changed: !!(pin && pin.pending), notices: g.filter((m) => m.dir === "in" && notice(m) && !m.resolved).length, notice_only: g.every(notice),
       state: v.state, pending: v.pending, quiet_since: iso(v.quiet_since * 1000), ...(v.done_by ? { done_by: v.done_by } : {}),
@@ -6453,7 +6453,7 @@ export class Engine {
     if(t.state==="archived"){c.archived++;c.archived_unread+=t.unread;}
   }
   async topicOverview(listArchived, view = null) {
-    const all = await this.threadSummaries(view), threads = [], counts = new Map();
+    const all = await this.threadSummaries(view, true), threads = [], counts = new Map();
     for (const t of all) {
       if (listArchived || t.state !== "archived" || t.notice_only) threads.push(t);
       if (t.notice_only) continue;
@@ -6473,7 +6473,7 @@ export class Engine {
     if (!["", "active", "done", "archived"].includes(state) || !(limit >= 0 && limit <= TOPICS.pageMax)) throw new Error(topicQueryError);
     const after=parseTopicPageCursor(before,"",peer);
     const words = (q.get("q") || "").toLowerCase().split(/\s+/).filter(Boolean);
-    const matched = (await this.threadSummaries()).filter((t) => !t.notice_only && (!agentHost||(t.agent_host===agentHost&&t.agent_key===agentKey&&(t.agent_id||"")===agentID)) && (!peer || t.peer === peer) && (!state || t.state === state)
+    const matched = (await this.threadSummaries(null, true)).filter((t) => !t.notice_only && (!agentHost||(t.agent_host===agentHost&&t.agent_key===agentKey&&(t.agent_id||"")===agentID)) && (!peer || t.peer === peer) && (!state || t.state === state)
       && words.every((w) => (t.title + "\n" + (t.auto_title || "") + "\n" + t.last).toLowerCase().includes(w))).sort(unreadTopicOrder);
     const start = after ? matched.findIndex((t) => unreadTopicOrder(after,t)<0) : 0;
     const from = start < 0 ? matched.length : start, page = matched.slice(from, from + (limit || TOPICS.pageDefault));

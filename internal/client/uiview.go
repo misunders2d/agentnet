@@ -35,6 +35,9 @@ type ThreadSummary struct {
 	Unread   int       `json:"unread"`  // effective personal unread turns (review notices not counted)
 	Running  int       `json:"running"` // received items the worker is on
 	Waiting  bool      `json:"waiting"` // a question or task sent here has no reply yet (a conversation topic: its executor's current word says it waits or runs)
+
+	WorkWaiting bool `json:"-"` // direct-thread clock requires current work evidence
+
 	// Notices counts open review notices: reports from another machine that
 	// requests wait for a person there. They are not decisions here.
 	Notices    int  `json:"notices"`
