@@ -48,6 +48,23 @@ func groupGuestDeviceRun(t *testing.T, guest *Agent, name string) (*Agent, func(
 	}
 	stop := runAgent(t, dev)
 	fakeNotify(dev)
+	// AwaitLink may have published capabilities for its own session if the
+	// Hub approved the link before its stream opened. Wait for Run's signed
+	// record before publishing fixture caps or letting a caller stop Run.
+	label, device, err := protocol.SplitAddress(dev.Address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	profilePath := "/v1/agents/" + label + "/" + device + "/profile"
+	eventually(t, "linked daemon session advertises continuation", func() bool {
+		if !dev.streamConnected.Load() {
+			return false
+		}
+		var profile protocol.Profile
+		err := guest.hub.do(tctx(t), "GET", profilePath, nil, &profile)
+		return err == nil && profile.Live && slices.Contains(profile.Sessions, dev.session) &&
+			profile.Supports(dev.Address, dev.Self().SignKey, protocol.CapContinuation)
+	})
 	publishGroupFixtureCaps(t, dev, true)
 	roomReader(t, dev)
 	return dev, stop
