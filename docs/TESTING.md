@@ -69,8 +69,11 @@ and fix reproducible failures. Every required test still gates publication.
   `TestDeviceStoreInChrome` with the Go race detector, then exercises device
   history, group carriers including outgoing controls, and participation topics
   against real IndexedDB in a normal build. The group test runs carriers,
-  linked history and lifecycle in separate Chrome profiles. The Node fixture
-  still runs all three in order. The browser fixtures keep their individual
+  linked history and lifecycle in separate Chrome profiles. Device history
+  uses separate profiles for shared-device replay and deletion, the 500-row
+  paced catch-up and stalled sync send, archive upload and recovery, and
+  third-device forwarding and pending-index checks. Both Node fixtures still
+  run every scenario in order. The browser fixtures keep their individual
   60- or 90-second deadlines. Focused dispatch (`race_shards`) runs the named shards in
   the race job, each client shard compiling its own binary; `others` there
   stands for those six leaves and a repeated shard runs once, so `["others"]`

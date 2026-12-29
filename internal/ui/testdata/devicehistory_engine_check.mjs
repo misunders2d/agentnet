@@ -44,11 +44,18 @@ async function sibling(owner,address){
 async function receive(raw,e){const env=wire.parseEnvelope(raw);await e.admit(raw,env);if(e.topicSyncRun)await e.topicSyncRun;return env.id;}
 async function rootCopies(e,conv){return(await e.store.all('outbox')).filter(r=>r.sub===wire.SubRootSync&&(!conv||r.conv===conv));}
 
-const a=await person('alice/desk'),b=await person('bob/desk'),p=await sibling(a,'alice/phone');
-for(const e of [a,p])await e.store.write([{s:'persons',k:b.me.person,v:{...b.me,state:'pinned'}},{s:'pins',k:b.address,v:{address:b.address,json:wire.marshalPublic(b.pub),fingerprint:b.fp,pending:null}}]);
 const copies=async(e,sub=wire.SubDeviceHistory)=>(await e.store.all('outbox')).filter(r=>r.sub===sub);
 const drain=async(e,target)=>{for(let i=0;i<8;i++){const more=await e.directHistory().step(target.me.devices.find(d=>d.address===target.address));if(!more)return;}throw Error('direct source did not finish');};
 const receiveHistory=async(raw,e)=>{const id=await receive(raw,e);if(e.historyRun)await e.historyRun;return id;};
+const sections=['shared','paced','archive','forwarding'];
+const params=new URL(import.meta.url).searchParams;
+const section=params.get('section');
+if(section!==null&&!sections.includes(section))throw Error('unknown device history section: '+section);
+const runs=name=>section===null||section===name;
+let finishShared;
+if(runs('shared')){
+const a=await person('alice/desk'),b=await person('bob/desk'),p=await sibling(a,'alice/phone');
+for(const e of [a,p])await e.store.write([{s:'persons',k:b.me.person,v:{...b.me,state:'pinned'}},{s:'pins',k:b.address,v:{address:b.address,json:wire.marshalPublic(b.pub),fingerprint:b.fp,pending:null}}]);
 const id=wire.newID(),answer=wire.newID();
 const original={id,from:a.address,to:b.address,ts:1,kind:'question',body:'original direct question',attachments:[]};
 const envelope=await wire.seal(original,a.keys,b.pub);
@@ -422,6 +429,42 @@ const restarted=new Engine({store:a.store,base:a.base,fetch});Object.assign(rest
  await drain(phone,desk);
  check((await copies(phone)).filter(r=>r.to===desk.address).length===0,'the phone sends no copy back to the desk that forwarded it');
 }
+finishShared=async()=>{
+// Legacy erased native original: no device_history projection ever existed.
+{
+ const reader=await person('erased-native/desk');
+ await reader.store.write([{s:'persons',k:b.me.person,v:{...b.me,state:'pinned'}},{s:'pins',k:b.address,v:{address:b.address,json:wire.marshalPublic(b.pub),fingerprint:b.fp,pending:null}}]);
+ const id=wire.newID(),raw=await wire.seal({id,from:b.address,to:reader.address,ts:9,kind:'message',body:'native text to erase'},b.keys,reader.pub);
+ await receiveHistory(raw,reader);
+ const row=await reader.store.get('inbox',id),original=await reader.directHistory().source(row,false);
+ check(!row.device_history&&!row.history,'original has native endpoints and no imported metadata');
+ await reader.deleteThread(b.address,id);
+ const sender=await sibling(reader,'erased-native/phone'),record={v:1,person:reader.me.person,roster:reader.me.hash,recipient:original.recipient,recipient_key:original.recipient_key,item:original.item};
+ const heldRaw=await seal(sender,record,reader),env=wire.parseEnvelope(heldRaw);
+ await reader.store.write([{s:'held',k:env.id,v:{id:env.id,from:sender.address,fp:sender.fp,reason:'conflicting_copy',envelope:heldRaw,at:1}}]);
+ const reopened=new Engine({store:reader.store,base:reader.base,fetch});await reopened.load();await reopened.retryHeld();
+ const delivered=async id=>!!await reopened.store.get('receipts',id)||acks.some(a=>a.id===id&&a.body.state==='delivered');
+ check(!await reopened.store.get('held',env.id)&&await delivered(env.id),'upgrade/restart recovers exact legacy erased carrier through ordinary admission');
+ for(let i=0;i<2;i++){const copy=await receiveHistory(await seal(sender,record,reader),reopened);check(!await reopened.store.get('held',copy)&&await delivered(copy),'new encrypted duplicate of erased original is acknowledged');}
+ const after=await reopened.store.get('inbox',id);
+ check(after.body===''&&!after.history&&!after.device_history&&!(await reopened.v1Threads()).some(g=>g.some(m=>m.id===id)),'erased native text, files and execution are never imported or displayed');
+ for(const change of ['kind','timestamp','recipient','key']){
+  const bad=structuredClone(record);if(change==='kind')bad.item.kind='question';if(change==='timestamp')bad.item.ts++;if(change==='recipient')bad.recipient=sender.address;if(change==='key')bad.recipient_key=sender.fp;
+  const copy=await receiveHistory(await seal(sender,bad,reader),reopened);check((await reopened.store.get('held',copy))?.reason==='conflicting_copy','erased skeleton mismatch stays held: '+change);
+ }
+ await reopened.store.write([{s:'kv',k:'person',v:{...reader.me,state:'conflict'}}]);
+ const copy=await receiveHistory(await seal(sender,record,reader),reopened);check(!!await reopened.store.get('held',copy),'current frozen person cannot acknowledge erased history');
+}
+
+// Original endpoint identity also governs local deletion of imported outgoing rows.
+await p.deleteThread(b.address,id);
+check(!(await p.v1Threads()).some(g=>g.some(m=>m.id===id||m.id===answer)), 'local deletion removes imported request and replies');
+check((await p.store.get('inbox',id)).body==='', 'deleted imported outgoing text is blanked');
+await receiveHistory(await seal(a,JSON.parse(first.find(r=>JSON.parse(r.body).item.id===id).body)),p);
+check((await p.store.get('inbox',id)).body===''&&!(await p.v1Threads()).some(g=>g.some(m=>m.id===id)), 'new encrypted duplicate cannot resurrect erased history');
+};
+}
+if(runs('paced'))
 // A disconnected own device gets a bounded durable window. Receipt-driven
 // refill must eventually copy every cursor-covered original without duplicates.
 {
@@ -465,6 +508,7 @@ const restarted=new Engine({store:a.store,base:a.base,fetch});Object.assign(rest
  check((await desk.store.get('outbox',fresh)).state==='custody','interactive send preserves truthful custody');
 
 }
+if(runs('archive')){
 // Archive-capable browsers both contribute and import inert direct history.
 // Bulk upload is deliberately stalled while a fresh live POST succeeds.
 {
@@ -619,6 +663,8 @@ const restarted=new Engine({store:a.store,base:a.base,fetch});Object.assign(rest
  await assert.rejects(()=>source.archives().prepare([copy],[{...progress,v:100}],[],dev),/invalid signed profile/);
  check(await source.store.get('kv',progress.k)===50,'invalid profile never advances source cursor');source.ctlSupport=support;
 }
+}
+if(runs('forwarding')){
 // Imported archive arrivals must not become a fresh LIVE flood to a third device.
 {
 const N=200;
@@ -670,38 +716,9 @@ phone.connected=false;desk.connected=false;
  check((await e.store.outboxStates(['queued','waiting','archive_staged'])).length===0,'10k completed archives create no new queue pressure');
  e.store.all=all;
 }
-// Legacy erased native original: no device_history projection ever existed.
-{
- const reader=await person('erased-native/desk');
- await reader.store.write([{s:'persons',k:b.me.person,v:{...b.me,state:'pinned'}},{s:'pins',k:b.address,v:{address:b.address,json:wire.marshalPublic(b.pub),fingerprint:b.fp,pending:null}}]);
- const id=wire.newID(),raw=await wire.seal({id,from:b.address,to:reader.address,ts:9,kind:'message',body:'native text to erase'},b.keys,reader.pub);
- await receiveHistory(raw,reader);
- const row=await reader.store.get('inbox',id),original=await reader.directHistory().source(row,false);
- check(!row.device_history&&!row.history,'original has native endpoints and no imported metadata');
- await reader.deleteThread(b.address,id);
- const sender=await sibling(reader,'erased-native/phone'),record={v:1,person:reader.me.person,roster:reader.me.hash,recipient:original.recipient,recipient_key:original.recipient_key,item:original.item};
- const heldRaw=await seal(sender,record,reader),env=wire.parseEnvelope(heldRaw);
- await reader.store.write([{s:'held',k:env.id,v:{id:env.id,from:sender.address,fp:sender.fp,reason:'conflicting_copy',envelope:heldRaw,at:1}}]);
- const reopened=new Engine({store:reader.store,base:reader.base,fetch});await reopened.load();await reopened.retryHeld();
- const delivered=async id=>!!await reopened.store.get('receipts',id)||acks.some(a=>a.id===id&&a.body.state==='delivered');
- check(!await reopened.store.get('held',env.id)&&await delivered(env.id),'upgrade/restart recovers exact legacy erased carrier through ordinary admission');
- for(let i=0;i<2;i++){const copy=await receiveHistory(await seal(sender,record,reader),reopened);check(!await reopened.store.get('held',copy)&&await delivered(copy),'new encrypted duplicate of erased original is acknowledged');}
- const after=await reopened.store.get('inbox',id);
- check(after.body===''&&!after.history&&!after.device_history&&!(await reopened.v1Threads()).some(g=>g.some(m=>m.id===id)),'erased native text, files and execution are never imported or displayed');
- for(const change of ['kind','timestamp','recipient','key']){
-  const bad=structuredClone(record);if(change==='kind')bad.item.kind='question';if(change==='timestamp')bad.item.ts++;if(change==='recipient')bad.recipient=sender.address;if(change==='key')bad.recipient_key=sender.fp;
-  const copy=await receiveHistory(await seal(sender,bad,reader),reopened);check((await reopened.store.get('held',copy))?.reason==='conflicting_copy','erased skeleton mismatch stays held: '+change);
- }
- await reopened.store.write([{s:'kv',k:'person',v:{...reader.me,state:'conflict'}}]);
- const copy=await receiveHistory(await seal(sender,record,reader),reopened);check(!!await reopened.store.get('held',copy),'current frozen person cannot acknowledge erased history');
 }
-
-// Original endpoint identity also governs local deletion of imported outgoing rows.
-await p.deleteThread(b.address,id);
-check(!(await p.v1Threads()).some(g=>g.some(m=>m.id===id||m.id===answer)), 'local deletion removes imported request and replies');
-check((await p.store.get('inbox',id)).body==='', 'deleted imported outgoing text is blanked');
-await receiveHistory(await seal(a,JSON.parse(first.find(r=>JSON.parse(r.body).item.id===id).body)),p);
-check((await p.store.get('inbox',id)).body===''&&!(await p.v1Threads()).some(g=>g.some(m=>m.id===id)), 'new encrypted duplicate cannot resurrect erased history');
+if(finishShared)await finishShared();
+assert.ok(checks>0,'selected section must run assertions');
 console.log('direct history browser checks',checks);
 if(typeof window!=='undefined'){for(const e of engines){await Promise.all([e.topicSyncRun,e.historyRun,e.readSyncRun,e.rootSyncRun,e.invitationSyncRun,e.archiveRun,e.historyProduction,e.syncOutboxPass].filter(Boolean));e.store.close();await new Promise((resolve,reject)=>{const r=indexedDB.deleteDatabase(e.fixtureStoreName);r.onsuccess=resolve;r.onerror=()=>reject(r.error);});}window.deviceHistoryResult={ok:true,checks,storage:'IndexedDB'};}
 

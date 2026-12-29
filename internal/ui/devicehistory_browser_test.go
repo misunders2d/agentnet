@@ -30,7 +30,14 @@ func TestBrowserDeviceHistory(t *testing.T) {
 }
 
 func TestBrowserDeviceHistoryRealIndexedDB(t *testing.T) {
-	testOwnDeviceModuleIndexedDB(t, "devicehistory_engine_check.mjs", "deviceHistoryResult")
+	if os.Getenv("AGENTNET_CHROME") == "" {
+		t.Skip("AGENTNET_CHROME not set")
+	}
+	for _, section := range []string{"shared", "paced", "archive", "forwarding"} {
+		t.Run(section, func(t *testing.T) {
+			testOwnDeviceModuleIndexedDB(t, "devicehistory_engine_check.mjs", "deviceHistoryResult", section)
+		})
+	}
 }
 
 func TestBrowserReceivePendingRealIndexedDB(t *testing.T) {
@@ -49,7 +56,7 @@ func TestBrowserHeldScheduleRealIndexedDB(t *testing.T) {
 	testOwnDeviceModuleIndexedDB(t, "heldschedule_engine_check.mjs", "heldScheduleResult")
 }
 
-func testOwnDeviceModuleIndexedDB(t *testing.T, module, resultField string) {
+func testOwnDeviceModuleIndexedDB(t *testing.T, module, resultField string, section ...string) {
 	chrome := os.Getenv("AGENTNET_CHROME")
 	if chrome == "" {
 		t.Skip("AGENTNET_CHROME not set")
@@ -59,7 +66,7 @@ func testOwnDeviceModuleIndexedDB(t *testing.T, module, resultField string) {
 		switch r.URL.Path {
 		case "/":
 			w.Header().Set("Content-Type", "text/html")
-			io.WriteString(w, `<script type="module">let result;try{await import('/testdata/`+module+`');result=window.`+resultField+`}catch(e){result={error:e.stack}}await fetch('/result',{method:'POST',body:JSON.stringify(result)});</script>`)
+			io.WriteString(w, `<script type="module">let result;try{await import('/testdata/`+module+`'+location.search);result=window.`+resultField+`}catch(e){result={error:e.stack}}await fetch('/result',{method:'POST',body:JSON.stringify(result)});</script>`)
 		case "/result":
 			var result map[string]any
 			if json.NewDecoder(r.Body).Decode(&result) == nil {
@@ -78,7 +85,11 @@ func testOwnDeviceModuleIndexedDB(t *testing.T, module, resultField string) {
 		}
 	}))
 	defer server.Close()
-	cmd := exec.Command(chrome, "--headless=new", "--disable-gpu", "--disable-background-networking", "--no-first-run", "--no-default-browser-check", "--disable-sync", "--user-data-dir="+filepath.Join(t.TempDir(), "chrome"), server.URL)
+	url := server.URL
+	if len(section) != 0 {
+		url += "/?section=" + section[0]
+	}
+	cmd := exec.Command(chrome, "--headless=new", "--disable-gpu", "--disable-background-networking", "--no-first-run", "--no-default-browser-check", "--disable-sync", "--user-data-dir="+filepath.Join(t.TempDir(), "chrome"), url)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
