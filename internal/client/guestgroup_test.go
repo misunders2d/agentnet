@@ -2,6 +2,7 @@ package client
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -305,11 +306,16 @@ func TestGuestHistoryOfGroupLateDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 	stopGuest()
+	guest.stopBackgroundPosts() // its sender outlives Run and would still hand the offer over
 	if _, err := guest.store.db.Exec(`UPDATE outbox SET state='queued' WHERE id=?`, id); err != nil {
 		t.Fatal(err)
 	}
 	if handled, allowed, err := guest.mayDeliverGuestFile(offer); err != nil || !handled || !allowed {
 		t.Fatalf("with the context: handled=%v allowed=%v err=%v", handled, allowed, err)
+	}
+	var held []byte
+	if err := guest.store.db.QueryRow(`SELECT payload FROM group_context WHERE conv=?`, conv).Scan(&held); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := guest.store.db.Exec(`DELETE FROM group_context WHERE conv=?`, conv); err != nil {
 		t.Fatal(err)
@@ -317,8 +323,33 @@ func TestGuestHistoryOfGroupLateDevice(t *testing.T) {
 	if handled, allowed, err := guest.mayDeliverGuestFile(offer); err != nil || !handled || allowed {
 		t.Fatalf("without the context: handled=%v allowed=%v err=%v", handled, allowed, err)
 	}
-	if n := guestOutbox(t, guest, `id=? AND state='queued'`, id); n != 1 {
-		t.Fatal("the offer was given up instead of waiting")
+	// The context may also go missing after the gate's own look at it: the
+	// check of the message then says "not known", never "access ended".
+	if err := guest.guestFileAllowed(guest.store.db, conv, sent.LID, phone.Self()); !guestContextWaits(err) {
+		t.Fatalf("a missing context was taken for ended access: %v", err)
+	}
+	if state, _, _, err := guest.store.outboxState(id); err != nil || state != stateQueued {
+		t.Fatalf("the offer did not wait: state=%s err=%v", state, err)
+	}
+
+	// The context is back: the waiting offer may go. The visit's end is final.
+	if _, err := guest.store.db.Exec(`INSERT INTO group_context(conv,payload) VALUES(?,?)`, conv, held); err != nil {
+		t.Fatal(err)
+	}
+	if handled, allowed, err := guest.mayDeliverGuestFile(offer); err != nil || !handled || !allowed {
+		t.Fatalf("with the context again: handled=%v allowed=%v err=%v", handled, allowed, err)
+	}
+	if _, err := guest.DismissParticipation(tctx(t), pid); err != nil {
+		t.Fatal(err)
+	}
+	if err := guest.guestFileAllowed(guest.store.db, conv, sent.LID, phone.Self()); !errors.Is(err, errGuestFile) {
+		t.Fatalf("a file of the ended visit: %v", err)
+	}
+	if handled, allowed, err := guest.mayDeliverGuestFile(offer); err != nil || !handled || allowed {
+		t.Fatalf("after the visit: handled=%v allowed=%v err=%v", handled, allowed, err)
+	}
+	if state, _, _, err := guest.store.outboxState(id); err != nil || state != stateNotDelivered {
+		t.Fatalf("an offer of the ended visit still waits: state=%s err=%v", state, err)
 	}
 }
 

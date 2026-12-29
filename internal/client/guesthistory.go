@@ -56,12 +56,17 @@ const guestHistoryPages = 8
 
 // guestHistoryRefusal is why a copy may not go or be admitted: missing
 // evidence that may still come (reasonProof), or a final refusal.
-type guestHistoryRefusal struct{ reason, why string }
+type guestHistoryRefusal struct {
+	reason, why string
+	context     bool // only the group's current context is missing: it says nothing about access
+}
 
 func (r *guestHistoryRefusal) Error() string { return r.why }
 
-func guestHistoryWaits(why string) error { return &guestHistoryRefusal{reasonProof, why} }
-func guestHistoryNever(why string) error { return &guestHistoryRefusal{reasonInvalid, why} }
+func guestHistoryWaits(why string) error { return &guestHistoryRefusal{reason: reasonProof, why: why} }
+func guestHistoryNever(why string) error {
+	return &guestHistoryRefusal{reason: reasonInvalid, why: why}
+}
 
 // guestHistoryDevices checks both ends: two different current human devices
 // of this installation's person, each under its unchanged key, neither
@@ -117,7 +122,7 @@ func guestHistoryAllowed(q dbq, conv, pid string, item HistoryItem, host identit
 		if guestGroupInvite(q, in, item.FromKey, host) {
 			return nil // evidence only: it counts once the group's context is held
 		}
-		return guestHistoryWaits("guest history waits for the group's current context")
+		return &guestHistoryRefusal{reason: reasonProof, why: "guest history waits for the group's current context", context: true}
 	}
 	if err != nil {
 		return err
@@ -675,22 +680,31 @@ func (a *Agent) commitGuestHistory(dev identity.Public, page []guestHistoryCopy)
 // guestHistoryCurrent repeats the whole check from the source row as stored
 // now: the same content, still allowed. A refusal is false, never an error.
 func (a *Agent) guestHistoryCurrent(q dbq, conv, pid, dir, id, hash string) (bool, error) {
-	rows, err := a.historySourceRows(q, "conv=? AND dir=? AND id=?", "conv,ms,id", 1, conv, dir, id)
-	if err != nil || len(rows) != 1 {
-		return false, err
-	}
-	item, err := a.guestHistoryItem(q, rows[0])
-	if err == nil {
-		if historyItemDigest(conv, item) != hash {
-			return false, nil
-		}
-		err = guestHistoryAllowed(q, conv, pid, item, a.Self())
-	}
+	err := a.guestHistoryCheck(q, conv, pid, dir, id, hash)
 	var refused *guestHistoryRefusal
 	if errors.As(err, &refused) {
 		return false, nil
 	}
 	return err == nil, err
+}
+
+// guestHistoryCheck is guestHistoryCurrent with the refusal's reason.
+func (a *Agent) guestHistoryCheck(q dbq, conv, pid, dir, id, hash string) error {
+	rows, err := a.historySourceRows(q, "conv=? AND dir=? AND id=?", "conv,ms,id", 1, conv, dir, id)
+	if err != nil {
+		return err
+	}
+	if len(rows) != 1 {
+		return guestHistoryNever("this message is no longer held here")
+	}
+	item, err := a.guestHistoryItem(q, rows[0])
+	if err != nil {
+		return err
+	}
+	if historyItemDigest(conv, item) != hash {
+		return guestHistoryNever("this message changed")
+	}
+	return guestHistoryAllowed(q, conv, pid, item, a.Self())
 }
 
 // mayDeliverGuestHistory decides at every handover, from what is stored now:
@@ -1039,6 +1053,7 @@ func guestConversation(q dbq, conv string) (bool, error) {
 
 // guestFileAllowed decides whether this host device may hand reader the bytes
 // of a file of message lid: only of a message it copied there, still allowed.
+// While the group's context is missing that is not known: the file waits.
 func (a *Agent) guestFileAllowed(q dbq, conv, lid string, reader identity.Public) error {
 	if err := guestHistoryDevices(q, a.Self(), reader); err != nil {
 		return err
@@ -1060,12 +1075,18 @@ func (a *Agent) guestFileAllowed(q dbq, conv, lid string, reader identity.Public
 	if err = errors.Join(err, rows.Err(), rows.Close()); err != nil {
 		return err
 	}
+	refusal := errGuestFile
 	for _, c := range copies {
-		if ok, err := a.guestHistoryCurrent(q, conv, c[0], c[1], c[2], c[3]); err != nil || ok {
+		err := a.guestHistoryCheck(q, conv, c[0], c[1], c[2], c[3])
+		var refused *guestHistoryRefusal
+		if !errors.As(err, &refused) {
 			return err
 		}
+		if refused.context {
+			refusal = ErrGroupContextPending
+		}
 	}
-	return errGuestFile
+	return refusal
 }
 
 var errGuestFile = fmt.Errorf("%w: this guest's access to that file ended", errPermanent)
@@ -1197,8 +1218,8 @@ func (a *Agent) mayDeliverGuestFile(env envelope.Envelope) (handled, allowed boo
 	} else {
 		err = guestHistoryDevices(a.store.db, a.Self(), dev)
 	}
-	if errors.Is(err, errHistoryRecoveryAuthority) {
-		return true, false, nil // a trust or key question is open: it stays queued
+	if errors.Is(err, errHistoryRecoveryAuthority) || guestContextWaits(err) {
+		return true, false, nil // a trust or key question is open, or the context went missing since: it stays queued
 	}
 	if errors.Is(err, errGuestFile) {
 		if err := a.store.setOutboxState(env.ID, stateNotDelivered, "not sent: this guest's access ended", ""); err != nil {
