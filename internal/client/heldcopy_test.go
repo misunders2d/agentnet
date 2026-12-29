@@ -97,7 +97,7 @@ func TestHeldResentRecordSettlesIntoOneNotice(t *testing.T) {
 	if len(held) != 1 || held[0].ID != copies[0] || held[0].Copies != 4 || held[0].LastAt == nil {
 		t.Fatalf("one record is one notice: %+v", held)
 	}
-	if envs, _, e := a.store.heldAfter(reasonProof, heldPos{}, proofPage); e != nil || len(envs) != 1 || envs[0].ID != copies[0] {
+	if envs, _, _, e := a.store.heldAfter(reasonProof, heldPos{}, proofPage); e != nil || len(envs) != 1 || envs[0].ID != copies[0] {
 		t.Fatalf("one check per record: %d %v", len(envs), e)
 	}
 	if n := holdLines(); n != 5 {

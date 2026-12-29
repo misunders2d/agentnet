@@ -1344,7 +1344,7 @@ func (a *Agent) retryProof(ctx context.Context) (more bool) {
 	a.convWork.mu.Lock()
 	look := a.heldLookNow()
 	a.convWork.mu.Unlock()
-	envs, next, err := a.store.heldAfter(reasonProof, look.pos(), proofPage)
+	envs, next, hasMore, err := a.store.heldAfter(reasonProof, look.pos(), proofPage)
 	if err != nil {
 		a.Logf("held conversation messages: %v", err)
 		return false
@@ -1367,7 +1367,7 @@ func (a *Agent) retryProof(ctx context.Context) (more bool) {
 		}
 		a.setHeldLook(l)
 	}()
-	more = len(envs) == proofPage
+	more = hasMore
 	for _, env := range envs {
 		key, checked, err := a.recheckHeld(ctx, env, nil)
 		if !checked {

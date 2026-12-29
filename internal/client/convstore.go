@@ -583,27 +583,29 @@ type heldPos struct {
 // (received_at, id) order, and the position of the last one returned. The
 // order is stable: re-holding a message changes its reason, not its place.
 // A copy of a record still held is checked with that row (heldcopy.go).
-func (s *store) heldAfter(reason string, pos heldPos, limit int) ([]envelope.Envelope, heldPos, error) {
+func (s *store) heldAfter(reason string, pos heldPos, limit int) ([]envelope.Envelope, heldPos, bool, error) {
 	rows, err := s.db.Query(`SELECT envelope, received_at, id FROM quarantine q
 		WHERE reason = ? AND (received_at > ? OR (received_at = ? AND id > ?)) AND `+heldOwnRow+` ORDER BY received_at, id LIMIT ?`,
-		reason, pos.at, pos.at, pos.id, limit)
+		reason, pos.at, pos.at, pos.id, limit+1)
 	if err != nil {
-		return nil, pos, err
+		return nil, pos, false, err
 	}
 	defer rows.Close()
 	var out []envelope.Envelope
-	for rows.Next() {
+	for len(out) < limit && rows.Next() {
 		var data string
 		var env envelope.Envelope
 		if err := rows.Scan(&data, &pos.at, &pos.id); err != nil {
-			return nil, pos, err
+			return nil, pos, false, err
 		}
 		if err := json.Unmarshal([]byte(data), &env); err != nil {
-			return nil, pos, err
+			return nil, pos, false, err
 		}
 		out = append(out, env)
 	}
-	return out, pos, rows.Err()
+	// Peek at the next eligible row without decoding its envelope or moving the cursor.
+	more := len(out) == limit && rows.Next()
+	return out, pos, more, rows.Err()
 }
 
 // heldForProof reports whether anything is held here for proof: a status

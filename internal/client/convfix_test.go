@@ -220,6 +220,44 @@ func TestProofQueueReachesLaterMessages(t *testing.T) {
 	}
 }
 
+func TestProofQueueExactPageNeedsNoContinuation(t *testing.T) {
+	for _, n := range []int{proofPage - 1, proofPage, proofPage + 1} {
+		t.Run(fmt.Sprint(n), func(t *testing.T) {
+			w, _, extra := setupProofQueue(t, n)
+			a := w.bob
+			if _, err := a.store.db.Exec(`DELETE FROM quarantine WHERE id=?`, extra.ID); err != nil {
+				t.Fatal(err)
+			}
+			a.convWork.take()
+			kicks := 0
+			a.kick = func() { kicks++ }
+			a.convWork.due(convRetry)
+			wantRounds, wantWrites := 1, int64(0)
+			if n > proofPage {
+				wantRounds, wantWrites = 2, 2
+			}
+			before, ok := a.store.rowChanges()
+			if !ok {
+				t.Fatal("read initial write count")
+			}
+			rounds := 0
+			for a.convWork.bits.Load()&(convRetry|convRetryMore) != 0 && rounds < 3 {
+				a.convSyncByHand(tctx(t))
+				rounds++
+			}
+			after, ok := a.store.rowChanges()
+			if !ok || rounds != wantRounds || kicks != wantRounds-1 || after-before != wantWrites || a.convWork.bits.Load()&(convRetry|convRetryMore) != 0 {
+				t.Fatalf("proof rounds=%d, continuation kicks=%d, writes=%d; want %d, %d, %d and no pending proof work",
+					rounds, kicks, after-before, wantRounds, wantRounds-1, wantWrites)
+			}
+			var held int
+			if err := a.store.db.QueryRow(`SELECT count(*) FROM quarantine WHERE reason=?`, reasonProof).Scan(&held); err != nil || held != n {
+				t.Fatalf("proof rows retained=%d, want %d (%v)", held, n, err)
+			}
+		})
+	}
+}
+
 // One page of the look asks the Hub about each device and person once. Fifty
 // rows of one departed guest asked the same fifty times, 24 s on a relay
 // 0.2 s away, while a new message waited behind them.
