@@ -101,13 +101,15 @@ func siblingGuest(views []GuestView, me string) (GuestView, bool) {
 // guestRole is what a chat this person is no member of shows here: their
 // guest chat and, when this device cannot write in it, why.
 func guestRole(views []GuestView, me string) (frozen, state string) {
-	if v, ok := hostGuest(views); ok {
+	linked, hasLinked := siblingGuest(views, me)
+	if v, ok := hostGuest(views); ok && (v.State != client.PartDismissed || linked.State != client.PartActive) {
 		if v.CanSend {
 			return "", v.State
 		}
 		return guestFrozen(v), v.State
 	}
-	if v, ok := siblingGuest(views, me); ok {
+	if hasLinked {
+		v := linked
 		if v.State == client.PartDismissed {
 			return "You are no longer a guest here. What was already shared stays with you.", v.State
 		}

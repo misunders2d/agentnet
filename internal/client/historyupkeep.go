@@ -281,5 +281,5 @@ func (a *Agent) runGuestHistoryLook(ctx context.Context, scan func(context.Conte
 	}
 	w.guestFailed = err != nil
 	l.clean = !more && !again
-	return more
+	return more || again
 }

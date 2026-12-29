@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -106,5 +107,39 @@ func liveGuestChatOnLinkedDevice(t *testing.T, group bool) {
 	check(client.PartDismissed)
 	if d.Frozen == active {
 		t.Fatalf("an ended visit still reads as current: %q", d.Frozen)
+	}
+
+	// The first host keeps its ended participation when the same person
+	// accepts another visit on the linked phone.
+	next := inviteGuest(t, alice, phone, conv, eventually)
+	eventually("the new visit on the old host", func() bool {
+		got, err := carol.Participation(next.PID)
+		return err == nil && got.HumanActive()
+	})
+	live = NewLive(carol)
+	p = next
+	check(client.PartActive)
+	if !strings.Contains(d.Frozen, "Write from there") {
+		t.Fatalf("active linked visit explanation: %q", d.Frozen)
+	}
+}
+
+// The visit used for display never overrides a current local participant.
+func TestGuestRolePrefersActiveLocalVisit(t *testing.T) {
+	person := PersonView{Person: "guest"}
+	visits := []GuestView{
+		{HostHere: true, Host: person, State: client.PartDismissed},
+		{Host: person, State: client.PartDismissed},
+		{Host: person, State: client.PartActive},
+		{HostHere: true, Host: person, State: client.PartActive, CanSend: true},
+	}
+	if frozen, state := guestRole(visits, person.Person); frozen != "" || state != client.PartActive {
+		t.Fatalf("active local visit: state=%q frozen=%q", state, frozen)
+	}
+	if frozen, state := guestRole(visits[:3], person.Person); !strings.Contains(frozen, "Write from there") || state != client.PartActive {
+		t.Fatalf("active linked visit: state=%q frozen=%q", state, frozen)
+	}
+	if frozen, state := guestRole(visits[:2], person.Person); frozen == "" || state != client.PartDismissed {
+		t.Fatalf("ended visits: state=%q frozen=%q", state, frozen)
 	}
 }
