@@ -95,7 +95,7 @@ func TestSendToExactAgentOnOwnDevice(t *testing.T) {
 	}
 	t.Setenv(client.ClaudeSessionEnv, "synthetic-claude-session")
 	t.Setenv("AGENTNET_NOTIFY", "off")
-	a, _ := diagnosticAgent(t)
+	a, home := diagnosticAgent(t)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	if _, err := a.CreatePerson(ctx, "Owner"); err != nil {
@@ -167,7 +167,22 @@ func TestSendToExactAgentOnOwnDevice(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	waitFor("both advertised recipient agents", func() bool {
+	// AwaitLink can advertise before the daemon starts. Its cached profile
+	// can still validate the catalog as the new session begins advertising.
+	// Read through a handle without a stream cache once Run has connected.
+	probe, err := client.Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { probe.Close() })
+	waitFor("both recipient agents on the running daemon", func() bool {
+		if !b.MemberView().Current {
+			return false
+		}
+		catalog, err := probe.AgentCatalog(ctx, b.Address)
+		return err == nil && len(catalog) == 2
+	})
+	waitFor("the sender sees the advertised recipient agents", func() bool {
 		catalog, err := a.AgentCatalog(ctx, b.Address)
 		return err == nil && len(catalog) == 2
 	})
