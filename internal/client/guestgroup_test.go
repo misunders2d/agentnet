@@ -370,12 +370,27 @@ func groupGuestWaiting(t *testing.T) (w *world, carol, guest, phone *Agent, conv
 	eventually(t, "guest holds the visit", func() bool {
 		return humanBodyCount(t, guest, conv, "selected earlier") == 1 && humanBodyCount(t, guest, conv, "a member's post") == 1
 	})
-	eventually(t, "every copy for the phone", func() bool {
-		guestSettled(t, guest)
-		var all bool
-		invite, copies, all = groupGuestCopies(t, guest, phone, conv, pid, groupGuestWant, "the guest's own post")
-		return all
+	var all, settled bool
+	var queued int
+	t.Cleanup(func() {
+		if !settled {
+			t.Logf("guest history at last observation: complete=%v copies=%d queued=%d", all, len(copies), queued)
+		}
 	})
+	eventually(t, "every copy for the phone handed over by the daemon", func() bool {
+		invite, copies, all = groupGuestCopies(t, guest, phone, conv, pid, groupGuestWant, "the guest's own post")
+		queued = guestOutbox(t, guest, `sub='history' AND state='queued'`)
+		return all && queued == 0
+	})
+	before := guestOutbox(t, guest, `sub IN ('history','group-proof','group-context')`)
+	more, waits, err := guest.syncGuestHistory(tctx(t))
+	after := guestOutbox(t, guest, `sub IN ('history','group-proof','group-context')`)
+	queued = guestOutbox(t, guest, `sub='history' AND state='queued'`)
+	if more || waits || err != nil || before != after || queued != 0 {
+		t.Fatalf("guest history was not settled after autonomous delivery: more=%v waits=%v error=%v outbox=%d->%d queued=%d",
+			more, waits, err != nil, before, after, queued)
+	}
+	settled = true
 	return w, carol, guest, phone, conv, pid, invite, copies
 }
 
