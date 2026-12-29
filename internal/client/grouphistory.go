@@ -214,6 +214,11 @@ func (a *Agent) groupHistorySelectionIn(q dbq, conv string, refs []protocol.Grou
 	if len(refs) > protocol.MaxGroupHistory {
 		return nil, errors.New("group: history exceeds64 turns")
 	}
+	// All selected refs use the same bounded lookup shapes. Keep statements
+	// on this DB or transaction and still validate every returned row.
+	reads := prepareReads(q)
+	defer reads.close()
+	q = reads
 	var items []HistoryItem
 	seen := map[string]bool{}
 	for _, ref := range refs {
