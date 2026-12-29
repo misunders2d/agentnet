@@ -144,7 +144,7 @@ export function EmojiPicker({ onPick, onClose, embedded }: { onPick: (emoji: str
   const viewport = useRef<HTMLDivElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const [{ dense, columns }, setSize] = useState(sizeNow);
-  const [rows, setRows] = useState(maxRecentRows);
+  const [rows, setRows] = useState(0);
   const [saved] = useState(() => reactionChoices([], 64));
   const frequent = useMemo(() => saved.slice(0, rows * columns), [saved, rows, columns]);
   const [version] = useState(emojiVersion);
@@ -158,7 +158,9 @@ export function EmojiPicker({ onPick, onClose, embedded }: { onPick: (emoji: str
       setSize((was) => (was.dense === now.dense && was.columns === now.columns ? was : now));
       setRows(recentRows(el.clientHeight, now.dense, !embedded));
     };
-    measure();
+    // The parent positioner sets the available height after this layout
+    // effect. Use the first resize notification for the initial grid too,
+    // so a row of choices cannot disappear under the pointer on opening.
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     addEventListener("resize", measure);
@@ -176,7 +178,7 @@ export function EmojiPicker({ onPick, onClose, embedded }: { onPick: (emoji: str
   }, [version]);
   const shown = useMemo(() => withRecent(data ?? noEmoji, frequent), [data, frequent]);
   const parts = useMemo(() => (data ? sections(shown, columns) : []), [data, shown, columns]);
-  const ready = !!data || failed;
+  const ready = rows > 0 && (!!data || failed);
   const resolve = useCallback<EmojiDataResolver>(() => (ready || frequent.length ? shown : new Promise(() => {})), [ready, frequent, shown]);
 
   const metrics = () => {

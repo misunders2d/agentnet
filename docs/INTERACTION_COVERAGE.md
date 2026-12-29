@@ -9220,6 +9220,14 @@ and saved emoji being usable while the rest loads or after it fails.
 reaction checks. The layout test bounds input to visible grid at 1100 ms; in
 two local Chromium runs the opens took at most 504 ms (63–433 ms in the last).
 
+The first saved grid uses the same available-height rule as a resize. On
+December 30 the Mac check saw 40 saved choices at 1366×650 before the parent
+had finished positioning the panel. Delaying the first size notification by
+two frames reproduced 40 then 30 locally with the catalog held or unavailable.
+Using the first observed size for the initial grid gave 30 from the start in
+both cases. The test records the first populated grid as well as the count
+when the driver reads it. The row sizes and opening limit above still apply.
+
 In a 390×400 picker the grid could scroll under a stationary mouse and
 switch the highlighted reaction before Enter. `TestReactionPreferencesRendered`
 reproduced it. Moving the mouse now takes over from the keyboard. Scrolling

@@ -1436,7 +1436,17 @@ if(process.env.AGENTNET_EMOJI_LAYOUT==='1'){
     let release;const held=new Promise(r=>{release=r;});
     await page.route('**/m/emoji/**',async r=>{if(failing)return r.abort();await held;return r.continue();});
     await reloadEmoji();
+    // Record the first grid in the page, even if it changes before the driver reads it.
+    await page.evaluate(()=>{
+     const shadow=document.querySelector('#skin').shadowRoot;
+     const observer=new MutationObserver(()=>{
+      const n=shadow.querySelectorAll('[frimousse-root] [role="row"] [data-recent]').length;
+      if(n){window.firstRecentCount=n;observer.disconnect();}
+     });
+     observer.observe(shadow,{childList:true,subtree:true});
+    });
     await page.getByRole('button',{name:'Emoji',exact:true}).click();await recent.first().waitFor();
+    assert.equal(await page.evaluate(()=>window.firstRecentCount),30,'The first saved grid fits above the composer');
     assert.equal(await cells.count(),30,'Only the saved choices so far');
     if(failing)await root.getByText(/^Emoji couldn’t be loaded here\./).waitFor();
     else{await root.getByText(/^Loading emoji/).waitFor();release();await cells.filter({hasText:'😆'}).first().waitFor();}
