@@ -7452,6 +7452,7 @@ export class Engine {
       copies.push(await this.groupCarrierCopy(packet.root,wire.SubGroupContext,{v:1,seq:packet.state.seq,hash:await wire.groupStateHash(packet.state)},wire.groupContextJSON(update),target.device,{pid:target.pid},true));
     }
     await this.store.write([{s:"kv",k:"group/"+conv,v:next},...copies.map(v=>({s:"outbox",k:v.id,v}))],checks);this.changed();
+    if (this.connected) this.notifyState().then(st => st.enabled ? this.syncNotify() : undefined).catch(() => {});
     if(this.connected)for(const rec of copies)await this.post(rec);
     return {queued:true};
   }
@@ -15509,9 +15510,10 @@ export class Engine {
     const eligible = new Set(chats.map(c => c.peer)), exact = new Map();
     for (const g of view?.groups || await this.store.prefix("kv","group/")) if (g?.root && g.context && Array.isArray(g.records)) {
       try {
-        const conv = wire.parseGroupContext(g.context).state.conv, packet = await this.groupCurrentState(conv);
+        const conv = wire.parseGroupContext(g.context).state.conv, packet = await this.groupCurrent(conv);
         if (!wire.groupMember(packet.state, this.me?.person)) continue;
-        for (const p of await this.groupPeople(packet)) if (p.person !== this.me.person) eligible.add(p.person);
+        // A frozen member loses only their own eligibility, as for group sends.
+        for (const p of await this.groupPeople(packet, [], [])) if (p.person !== this.me.person) eligible.add(p.person);
         chats.push({id:conv,kind:"group",root:g.root});
       } catch (_) { /* unavailable/current membership is not a notification grant */ }
     }
@@ -15534,9 +15536,22 @@ export class Engine {
     return [...exact.values()];
   }
 
-  // syncNotify sends this device's preferences to the relay; what it sent
-  // is confirmed (a change made meanwhile stays pending).
-  async syncNotify() {
+  // Reconnect and incoming membership changes can overlap. Serialize the
+  // entire snapshot + PUT, combining a burst into one fresh read after the
+  // current attempt, even when that attempt failed.
+  syncNotify() {
+    if (this.notifyQueued) return this.notifyQueued;
+    const send = () => {
+      this.notifyQueued = null;
+      return this.sendNotifyPrefs();
+    };
+    this.notifyQueued = (this.notifySending || Promise.resolve()).then(send, send);
+    this.notifySending = this.notifyQueued;
+    return this.notifyQueued;
+  }
+
+  // Confirm only what this attempt sent. A later change stays pending.
+  async sendNotifyPrefs() {
     const st = await this.notifyState();
     if (!(await this.notifyInfo())) return;
     const mutes = [];
