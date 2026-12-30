@@ -348,7 +348,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
             {hoverPointer ? "More actions" : "Message actions"}
           </button>
         )}
-        {sheet !== null && <ActionSheet open={sheet} onOpenChange={setSheet} m={m} ctx={ctx} can={can} acts={acts} who={who.name} onMoreEmoji={() => setEmoji(true)} title={outcomeOnly ? exactRequestLabel(m, ctx) : undefined} quote={can.reply ? picked : null} />}
+        {sheet !== null && <ActionSheet open={sheet} onOpenChange={setSheet} m={m} ctx={ctx} can={can} acts={acts} who={who.name} onMoreEmoji={() => setEmoji(true)} title={outcomeOnly ? exactRequestLabel(m, ctx) : undefined} quote={can.reply ? picked : null} selectableText={!compact && !approved && !forward && !editing && !!text} />}
         {menuAt && <MessageMenu at={menuAt} onClose={() => setMenuAt(null)} m={m} ctx={ctx} can={can} acts={acts} onMoreEmoji={() => setEmoji(true)} title={outcomeOnly ? exactRequestLabel(m, ctx) : undefined} quote={can.reply ? picked : null} />}
         {emoji !== null && <EmojiDialog open={emoji} onOpenChange={setEmoji} m={m} ctx={ctx} />}
         {details !== null && <DetailsSheet open={details} onOpenChange={setDetails} m={m} ctx={ctx} who={who.name} />}

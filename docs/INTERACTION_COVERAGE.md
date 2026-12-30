@@ -84,9 +84,10 @@ The same suite confirms that an existing selected range can still be quoted
 from desktop message actions. Chromium phone-width checks and the Android 16
 WebView emulator (Comic and dark Pulp) showed one sheet with Copy text and no
 stray Quote or visible handles on both the baseline and candidate. Neither
-setup reproduced the original handles. In Chromium, long-press and double-tap
-did not establish a touch-only route to intentionally select and quote part
-of a message on either build. The reporting phone remains unverified.
+setup reproduced the original handles. On those builds, long-press and
+double-tap alone did not establish a touch-only route to an intentional
+quote. MEL-905 adds the explicit
+**Select text** action below. The reporting phone remains unverified.
 
 ## Editing or deleting your guest message in a DM
 
@@ -8812,6 +8813,53 @@ fixture. The encrypted envelope format and permission checks still apply.
 
 Opus measured 73–274 ms from Quote to the chip in the Chromium fixture.
 Physical Android text selection and native WebKit selection remain unverified.
+
+### MEL-905 touch selection from message actions
+
+Telegram Android at `6121048fa20114a8a44534ffad0758a5587be63d`,
+[TextSelectionHelper.java](https://github.com/DrKLO/Telegram/blob/6121048fa20114a8a44534ffad0758a5587be63d/TMessagesProj/src/main/java/org/telegram/ui/Cells/TextSelectionHelper.java#L237-L275)
+starts with one word, adjusts the two endpoints (lines 1056–1142), then
+passes the selected message and range to Quote (lines 1810–1826).
+[ChatActivity.java](https://github.com/DrKLO/Telegram/blob/6121048fa20114a8a44534ffad0758a5587be63d/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java#L3589-L3628)
+builds a reply from those offsets. AgentNet keeps the MEL-900 hold and
+uses this word → range → reply flow inside its existing sheet. Tapping
+the first and last words and stepping either edge replaces native handles
+that a WebView may not expose. Only Quote writes the existing reply draft.
+
+| Control or state | Rendered check |
+| --- | --- |
+| Hold, Select text, first/last word, Start and End arrows, Quote, Send | `TestReplyQuoteRendered` uses Chromium touch events and taps at 390 px. Checks the exact formatting, offsets, logical ID, stored parent and pending fragment. |
+| Scroll, Cancel, Edit, hidden words, shortened links | Moving the finger scrolls without a menu. Cancel keeps typed text. Holding inside Edit leaves the editor active. The picker omits spoiler contents and disables Quote across masked spans and shortened links. |
+| Topic reply, repeated words | Tap the second occurrence inside a reply, trim one character and send. Assert the selected topic, parent and exact position, excluding the earlier quote. |
+| Keyboard and assistive technology | Open message actions with Enter. Tab to the single Word slider, move with arrow keys and select with Enter, Space or Select word. Check the accessible word, position, excerpt and updated endpoints after adjustment. |
+| Incoming changes | An edit replaces the text and resets selection. Delete, a files-only edit and loss of reply permission close the picker without a draft or empty sheet. |
+| Limits and offsets | Step over one shortened multi-leaf link. Reject masked and media ranges. Select identical sticker and GIF text in code. Send after those items and check the exact signed-body position. Accept 1,024 trimmed UTF-16 units, reject more or whitespace alone. |
+| Long messages | Use 30 KB of dispatch notes with 120 history entries, then 100 KB of notes and a dense 100 KB single paragraph with 1,200. Check touch scroll inside the picker, tap at the end, adjust and Quote. The timeline keeps its normal paging. |
+| Device answer | Answer a received device request through the picker. Verify the exact request ID and plain blockquote on the captured reply. |
+| Agent answer and follow-up | Touch in a DM and a group. Verify the ask target, follow-up execution reference, display parent and recovery when a held request fails. |
+| Existing menu and desktop controls | `TestMessageLayoutRendered` checks one sheet through release. `TestLongLinkLabelsRendered` checks link holds and taps. Desktop mouse selections and keyboard actions stay covered by `TestReplyQuoteRendered`. |
+
+December 30, 2026, initial candidate `661647c1`, Chromium at 390 px. Quote to visible
+reply chip took 74–131 ms across Comic and Office and 100–161 ms in Pulp
+(overlay from agentnet-skins `82d82e45`). A separate dark-theme check in
+each skin showed the highlight, then confirmed an incoming edit resets
+selection and disables Quote. These checks use simulated hosts.
+
+Corrected Comic and Office builds, 390 px Chromium, December 30. The
+four short touch cases took 70–94 ms from Quote to chip. Across the six
+long cases the slowest observed actions were 225 ms to open, 366 ms for
+the touch scroll, 101 ms to tap, 193 ms to adjust and 542 ms to confirm.
+The picker text used 77 child elements for 30 KB, 257 for 100 KB of
+formatted prose and 853 for the dense single paragraph. The keyboard
+check inspected the slider and live status in the accessibility snapshot.
+
+On Android 16 emulator `an14test`, a disposable WebView loaded the corrected
+Comic bundle from localhost with a synthetic group. Hold → Select text →
+tap “relay” and “ask” → move End earlier → Quote showed “relay, then as”.
+Send produced the expected formatted fragment at 19 with length 14 and
+the distinct logical and stored parent IDs in the fixture. No real send.
+The shipping APK, TalkBack speech, physical phones, WebKit, Classic and
+the corrected Pulp overlay were not tested here.
 
 ## Desktop chat edit after the run started (MEL-901)
 
