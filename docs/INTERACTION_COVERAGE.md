@@ -521,6 +521,23 @@ inspected under **Opening a reminder** below. The host's verified recovery
 can combine DMs. A stored draft belongs to its original conversation, topic
 and agent. It never moves automatically with a returned chat ID.
 
+MEL-965, December 30, 2026. An explicit Drafts open reuses the Telegram
+selection and exact lookup flow above. The preview opens locally. A fresh
+DMPage response must name both conversations in the person's continuity
+family (ChatViewMark or engine.mjs readView), match the listed person, and
+retain the topic, reply and agent targets. Only then may an empty composer
+receive text and files. The destination is saved and checked before the
+earlier copy clears. No send or upload runs. File bytes have the ordinary
+draft lifetime in this window.
+
+`outbox_workflows_rendered.cjs` covers the earlier chat name, opening,
+unchanged file bytes, discarded staging handles, conflicting drafts,
+Delete draft, Keep it, storage refusal, changed person, wrong group,
+missing topic, agent or reply, and leaving during a held read. Synthetic
+Chromium runs used Office dark at 1280 px with native DM fields and Comic
+light at 390 px with omitted browser DM kind. They do not exercise a device
+or live account recovery.
+
 | Outbox control | Expected result | Regression coverage |
 | --- | --- | --- |
 | Scheduled, search, history, details, edit and retry | Keep a known list on refresh failure. Distinguish failed and empty reads. Retry the list in place. Keep a captured edit across pushes. | `TestComicOutboxRendered`, `TestOutboxWorkflowsRendered`, `TestSharedScheduleDOM` |

@@ -11,13 +11,15 @@ import { savedStorage, savedReadOnly, readOnlyTitle } from "./saved-storage";
 import { useSyncExternalStore } from "react";
 import { api, errorText, type Api, type ReminderResult, type T } from "./api";
 import type { Host, HostEvent, OpenContext } from "./host";
-import { currentCatalogAgents, directChatKey, messageProof, messageTarget, latestReviewReport } from "./model";
+import { agentTargets, decode } from "./features/Composer.mentions";
+import { splitMedia } from "./features/media-text.mjs";
+import { currentCatalogAgents, scopeMatches, directChatKey, messageProof, messageTarget, latestReviewReport } from "./model";
 import { mainPreferences, personRoots } from "./person-topics.mjs";
 import { skin as brand } from "./skin/brand";
 import { share } from "./structural";
 import { scheduleSaves, type ScheduleSave } from "./schedule-saves";
 import { chatPreferences } from "./chat-preferences";
-import { checkMoved, deletedMessage, exactLanding, failedLanding, failedOpen, leaveUnloaded, nothingOpen, startLanding, viewRequests } from "./exact-landing";
+import { mergedDraftDestination, MovedChat, checkMoved, deletedMessage, exactLanding, failedLanding, failedOpen, leaveUnloaded, nothingOpen, startLanding, viewRequests } from "./exact-landing";
 import { clearScheduledDraft, type ScheduleAttempt } from "./features/Composer.schedule-model";
 import { replyText } from "./reply-quote.mjs";
 import { canRetireMessageChange, contentVersion, messageChangeKey, messageVersion, messageMatches, changeConfirmed, presentMessage, queuedRev, type MessageChange } from "./message-changes";
@@ -39,6 +41,7 @@ const groupVersion = (t: T.DMThread | T.DMSummary) => JSON.stringify([t.title, t
 
 export const topicChangeKey = (c: Pick<T.TopicChange, "conv" | "peer" | "id" | "root">) => JSON.stringify([c.conv || "", c.peer || "", c.root ? "root" : c.id || ""]);
 
+type DraftOpen = { draft: Draft; destination?: { id: string; person: string } };
 const draftsKey = (ws: string) => brand.storage + ".drafts." + ws;
 
 // unsentIn: what a reload would lose: a draft's text or files, or a send
@@ -1706,7 +1709,7 @@ export class Store {
 
   // A new destination appears on input; cached content is shown immediately,
   // otherwise its header/loading view appears while the exact request runs.
-  async open(o: Open, fresh = false) {
+  async open(o: Open, fresh = false, recover?: DraftOpen) {
     this.unreadReturn=null;this.savedDrafts.flush();this.namesRead.clear();
     this.dismissMessageLanding();
     if (!o) { this.close(); return; }
@@ -1714,6 +1717,13 @@ export class Store {
     if (o.focus || o.kind === "dm" && o.preview) o = { ...o, focusSeq: ++this.focusSeq };
     if (o.kind === "thread" && !o.peer) o = { ...o, peer: this.threadPeer(o.id) };
     const cur = this.state.open;
+    // An earlier chat may still be cached after the list has replaced its ID.
+    // Show the saved words, never that obsolete editor, during verification.
+    if (recover && o.kind === "dm" && this.state.views[o.id] && !this.state.overview?.dms?.some(d => d.id === o.id)) {
+      const views = { ...this.state.views };
+      delete views[o.id];
+      this.set({ views });
+    }
     const cached = this.state.views[o.id];
     const differentPending = this.state.pending && (this.state.pending.kind !== o.kind || this.state.pending.id !== o.id);
     if (!cur || cur.kind !== o.kind || cur.id !== o.id || differentPending) this.beginReadVisit(undefined, o);
@@ -1723,7 +1733,7 @@ export class Store {
     } else {
       this.set({ tab: "chats", open: o, pending: o, failedOpen: null, dm: null, thread: null, typing: null });
     }
-    await this.loadOpen(o, fresh);
+    await this.loadOpen(o, fresh, recover);
     if (this.state.open === o && this.state.views[o.id] && !this.refreshed.has(o.id)) { // once per open: receipts the server still holds
       this.refreshed.add(o.id);
       this.api.refresh(o.id).catch(() => {});
@@ -1989,8 +1999,9 @@ export class Store {
   // loadOpen loads o (the open conversation, or the one being opened) and
   // shows it while it is still the one wanted; a load that lost the race is
   // only remembered.
-  private async loadOpen(o: Open = this.state.open, fresh = false): Promise<boolean> {
+  private async loadOpen(o: Open = this.state.open, fresh = false, recover?: DraftOpen): Promise<boolean> {
     if (!o) return false;
+    const owner = recover && this.draftOwner();
     const visit = this.readAcknowledged;
     const wanted = () => this.alive && (this.state.open === o || this.state.pending === o);
     const { result: ahead, seq: fetchSeq } = this.views.read(this.api, o, fresh);
@@ -2038,6 +2049,20 @@ export class Store {
       const groupPending = o.kind === "dm" && e !== null && typeof e === "object" && "code" in e && e.code === "group_context_pending";
       if (this.views.latest(o.id) !== ahead) return false;
       if (!wanted()) return false;
+      if (recover && owner && e instanceof MovedChat && this.state.open === o &&
+          mergedDraftDestination(o.id, e.view, this.state.overview) && !e.view.frozen) {
+        try {
+          if (recover.destination && (recover.destination.id !== e.to || recover.destination.person !== e.view.peer.person))
+            throw Error("The destination changed. Check Drafts and try again.");
+          const known = this.state.views[e.to] as T.DMThread | undefined;
+          if (known && (known.peer.person !== e.view.peer.person || (known.seq || 0) > (e.view.seq || 0)))
+            throw Error("The destination changed. Check Drafts and try again.");
+          this.recoverMergedDraft(o.id, e.view, recover.draft, owner);
+          this.keep(e.to, e.view);
+          await this.open({ kind: "dm", id: e.to }, true);
+          return false;
+        } catch (error) { this.toast(errorText(error), "error"); }
+      }
       const said = this.state.failedOpen === o; // later changes read it again: say it once
       this.set(failedOpen(this.state, o, e, groupPending));
       if (groupPending) { this.set({groupContextPending: o.id}); return false; }
@@ -2313,6 +2338,56 @@ export class Store {
   }
 
   draft(conv: string): Draft { return this.state.drafts[conv] || { text: "" }; }
+
+  private checkDraft(conv: string, expected: Draft | undefined, owner = this.draftOwner()) {
+    if (!this.alive || !owner || savedReadOnly() || JSON.stringify(this.draftOwner()) !== JSON.stringify(owner))
+      throw Error("Drafts cannot be changed in this window.");
+    const saved = this.savedDrafts.read(conv, owner);
+    const revision = this.draftWrites.get(conv);
+    if (this.state.drafts[conv] !== expected || (revision === undefined
+        ? Object.keys(saved.draft).some(k => k !== "text") || saved.draft.text
+        : saved.revision !== revision))
+      throw Error("The draft changed. Check Drafts and try again.");
+  }
+
+  deleteDraft(conv: string, expected: Draft) {
+    try {
+      this.checkDraft(conv, expected);
+      this.saveDraftNow(conv, { text: "", topic: expected.topic });
+      for (const f of expected.files || []) if (f.url) URL.revokeObjectURL(f.url);
+    } catch (error) { this.toast(errorText(error), "error"); }
+  }
+
+  private recoverMergedDraft(from: string, view: T.DMThread, draft: Draft, owner: SavedDraftOwner) {
+    const to = view.id;
+    this.checkDraft(from, draft, owner);
+    const current = this.state.drafts[to];
+    this.checkDraft(to, current, owner);
+    if (current?.text || current?.files?.length || current?.replyTo || current?.agent || current?.newTopic)
+      throw Error("Both drafts were kept. Send or clear the current draft, then open the earlier one again.");
+    const topic = draft.newTopic ? "__new__" : draft.topic || "";
+    const { text, spans } = decode(splitMedia(draft.text).typed);
+    if ((draft.topic && !draft.newTopic && !view.topics?.some(t => t.id === topic)) ||
+        (draft.replyTo && !view.messages?.some(m => !m.deleted && (m.id === draft.replyTo || m.lid === draft.replyTo) && (m.topic || "") === topic)) ||
+        agentTargets(text, spans, draft.agent).some(pid => !view.agents?.some(a => a.pid === pid && a.can_ask && scopeMatches(a, topic))))
+      throw Error("The original topic, reply or agent is unavailable. Your earlier draft was kept.");
+    if (draft.files?.some(f => f.nativeReading || f.preparing))
+      throw Error("A file is still being prepared. Open this draft again when it finishes.");
+    // The single writing window saves the destination first. If clearing the
+    // source fails, both copies survive with independent attachment previews.
+    const files = draft.files?.map(f => ({ ...f, staged: undefined, url: f.url ? URL.createObjectURL(f.file) : undefined }));
+    const restored = { ...draft, files };
+    try { this.saveDraftNow(to, restored); }
+    catch (error) {
+      for (const f of files || []) if (f.url) URL.revokeObjectURL(f.url);
+      throw error;
+    }
+    this.checkDraft(to, restored, owner);
+    this.checkDraft(from, draft, owner);
+    try { this.saveDraftNow(from, { text: "" }); }
+    catch { throw Error("Your draft was restored, but the earlier copy could not be cleared. Both are in Drafts."); }
+    for (const f of draft.files || []) if (f.url) URL.revokeObjectURL(f.url);
+  }
 
   private captureQueuedSendDraft(conv: string, message: NonNullable<T.DMThread["messages"]>[number], prior?: PendingSendDraft): PendingSendDraft | undefined {
     const owner=this.draftOwner();if(!owner)throw Error("Current workspace identity is unavailable. The message was kept.");
