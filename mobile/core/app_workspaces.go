@@ -49,7 +49,7 @@ func (a *App) phone(id string, s *Session) *phoneProvider {
 	}
 	s.mu.Unlock()
 	s.signal()
-	return &phoneProvider{Live: s.live, available: a.notificationsAvailable, address: s.a.Address, session: s}
+	return &phoneProvider{Live: s.live, wakeChanged: a.wakeChanged, available: a.notificationsAvailable, address: s.a.Address, session: s}
 }
 func (a *App) messenger(defaultSession *Session) (handler http.Handler, failure error) {
 	defer func() {
@@ -151,6 +151,7 @@ func (a *App) messenger(defaultSession *Session) (handler http.Handler, failure 
 		if s != nil {
 			s.Stop()
 		}
+		a.wakeChanged()
 		return nil
 	}
 	set.Reconnect = func(id string) error {
@@ -192,6 +193,7 @@ func (a *App) messenger(defaultSession *Session) (handler http.Handler, failure 
 		wanted := a.wanted
 		a.mu.Unlock()
 		s.signal()
+		a.wakeChanged()
 		if wanted {
 			return s.Start()
 		}

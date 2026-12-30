@@ -225,7 +225,7 @@ func (s *store) notifySeen(address string, seen protocol.NotifySeen) error {
 // never echoed, logged or put in an error.
 
 func (h *Hub) handleNotifyInfo(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, protocol.NotifyInfo{PushKey: h.push.publicKey, PushHosts: h.pushHosts(), GraceMS: notifyGrace.Milliseconds()})
+	writeJSON(w, http.StatusOK, protocol.NotifyInfo{FCMProject: h.cfg.FCMProject, PushKey: h.push.publicKey, PushHosts: h.pushHosts(), GraceMS: notifyGrace.Milliseconds()})
 }
 
 func (h *Hub) handleNotifyPrefsGet(w http.ResponseWriter, r *http.Request) {

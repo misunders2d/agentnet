@@ -81,6 +81,8 @@ type Config struct {
 	// must be one of them or a subdomain of one).
 	PushHosts []string
 
+	FCMTransport              http.RoundTripper // test-only provider fixture, bypasses credential discovery
+	FCMProject                string            // optional Firebase project ID. Uses Application Default Credentials only when set.
 	GoogleWebClientID         string
 	GoogleDesktopClientID     string
 	GoogleDesktopClientSecret string       // optional OAuth exchange setting; never public or logged
@@ -125,6 +127,9 @@ type Hub struct {
 	syncDir    func(dir string) error
 	done       chan struct{}
 	closeOnce  sync.Once
+
+	android     chan struct{}
+	sendAndroid androidSender
 
 	// workspace is the admin's workspace name ("" when none), changed under
 	// workspaceMu (workspace.go).
@@ -253,6 +258,13 @@ func Open(cfg Config) (*Hub, error) {
 		h.Close()
 		return nil, err
 	}
+	if cfg.FCMProject != "" {
+		if h.sendAndroid, err = newFCMSender(cfg.FCMProject, cfg.FCMTransport); err != nil {
+			h.Close()
+			return nil, err
+		}
+		h.android = make(chan struct{}, 1)
+	}
 	h.notifier = newNotifier(h)
 	h.scheduler = newScheduler(h)
 	h.notifier.send = webPusher(h.push, cfg.PublicURL, newPushClient())
@@ -346,6 +358,11 @@ func (h *Hub) Serve(ctx context.Context, ln net.Listener) error {
 	notifyDone := make(chan struct{})
 	go func() { defer close(notifyDone); h.notifier.run(notifyCtx) }()
 	defer func() { stopNotify(); <-notifyDone }()
+	if h.android != nil {
+		done := make(chan struct{})
+		go func() { defer close(done); h.runAndroid(notifyCtx) }()
+		defer func() { stopNotify(); <-done }()
+	}
 	scheduleDone := make(chan struct{})
 	go func() { defer close(scheduleDone); h.scheduler.run(notifyCtx) }()
 	defer func() { stopNotify(); <-scheduleDone }()

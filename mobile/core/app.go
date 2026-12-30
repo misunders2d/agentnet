@@ -44,6 +44,9 @@ type App struct {
 	closed            bool
 	wanted            bool
 	notifier          Notifier
+	wakeListener      WakeListener
+	wakeSync          sync.Mutex
+	waking            bool // lifecycle lock, temporary Android worker lease
 	unread            map[string]workspaceUnread
 	unreadSink        UnreadSink
 	unreadGeneration  uint64
@@ -169,6 +172,9 @@ func (a *App) Stop() {
 	sessions := a.activeSessions()
 	a.mu.Unlock()
 	for _, s := range sessions {
+		if a.waking && s.wakeEnabled() {
+			continue
+		}
 		s.Stop()
 	}
 }

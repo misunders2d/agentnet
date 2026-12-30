@@ -161,12 +161,16 @@ func webPusher(keys pushKeys, subject string, client *http.Client) pushSender {
 		}
 		defer resp.Body.Close()
 		io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
-		var wait time.Duration
-		if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s > 0 {
-			wait = time.Duration(s) * time.Second
-		} else if t, err := http.ParseTime(resp.Header.Get("Retry-After")); err == nil {
-			wait = time.Until(t)
-		}
-		return resp.StatusCode, wait, nil
+		return resp.StatusCode, pushRetryAfter(resp.Header), nil
 	}
+}
+
+func pushRetryAfter(header http.Header) time.Duration {
+	if s, err := strconv.ParseInt(header.Get("Retry-After"), 10, 32); err == nil && s > 0 {
+		return time.Duration(s) * time.Second
+	}
+	if t, err := http.ParseTime(header.Get("Retry-After")); err == nil {
+		return time.Until(t)
+	}
+	return 0
 }

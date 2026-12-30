@@ -2,6 +2,8 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
+// The default APK contains neither Google messaging nor a Firebase configuration.
+val withFCM = providers.gradleProperty("agentnetFCM").orNull == "true"
 val fixtureRun = providers.gradleProperty("agentnetFixtureRun").orNull?.also {
     require(it.matches(Regex("[a-z][a-z0-9]{0,31}"))) { "agentnetFixtureRun must be a lowercase package-safe run name." }
 }
@@ -33,6 +35,19 @@ android {
         resValue("string", "app_name", "AgentNet")
         buildConfigField("String", "UPDATE_VERSION", "\"$updateVersion\"")
         buildConfigField("boolean", "SELF_UPDATE", "false")
+    }
+    if (!withFCM) sourceSets.getByName("main").java.srcDir("src/direct/java")
+    if (withFCM) {
+        flavorDimensions += "delivery"
+        productFlavors.create("fcm") { dimension = "delivery" }
+        defaultConfig {
+            for ((name, property) in mapOf("google_app_id" to "AppId", "google_api_key" to "ApiKey",
+                "gcm_defaultSenderId" to "Sender", "project_id" to "Project")) {
+                val value = providers.gradleProperty("agentnetFCM$property").orNull
+                require(value != null && value.matches(Regex("[a-zA-Z0-9_:-]+"))) { "Missing or invalid agentnetFCM$property" }
+                resValue("string", name, value)
+            }
+        }
     }
     buildFeatures { buildConfig = true }
     compileOptions {
@@ -92,6 +107,11 @@ val verifyCoreAar by tasks.registering {
 tasks.named("preBuild") { dependsOn(verifyCoreAar) }
 dependencies {
     implementation(files(coreAar))
+    if (withFCM) {
+        implementation("com.google.firebase:firebase-messaging:25.0.2")
+        implementation("com.google.android.gms:play-services-basement:18.9.0")
+        implementation("androidx.work:work-runtime:2.10.2")
+    }
     implementation("androidx.webkit:webkit:1.12.1")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     testImplementation("junit:junit:4.13.2")
@@ -111,8 +131,8 @@ val verifyPlayRelease by tasks.registering {
     }
 }
 tasks.configureEach {
-    if (name == "prePreviewReleaseBuild") dependsOn(verifyPreviewRelease)
-    if (name == "preReleaseBuild") dependsOn(verifyPlayRelease)
+    if (name in listOf("prePreviewReleaseBuild", "preFcmPreviewReleaseBuild")) dependsOn(verifyPreviewRelease)
+    if (name in listOf("preReleaseBuild", "preFcmReleaseBuild")) dependsOn(verifyPlayRelease)
 }
 
 androidComponents {

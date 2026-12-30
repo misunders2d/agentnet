@@ -86,10 +86,29 @@ class NativeHost(private val application: Application) {
     fun afterNotificationConsent(granted: Boolean, start: () -> Unit) {
         startConnectionAfterConsent(options, granted) { connection.start(true, start) }
     }
-    fun foreground(value: Boolean) { val resumed = value && !foreground; foreground = value; if (value) open(); reconcile(resumed) }
+    fun foreground(value: Boolean) {
+        val resumed = value && !foreground
+        foreground = value
+        if (value) open()
+        if (resumed) AndroidWake.refresh(application)
+        reconcile(resumed)
+    }
     // Timing only (core openmarks.go): how long ago is taken before the lane's queue.
     fun openStep(step: String) { val at = SystemClock.elapsedRealtime(); lane.execute { core?.openStep(step, SystemClock.elapsedRealtime() - at) } }
-    fun background(value: Boolean) { background = value; if (value) open(); reconcile() }
+    fun background(value: Boolean) {
+        background = value
+        if (value) open()
+        AndroidWake.refresh(application)
+        reconcile()
+    }
+
+    // Worker thread only. Opening and installing the notification callbacks
+    // still belong to the original host. Never wait on its main or core lane.
+    internal fun workerCore(): CoreApp? {
+        val ready = FutureTask { core }
+        main.post { open(); lane.execute(ready) }
+        return ready.get(20, TimeUnit.SECONDS)
+    }
     private fun publish(next: HostState) = main.post { state = next; observers.toList().forEach { it(next) } }
     fun open() {
         if (opening || state.url.isNotEmpty()) return
@@ -117,6 +136,7 @@ class NativeHost(private val application: Application) {
                         updateActivityBadges(application, unreadTotal, unreadPartial, dismissedActivityTags, latestActivityInstances)
                     } }
                 })
+                AndroidWake.attach(application, app)
                 core = app
                 publish(HostState(app.url(), app.origin()))
                 reconcile()

@@ -62,9 +62,10 @@ const (
 
 // NotifyInfo is GET /v1/notify.
 type NotifyInfo struct {
-	PushKey   string   `json:"push_key,omitempty"`   // VAPID public key (base64url, uncompressed P-256); "" when this Hub sends no Web Push
-	PushHosts []string `json:"push_hosts,omitempty"` // push service hosts this Hub sends to (exact, or a dot-delimited subdomain)
-	GraceMS   int64    `json:"grace_ms"`             // how long a pending alert waits for the device's presentation of it
+	FCMProject string   `json:"fcm_project,omitempty"`
+	PushKey    string   `json:"push_key,omitempty"`   // VAPID public key (base64url, uncompressed P-256); "" when this Hub sends no Web Push
+	PushHosts  []string `json:"push_hosts,omitempty"` // push service hosts this Hub sends to (exact, or a dot-delimited subdomain)
+	GraceMS    int64    `json:"grace_ms"`             // how long a pending alert waits for the device's presentation of it
 }
 
 // NotifySender is one sender whose attention may alert the device, by its
@@ -211,4 +212,11 @@ type PushPayload struct {
 	Notice  string `json:"notice,omitempty"` // fixed security notice category, never message text
 	V       int    `json:"v"`
 	Channel string `json:"chan,omitempty"`
+}
+
+// AndroidWake is sent only over the device's signed Hub connection.
+// No caller-supplied destination URL, message or recipient address.
+type AndroidWake struct {
+	Project string `json:"project"`
+	Token   string `json:"token"`
 }

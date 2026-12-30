@@ -15,9 +15,10 @@ func (p *phoneProvider) NotificationLanding(id, conv, direction string) (client.
 // checks while refusing operations that configure execution on this phone.
 type phoneProvider struct {
 	*ui.Live
-	available func() bool
-	address   string
-	session   *Session
+	available   func() bool
+	wakeChanged func()
+	address     string
+	session     *Session
 }
 
 func phoneUnsupported() error {
@@ -75,7 +76,18 @@ func (p *phoneProvider) NotifyEnable() (string, error) {
 	if p.available == nil || !p.available() {
 		return "", ui.Refuse("Native notifications are unavailable on this device.")
 	}
-	return p.Live.NotifyEnable()
+	return p.afterAlerts(p.Live.NotifyEnable())
+}
+
+func (p *phoneProvider) NotifyDisable() (string, error) {
+	return p.afterAlerts(p.Live.NotifyDisable())
+}
+
+func (p *phoneProvider) afterAlerts(note string, err error) (string, error) {
+	if err == nil && p.wakeChanged != nil {
+		p.wakeChanged()
+	}
+	return note, err
 }
 
 func (p *phoneProvider) TopicOverview() (ui.Overview, error) {

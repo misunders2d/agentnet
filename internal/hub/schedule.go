@@ -729,6 +729,7 @@ func (c *scheduler) round(ctx context.Context) (time.Time, error) {
 		}
 		if out.attn {
 			c.h.notifier.wake()
+			c.h.signalAndroid()
 		}
 	}
 	return next, failed

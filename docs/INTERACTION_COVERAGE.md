@@ -1,5 +1,36 @@
 # Next-release interaction coverage and responsiveness
 
+## Android FCM wake-up, December 30, 2026 (MEL-977, after v0.11.48)
+
+Reuses the MEL-911 Telegram Android
+[`PushListenerController` recovery path](https://github.com/DrKLO/Telegram/blob/7606ec2c479e52973bb7f6bee76ce30dfa925370/TMessagesProj/src/main/java/org/telegram/messenger/PushListenerController.java#L1487-L1488)
+recorded below. A hint resumes an account from local state. AgentNet's hint
+identifies no account, so only active workspaces with alerts enabled resume.
+The worker borrows the existing human-only sessions for 25 seconds. Direct
+delivery has five seconds to acknowledge custody before a wake. No new UI.
+See [configuration and privacy](revival/INSTALL.md#optional-android-wake-ups-mel-977-after-v01148),
+[FCM processing priority](https://firebase.google.com/docs/cloud-messaging/android-message-priority),
+[deferred work](https://developer.android.com/develop/background-work/background-tasks/persistent/getting-started/define-work)
+and [provider errors](https://firebase.google.com/docs/cloud-messaging/error-codes).
+
+Disposable tests only. `TestAndroidWakeEncryptedCatchUp` stopped phone
+transport, sent a real encrypted DM through a local TLS Hub, checked the
+entire outbound request body with a fake provider, simulated a wake and
+observed local storage and one native callback. Covered token rotation,
+wrong project, duplicate and delayed hints, foreground handover and opt-out.
+`TestAndroidWakeRegistrationAndDispatch` exercises signed registration,
+direct acknowledgements, coalescing, retry, revocation and stale results.
+`AndroidWakeTest` checks payload shape, permission and service gates,
+rotation and opt-out during token retrieval. Built both debug APKs with
+disposable settings and checked their packaged manifests.
+
+Before release, verify on a physical phone with the approved Firebase
+project and Play-signed build. Test screen off and Doze with the direct
+route stalled, then offline recovery, token replacement, Stop, muted and
+already-read messages, and a phone without Play services. Check stored
+message IDs and OS alerts before reopening. Live FCM, hardware delivery,
+OEM restrictions and Play distribution remain unverified.
+
 ## Connecting local agents and creating folders, December 30, 2026
 
 MEL-961 and MEL-962 reuse Telegram Desktop

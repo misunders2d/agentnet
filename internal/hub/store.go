@@ -147,7 +147,7 @@ CREATE TABLE realm(
   CHECK ((initialized = 0 AND realm_id IS NULL) OR
          (initialized = 1 AND realm_id IS NOT NULL)));
 INSERT INTO realm(id, initialized) VALUES(1, 0);
-`, TeamSchema, driveStorageSchema, GroupHubSchema, agentCatalogSchema, receiptSchema, workspaceSchema, deviceAdminSchema, inviteHintsSchema, googleSchema, deviceAdminNoticeSchema, updateSchema, messageLaneSchema, revokedCustodyRepairSchema, groupInvitationFenceSchema, attachmentDriveSchema, storageQuotaSchema, groupAdminRequestSchema, attachmentAlertSchema, keptAttachmentsSchema, scheduleSchema}
+`, TeamSchema, driveStorageSchema, GroupHubSchema, agentCatalogSchema, receiptSchema, workspaceSchema, deviceAdminSchema, inviteHintsSchema, googleSchema, deviceAdminNoticeSchema, updateSchema, messageLaneSchema, revokedCustodyRepairSchema, groupInvitationFenceSchema, attachmentDriveSchema, storageQuotaSchema, groupAdminRequestSchema, attachmentAlertSchema, keptAttachmentsSchema, scheduleSchema, androidWakeSchema}
 
 const messageLaneSchema = `
 ALTER TABLE messages ADD COLUMN lane TEXT NOT NULL DEFAULT 'live' CHECK (lane IN ('live','sync'));
@@ -670,6 +670,12 @@ func putMessageIn(tx *sql.Tx, env envelope.Envelope, canonical []byte, senderFP 
 	}
 	if _, err := tx.Exec(insert, args...); err != nil {
 		return "", err
+	}
+	if len(lane) == 1 && lane[0] == protocol.MessageLaneLive && wakeCandidate(env) {
+		if _, err := tx.Exec(`UPDATE android_wake SET last_id=?, due=coalesce(due,max(?,after_ms)), attempts=0 WHERE address=?`,
+			env.ID, now.Add(notifyGrace).UnixMilli(), env.To); err != nil {
+			return "", err
+		}
 	}
 	if env.Attn { // stored with the message, or not at all (notify.go)
 		if err := enqueueAttention(tx, env, senderFP, now); err != nil {

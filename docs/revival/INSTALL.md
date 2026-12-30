@@ -372,6 +372,54 @@ only) and the log shows only its path.
 
 Without Docker: `agentnet hub serve --data /var/lib/agentnet --listen :8443 --public-url https://hub.example.com:8443`.
 
+### Optional Android wake-ups (MEL-977, after v0.11.48)
+
+The default builds use the direct connection alone. Enable FCM only for a
+distribution whose operator and users accept Google processing an installation
+token and delivery timing. Each opted-in workspace with the matching project
+receives the same device token. Treat the Hub database and backups as private.
+The Hub sends only the constant data `{"wake":"1"}`, with a five-minute TTL
+and one collapse key. The app still authenticates to each Hub, downloads
+ciphertext, verifies and decrypts locally, and applies chat mutes, read state
+and preview choices. A muted chat may prompt synchronization without a banner.
+
+Before enabling this in a later release, the owner must configure both ends.
+
+1. Register the exact distribution package in Firebase. Play uses
+   `io.github.misunders2d.agentnet`, preview adds `.preview`. Use the right
+   signing certificate for any API key restrictions, including the Play app
+   signing certificate for Play installs. Enable the Cloud Messaging HTTP v1
+   API. Review Play Data safety and privacy disclosures for FCM and Firebase
+   Installations before distribution.
+2. Set `AGENTNET_FCM_PROJECT` to the project ID on the Hub. Supply
+   [Application Default Credentials](https://firebase.google.com/docs/cloud-messaging/auth-server)
+   with permission to send FCM messages for that project. Prefer a dedicated
+   workload identity. Keep server credentials out of the app, repository and
+   Hub backup directory. Unset the project and restart the Hub to stop sends.
+   Back up the Hub before upgrading. Restoring the pre-upgrade backup is
+   required for rollback to code that cannot read the new schema.
+3. Build the native core as usual. For FCM builds set `agentnetFCM=true`
+   and these Gradle properties from the selected Android app's
+   [Firebase config](https://firebase.google.com/docs/android/google-services-plugin-and-file)
+   outside the repository. Use `agentnetFCMProject` (project ID),
+   `agentnetFCMSender` (project number), `agentnetFCMAppId` (mobile SDK app
+   ID) and `agentnetFCMApiKey` (Android client API key). These values ship
+   in the APK. The opt-in tasks are `:app:bundleFcmRelease` for Play and
+   `:app:assembleFcmPreviewRelease` for preview. Existing version and signing
+   checks still apply. Leave the flag unset for the ordinary build.
+4. On a phone with Play services, allow app and Chat activity notifications,
+   enable alerts for the workspace and leave Background connection on.
+   Stop, disabling alerts or blocking notifications prevents further wake
+   processing for that choice. Return to the app after changing OS settings
+   to reconcile registration. Removal needs connectivity. Disable before
+   switching distributions. A queued hint may still arrive.
+
+FCM can be delayed, downgraded or lost. It cannot guarantee screen-off
+delivery. Android 12+ uses expedited WorkManager for high-priority hints,
+with ordinary work on quota exhaustion. Earlier Android uses ordinary work
+to avoid a foreground notification from an unverified hint. The direct
+connection and normal reconnect remain available without Play services.
+
 ### Behind a platform that terminates HTTPS (e.g. Railway)
 
 ```sh

@@ -90,6 +90,8 @@ func (h *Hub) routes() http.Handler {
 	mux.HandleFunc("GET /v1/notify", h.handleNotifyInfo)
 	mux.HandleFunc("GET /v1/notify/prefs", h.handleNotifyPrefsGet)
 	mux.HandleFunc("PUT /v1/notify/prefs", h.handleNotifyPrefsPut)
+	mux.HandleFunc("PUT /v1/notify/android", h.handleAndroidWake)
+	mux.HandleFunc("DELETE /v1/notify/android", h.handleAndroidWake)
 	mux.HandleFunc("PUT /v1/notify/subscription", h.handlePushSubscribe)
 	mux.HandleFunc("DELETE /v1/notify/subscription", h.handlePushUnsubscribe)
 	mux.HandleFunc("POST /v1/notify/seen", h.handleNotifySeen)
@@ -328,6 +330,9 @@ func (h *Hub) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	h.stats.Messages.Add(1)
 	h.streams.notify(env.To)
+	if wakeCandidate(env) && state == protocol.StateCustody {
+		h.signalAndroid()
+	}
 	if env.Attn {
 		h.notifier.wake()
 	}
