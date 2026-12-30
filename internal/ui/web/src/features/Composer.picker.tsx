@@ -5,6 +5,7 @@ import { createContext, useEffect, useRef, type Dispatch, type SetStateAction } 
 import { AgentAvatar, PersonAvatar } from "../ui/Avatar";
 import { Tag } from "../ui/Tag";
 import type { Candidate } from "./Composer.mentions";
+import { keep } from "./Composer.parts";
 
 // Each conversation owns its editors. Closing one must not re-enable the
 // bottom @ button while another message in the same pane is still being edited.
@@ -21,7 +22,8 @@ export function MentionList({ id, items, active, query, onPick, onHover, editing
     box.current?.querySelector("[data-active]")?.scrollIntoView({ block: "nearest" });
   }, [active]);
   return (
-    <div className={"overflow-hidden rounded-2xl bg-surface stroke shadow-pop fade-in " + (editing ? "text-ink" : "absolute inset-x-2 bottom-full z-20 mb-2 lg:inset-x-6 lg:max-w-md")}>
+    <div onMouseDown={editing ? keep : undefined}
+      className={"overflow-hidden rounded-2xl bg-surface stroke shadow-pop fade-in " + (editing ? "text-ink" : "absolute inset-x-2 bottom-full z-20 mb-2 lg:inset-x-6 lg:max-w-md")}>
       <p className="px-4 pt-3 pb-1 text-[14px] font-semibold text-muted" id={id + "-label"}>
         {items.length ? "Mention someone here" : query ? "No one here matches “" + query + "”" : "No one else is here yet"}
       </p>

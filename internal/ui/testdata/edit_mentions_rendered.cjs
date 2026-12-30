@@ -21,6 +21,14 @@ Object.assign(view,{
 if(view.role==='human_guest')view.guests.push({...guest,pid:'mine',host:self,host_here:true,can_send:true});
 for(const m of view.messages)m.topic=scope;
 const message=view.messages.at(-1);
+// Edit above the bottom. At the very end, scroll anchoring can hide a
+// button moving between pointer down and up when the list disappears.
+if(!touch){
+  for(const [i,m] of view.messages.splice(0,10).entries()){
+    const id=String(count+i+1).padStart(32,'0');
+    view.messages.push({...m,id,lid:id,at:new Date(Date.parse(message.at)+(i+1)*60000).toISOString()});
+  }
+}
 message.body='> Quoted\\n> [](agentnet:quote/v1/'+message.quote+'/0/6)\\n\\n${before}\\n\\n${sticker}';
 if(group && touch){
   overview.my_agents=conv;
@@ -60,9 +68,40 @@ exports.check = async ({page,row,width,count,menu,measureEdit}) => {
   await agent.waitFor({state:'hidden'});
   await page.evaluate(()=>fixture.changeRoster('active'));
   await agent.waitFor();
+  if(!touch){
+    // Make a short roster overflow and expose a thumb even in headless Chromium.
+    const style = await page.addStyleTag({content:`
+      [role=listbox]{max-height:100px}
+      [role=listbox]::-webkit-scrollbar{width:16px}
+      [role=listbox]::-webkit-scrollbar-thumb{background:gray}
+    `});
+    await list.scrollIntoViewIfNeeded();
+    const box = await list.boundingBox();
+    const top = await list.evaluate(el=>el.scrollTop);
+    const x = box.x + box.width - 8;
+    await page.mouse.move(x,box.y+20);
+    await page.mouse.down();
+    await page.mouse.move(x,box.y+75,{steps:5});
+    await page.mouse.up();
+    assert(await list.isVisible(),'dragging the scrollbar keeps the list open');
+    assert(await list.evaluate(el=>el.scrollTop)>top,'dragging the thumb scrolls the list');
+    await style.evaluate(el=>el.remove());
+  }
+  await choose(row.getByText('Mention someone here',{exact:true}));
+  assert(await list.isVisible(),'pressing the header keeps the list open');
+  assert(await area.evaluate(el=>el.matches(':focus')));
+  await choose(page.locator('form textarea'));
+  await list.waitFor({state:'hidden'});
+  await choose(edit);
+  await list.waitFor();
   await area.press('Escape');
   await list.waitFor({state:'hidden'});
-  await area.press('Escape');
+  if(group)await area.press('Escape');
+  else {
+    await choose(edit);
+    await list.waitFor();
+    await choose(row.getByRole('button',{name:'Cancel',exact:true}));
+  }
   await area.waitFor({state:'hidden'});
   assert(await bottom.isEnabled());
   assert.deepEqual(await draft(),original);
@@ -111,6 +150,8 @@ exports.check = async ({page,row,width,count,menu,measureEdit}) => {
   await row.getByRole('button',{name:'Edit again'}).click();
   await note.waitFor();
   assert(await bottom.isDisabled());
+  await choose(edit);
+  await list.waitFor();
   await choose(row.getByRole('button',{name:'Save',exact:true}));
   await page.waitForFunction(()=>fixture.writes.length===2);
   await page.evaluate(()=>fixture.finish(1));
