@@ -77,7 +77,12 @@ await until(() => queued()?.getClientRects().length && onScreen(queued().parentE
 assert(queued().parentElement.querySelector('.sr-only')?.textContent === 'Sending', 'the queued mark has no words');
 await reveal(storedRow());
 await tap('deliverychoices.queued-menu', storedRow().querySelector('button:is([aria-label="More actions"],[aria-label="Message actions"])'),
-  () => onScreen(control('Details')), 'the stored message menu offers its details');
+  () => {
+    // On short phones the Select text row puts Details below the fold.
+    const details = control('Details');
+    if (details && !onScreen(details)) details.scrollIntoView({block:'nearest', behavior:'instant'});
+    return onScreen(details);
+  }, 'the stored message menu offers its details');
 await openDetails('deliverychoices.queued-details', control('Details'));
 
 const local = value => rowFor(value)?.querySelector('[data-local-send]');

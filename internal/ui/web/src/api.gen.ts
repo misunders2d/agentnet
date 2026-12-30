@@ -128,6 +128,7 @@ export interface ApprovalsView {
 }
 
 export interface AssistantSetupHarness {
+  install?: HarnessInstall;
   id: string;
   label: string;
   detected: boolean;
@@ -522,6 +523,7 @@ export interface FolderView {
 }
 
 export interface FoldersView {
+  can_create?: boolean;
   path: string;
   parent?: string;
   home: string;
@@ -678,7 +680,13 @@ export interface GuestView {
   audience_pending: boolean;
 }
 
+export interface HarnessInstall {
+  os: string;
+  url: string;
+}
+
 export interface HarnessView {
+  install?: HarnessInstall;
   name: string;
   found: boolean;
   path?: string;

@@ -200,6 +200,17 @@ func TestComicOrdinaryRequestFollowupRendered(t *testing.T) {
 	t.Logf("%s", out)
 }
 
+func TestDismissedApprovalRendered(t *testing.T) {
+	privateScreenshots(t)
+	t.Setenv("AGENTNET_TEST_SKINS", "comic,office")
+	t.Setenv("AGENTNET_DISMISSED_APPROVAL", "1")
+	out := browserCheck(t, "testdata/group_guest_controls_rendered.cjs")
+	if n := strings.Count(out, "Dismissed approval visible, live and stale"); n != 4 {
+		t.Fatalf("completed %d of 4 dismissal cases:\n%s", n, out)
+	}
+	t.Log(out)
+}
+
 func TestComicClosedRequestPresentationRendered(t *testing.T) {
 	if os.Getenv("AGENTNET_PLAYWRIGHT") == "" {
 		t.Skip("opt-in: installed Playwright required")
@@ -232,6 +243,14 @@ func TestReplyQuoteRendered(t *testing.T) {
 	t.Setenv("AGENTNET_TEST_SKINS", "comic,office")
 	t.Setenv("AGENTNET_REPLY_QUOTE", "1")
 	out := browserCheck(t, "testdata/group_guest_controls_rendered.cjs")
+	for _, check := range []struct {
+		name string
+		want int
+	}{{"inline quote", 4}, {"touch quote", 4}, {"device quote", 2}, {"picker keyboard, privacy and live changes", 2}, {"long quote", 6}} {
+		if n := strings.Count(out, check.name+" PASS"); n != check.want {
+			t.Fatalf("%s completed %d of %d cases:\n%s", check.name, n, check.want, out)
+		}
+	}
 	if n := strings.Count(out, "reply quote rendered PASS"); n != 8 {
 		t.Fatalf("completed %d of 8 rendered cases:\n%s", n, out)
 	}

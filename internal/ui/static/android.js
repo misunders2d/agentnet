@@ -6,7 +6,7 @@
   if (!bridge || typeof bridge.postMessage !== 'function') return;
   const waiting = new Map();
   let next = 0, back = null, exporting = false, nativeVisible = true;
-  const visibility = new Set();
+  const visibility = new Set(), connectionChanges = new Set();
   const request = (type, fields = {}) => new Promise((resolve, reject) => {
     const id = String(++next);
     waiting.set(id, { resolve, reject });
@@ -63,6 +63,11 @@
   };
   window.__agentnetAndroid = Object.freeze({
     connection: () => request('connection:get'),
+    onConnectionChange: fn => {
+      connectionChanges.add(fn);
+      return () => { connectionChanges.delete(fn); };
+    },
+    connectionAppSettings: () => request('connection:app-settings'),
     connectionSettings: () => request('connection:settings'),
     setConnection: enabled => request('connection:set', { enabled: !!enabled }),
     requestNotifications: () => request('notifications:request'),
@@ -91,6 +96,9 @@
     return () => { if (back === fn) back = null; };
   };
   window.agentnetNativeBack = () => back ? !!back() : false;
+  window.agentnetNativeConnectionChanged = () => {
+    for (const fn of [...connectionChanges]) { try { fn(); } catch (_) { /* the skin's own */ } }
+  };
   window.agentnetNativeVisibility = visible => {
     nativeVisible = !!visible;
     if (nativeVisible) { openedAt = Date.now(); openStep('page visible'); }

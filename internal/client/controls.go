@@ -1390,6 +1390,7 @@ func (a *Agent) decorateConvIn(conv string, msgs []ConvMessage, scoped bool) err
 		return err
 	}
 	execs := execViews(rows)
+	awaiting := map[string]ParticipationInfo{}
 	for i := range msgs {
 		msg := &msgs[i]
 		if msg.Sub != "" {
@@ -1408,7 +1409,14 @@ func (a *Agent) decorateConvIn(conv string, msgs []ConvMessage, scoped bool) err
 				if err := a.projectRevokedExec(&e, e.sourceKey); err != nil {
 					return err
 				}
+				if err := a.projectDismissedApproval(conv, m, msg, &e, awaiting); err != nil {
+					return err
+				}
 				msg.Exec = &e
+			} else if msg.PID != "" && !msg.Replica && msg.Target.Address == self && msg.Target.Fingerprint == selfFP &&
+				msg.Job == stateNotRun && msg.JobAttempt == 0 && msg.JobDetail == dismissedApprovalDetail {
+				// The host may never have published an approval status.
+				msg.Exec = &ExecView{State: msg.Job, Host: self, Detail: msg.JobDetail}
 			}
 		}
 		fp := msg.Key
@@ -1442,22 +1450,6 @@ func (a *Agent) decorateConvIn(conv string, msgs []ConvMessage, scoped bool) err
 				msg.Can = append(msg.Can, CanDelete) // an agent's output: its person may delete, not rewrite
 			}
 		}
-	}
-	return nil
-}
-
-func (a *Agent) projectRevokedExec(e *ExecView, fp string) error {
-	if fp == "" || (execTerminal(e.State) && e.State != envelope.StatusProposal && e.State != envelope.StatusInterrupted) || e.State == "answered" || e.State == "stopped" || e.State == "resolved" || e.State == "not_run" {
-		return nil
-	}
-	denied, err := revokedDeviceKnown(a.store.db, e.Host, fp)
-	if err != nil {
-		return err
-	}
-	if denied {
-		e.State = "unavailable"
-		e.Detail = "The host was permanently removed from this workspace."
-		e.Stale = true
 	}
 	return nil
 }

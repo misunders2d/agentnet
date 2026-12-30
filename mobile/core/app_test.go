@@ -150,6 +150,9 @@ func TestPhoneProviderRejectsLocalExecution(t *testing.T) {
 	if _, e := p.Folders("/"); e == nil {
 		t.Fatal("listed phone filesystem")
 	}
+	if _, e := p.CreateFolder(t.TempDir(), "work"); e == nil {
+		t.Fatal("created a folder on the phone")
+	}
 	if _, e := p.Send(ui.Draft{ReplyReceiver: &ui.ReplyReceiverSelection{Kind: "managed"}}); e == nil {
 		t.Fatal("local receiver allowed")
 	}

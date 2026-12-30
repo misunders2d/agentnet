@@ -1355,6 +1355,9 @@ func insertParticipationEvent(tx *sql.Tx, ev protocol.ParticipationEvent, raw []
 func storeParticipationEvent(tx *sql.Tx, ev protocol.ParticipationEvent, raw []byte) error {
 	_, err := tx.Exec(`INSERT INTO participation_events(hash, conv, pid, type, author, event, received_at, prev) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
 		ev.Hash(), ev.Conv, ev.PID, ev.Type, ev.Author.Fingerprint, string(raw), time.Now().Unix(), ev.Prev)
+	if err == nil && ev.Type == protocol.EventDismiss {
+		err = closeDismissedApprovals(tx, ev.Conv)
+	}
 	return err
 }
 

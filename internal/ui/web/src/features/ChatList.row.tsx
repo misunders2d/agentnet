@@ -26,7 +26,7 @@ export function ChatRow({ item, summary, overview, onlineFor, selected, wide, on
   const waiting = summary?.waiting || 0;
   const waitingText = waiting === 1 ? "1 message waiting to send" : waiting + " messages waiting to send";
   const mood: Mood = item.working ? "working" : item.needsYou ? "waiting" : "neutral";
-  const peerDevices = summary ? (summary.peer.devices || []).map((d) => d.address).concat(summary.peer.address) : [];
+  const peerDevices = summary?.peer ? (summary.peer.devices || []).map((d) => d.address).concat(summary.peer.address) : [];
   // Desktop rows are compact (MEL-822): a 40px face, the same readable text.
   const face = wide ? 40 : 48;
   const avatar = item.kind === "agent" ? <AgentAvatar seed={item.avatarSeed} size={face} mood={mood} device={deviceKind(item.avatarSeed)} />

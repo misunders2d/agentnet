@@ -15,10 +15,7 @@ import (
 
 // ResponderStatus implements ResponderControl.
 func (l *Live) ResponderStatus() (ResponderView, error) {
-	v := ResponderView{Harnesses: []HarnessView{}}
-	for _, h := range client.ListHarnesses() {
-		v.Harnesses = append(v.Harnesses, HarnessView{Name: h.Name, Found: h.Path != "", Path: h.Path, TestedLive: h.Tested, QuestionMode: h.Limits})
-	}
+	v := ResponderView{Harnesses: catalogHarnesses()}
 	r, err := l.a.Responder()
 	if err != nil {
 		return v, Refuse(sentence(err))

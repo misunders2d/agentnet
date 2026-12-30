@@ -73,7 +73,8 @@ type ParticipationInfo struct {
 	Audience    string                   `json:"audience,omitempty"`  // protocol.AudienceConversation or AudienceRoom, as invited
 	Until       int64                    `json:"until,omitempty"`     // a room's end time as invited; past it here, it counts as ended
 
-	OwnerInvited bool `json:"owner_invited,omitempty"` // current human owner already supplied consent; presentation, never execution authority
+	parentDismissed bool // exact signed human parent dismissal, never a dismissal of the child itself
+	OwnerInvited    bool `json:"owner_invited,omitempty"` // current human owner already supplied consent; presentation, never execution authority
 }
 
 // dmMembers are a DM's member persons as pinned here now, by person id: a
@@ -83,7 +84,6 @@ type ParticipationInfo struct {
 type dmMembers struct {
 	continuityAdmissions map[string]protocol.GroupAdmission // current messaging membership; never a native grant
 	historyEvents        []protocol.ParticipationEvent      // verified history-only evidence, never persisted as live authority
-	historyTaskEpochs    map[string]string                  // original signed task keys, only while verifying inert history
 	root                 protocol.ConvRoot
 	persons              map[string]personRow
 	hosts                map[string]personRow // verified invite hosts; never member/asker/task authority
@@ -94,7 +94,7 @@ type dmMembers struct {
 	roomAuthors          map[string]personRow
 	guestParents         map[string]ParticipationInfo // parent acceptance hash -> exact resolved human parent, operation-local
 	chains               map[string]map[string]bool
-	departedTaskKeys     map[string]map[string]bool // DM invite hash -> task keys its author's signed step listed, removed since (loadDepartedTaskKeys)
+	departedTaskKeys     map[string]map[string]bool // invite hash -> former member device keys (loadDepartedTaskKeys)
 }
 
 func (a *Agent) dmMembers(conv string) (dmMembers, error) { return membersIn(a.store.db, conv) }
@@ -239,60 +239,7 @@ func (m dmMembers) memberKey(fp string) bool {
 			return true
 		}
 	}
-	return m.historyTaskEpochs[fp] != ""
-}
-
-// loadDepartedTaskKeys finds, for each DM invite whose author counts here,
-// the task keys that are no current member's but were devices of the
-// author's person in the very roster step the invite was signed under (a
-// verified step of the pinned chain): own devices removed since. resolve
-// lets such an invite count without them, so its participation's history
-// stays readable while the removed key has no task authority. A key that
-// step does not list (another person's, one never the author's, one added
-// later or not pinned here yet) still holds the invite. Groups bind task
-// keys to admissions instead (verifyInviteEpoch, room events).
-func (m *dmMembers) loadDepartedTaskKeys(q dbq, events []protocol.ParticipationEvent) error {
-	m.departedTaskKeys = map[string]map[string]bool{}
-	if m.group != nil {
-		return nil
-	}
-	steps := map[string]*protocol.PersonRoster{}
-	for _, ev := range events {
-		if ev.Type != protocol.EventInvite {
-			continue
-		}
-		if _, ok := m.author(ev.Author); !ok {
-			continue
-		}
-		for _, fp := range ev.TaskKeys {
-			if m.memberKey(fp) {
-				continue
-			}
-			step, read := steps[ev.Author.Person+"/"+ev.Author.Roster]
-			if !read {
-				var raw string
-				switch err := q.QueryRow(`SELECT record FROM person_chain WHERE person=? AND hash=?`, ev.Author.Person, ev.Author.Roster).Scan(&raw); {
-				case err == nil:
-					if r, e := protocol.ParsePersonRoster([]byte(raw)); e == nil && r.Person == ev.Author.Person && r.Hash() == ev.Author.Roster {
-						step = &r
-					}
-				case !errors.Is(err, sql.ErrNoRows):
-					return err
-				}
-				steps[ev.Author.Person+"/"+ev.Author.Roster] = step
-			}
-			if step == nil {
-				continue
-			}
-			if _, listed := step.Device(fp); listed {
-				if m.departedTaskKeys[ev.Hash()] == nil {
-					m.departedTaskKeys[ev.Hash()] = map[string]bool{}
-				}
-				m.departedTaskKeys[ev.Hash()][fp] = true
-			}
-		}
-	}
-	return nil
+	return false
 }
 
 // resolve computes a participation from its events and the DM's members,
@@ -524,6 +471,8 @@ func resolve(conv, pid string, events []protocol.ParticipationEvent, m dmMembers
 	}
 	if inv.Parent != "" && !m.guestParents[inv.Parent].HumanActive() && (info.State == PartInvited || info.State == PartActive) {
 		info.State = PartDismissed
+		parent := m.guestParents[inv.Parent]
+		info.parentDismissed = parent.State == PartDismissed && parent.Dismissal != ""
 	}
 	return info
 }
@@ -1678,6 +1627,9 @@ func (a *Agent) recordAndSendWith(ctx context.Context, ev protocol.Participation
 	if err != nil {
 		return err
 	}
+	if ev.Type == protocol.EventDismiss {
+		a.wakeStatus() // the transaction can close a waiting approval
+	}
 	// This stored invitation is already the owner's decision. Record the
 	// host's signed acceptance before any unrelated reader's fanout can fail
 	// or block. Shares also retry an existing pending invitation; the normal
@@ -1815,4 +1767,13 @@ func (a *Agent) ParticipationContext(pid string, limit int) (ParticipationContex
 		return ParticipationContext{}, fmt.Errorf("the participation is %s: it has no context", info.State)
 	}
 	return a.agentContext(info, "", limit)
+}
+
+// A DM event must match both the signed sender and its original invitation.
+func (a *Agent) checkedDMEvent(in envelope.Inner, senderFP string, senderKey []byte) (protocol.ParticipationEvent, error) {
+	ev, err := checkParticipationEvent(in, senderFP, senderKey)
+	if err != nil {
+		return ev, err
+	}
+	return ev, a.scopeMatchesInvite(ev)
 }

@@ -6,6 +6,7 @@
 import { maskSpoilers } from "../linkText";
 import { useTextFormatting } from "./TextFormatting";
 import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
+import { QuotePicker } from "./Message.quote";
 import { useLongPress } from "./Message.press";
 import { flushSync } from "react-dom";
 import { Dialog } from "@base-ui/react/dialog";
@@ -29,7 +30,9 @@ import { Button } from "../ui/Button";
 import { Markdown } from "./Markdown";
 import { ReactPopover, controlRef, useReact, useReactionView } from "./Message.reactions";
 import { QuickReactions, quickReactions } from "./Emoji";
-import { decode, encode, shift } from "./Composer.mentions";
+import { decode, encode } from "./Composer.mentions";
+import { keep } from "./Composer.parts";
+import { useEditMentions } from "./Message.mentions";
 import { joinMedia, mediaWords, splitMedia } from "./media-text.mjs";
 import { MediaDraft } from "./PackMedia";
 import { focusComposer } from "./Composer.focus";
@@ -37,6 +40,11 @@ import { copyText, deviceWords, isRequest, isThreadMsg, shownText, type AnyMsg, 
 import { useModal, useOwned, usePortal } from "../owned";
 import { linkLabel, type ShownLink } from "./Message.links";
 import { replyText, withQuoteOf, type ReplyQuote } from "../reply-quote.mjs";
+
+// A stored ID or body revision may change while a context menu is open.
+export type QuoteChoice = { quote: ReplyQuote; version: string };
+export const currentQuote = (choice: QuoteChoice | null, m: AnyMsg) =>
+  choice && choice.quote.to === m.id && choice.version === contentVersion(m) ? choice.quote : null;
 
 export interface Can { react: boolean; reply: boolean; edit: boolean; del: boolean; select: boolean; remind: boolean }
 
@@ -69,14 +77,12 @@ if (typeof document !== "undefined") for (const type of ["keydown", "pointerdown
 
 // One small button on the message's corner, as Telegram Desktop's reaction
 // button (history_view_reactions_button.cpp; chat.style reactionCornerCenter),
-// on the left for a message on the right; pointing at it opens Slack's row of a
-// few emoji, all emoji, Reply and "…" (owner, 2026-12-26). The button never
-// moves: the row opens beside it over the empty side of the chat, or below it
-// where there is none, so it covers neither the message's words nor its time
-// (above it only for the last message of the chat, with no room below). A message that takes no reactions has "…" there instead. In a message
-// taller than the window it stays in view. toolRoom is its overhang.
+// on the left for a message on the right. Slack's choices open over the
+// bottom edge (MEL-966). The spacer shrinks to zero on a short bubble,
+// anchoring the row at its opposite edge. Only the wrapper mirrors, never
+// the controls. Sticky keeps them reachable on a message taller than the chat.
 export const toolRoom = "[--tool:2.75rem] fine-only:[--tool:2rem] [--tools:var(--tool)]";
-export function Toolbar({ m, ctx, can, acts, left, menuOpen, onMenuOpen, title, onMoreEmoji, quoteOf }: { m: AnyMsg; ctx: Ctx; can: Can; acts: Acts; left?: boolean; menuOpen: boolean; onMenuOpen: (open: boolean) => void; title?: string; onMoreEmoji: () => void; quoteOf: () => ReplyQuote | null }) {
+export function Toolbar({ m, ctx, can, acts, left, menuOpen, onMenuOpen, title, onMoreEmoji, quoteOf }: { m: AnyMsg; ctx: Ctx; can: Can; acts: Acts; left?: boolean; menuOpen: boolean; onMenuOpen: (open: boolean) => void; title?: string; onMoreEmoji: () => void; quoteOf: () => QuoteChoice | null }) {
   const portal = usePortal();
   const { root } = useOwned();
   const store = useApp();
@@ -84,37 +90,15 @@ export function Toolbar({ m, ctx, can, acts, left, menuOpen, onMenuOpen, title, 
   const mine = useReactionView(m, ctx).list.filter((r) => r.mine).map((r) => r.emoji);
   const bar = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const [side, setSide] = useState<"" | "above" | "below">(""); // "": beside the button
   // The words selected as "…" was pressed (the press may clear them), or as a key opened it.
-  const pressed = useRef<ReplyQuote | null>(null);
-  const [quote, setQuote] = useState<ReplyQuote | null>(null);
-  const pane = () => bar.current?.closest("[role=log]")?.parentElement || document.documentElement;
-  const place = () => {
-    const el = bar.current;
-    if (!el) return;
-    const at = el.getBoundingClientRect(), room = pane().getBoundingClientRect(), row = at.height * 6.5 + 8; // from the button's far edge: an open row makes the bar wider
-    const fits = left ? at.right - row >= room.left : at.left + row <= room.right;
-    setSide(fits ? "" : at.bottom + at.height + 8 <= room.bottom ? "below" : "above");
-  };
-  const show = () => {
-    if (!bar.current || open || !can.react) return;
-    place();
-    setOpen(true);
-  };
-  // An open row keeps its place in the chat when the chat gets narrower (a
-  // smaller window, an opened side panel): beside the button it would leave it.
-  const shown = open || menuOpen;
-  useEffect(() => {
-    if (!shown) return;
-    const sized = new ResizeObserver(place);
-    sized.observe(pane());
-    return () => sized.disconnect();
-  }, [shown, left]);
+  const show = () => { if (can.react) setOpen(true); };
+  const pressed = useRef<QuoteChoice | null>(null);
+  const [choice, setQuote] = useState<QuoteChoice | null>(null);
+  const quote = currentQuote(choice, m);
   const hide = () => { if (bar.current && !toolsHeld(bar.current)) setOpen(false); };
   // Its menu or window has closed: with the mouse elsewhere the row goes as well.
   const closed = (open: boolean) => { if (!open && !bar.current?.matches(":hover")) hide(); };
   const btn = "grid size-11 fine-only:size-8 shrink-0 place-items-center rounded-[inherit] text-text-2 hover:bg-sunken hover:text-ink data-[popup-open]:bg-sunken data-[popup-open]:text-ink";
-  const pill = "flex w-max items-center rounded-[inherit] bg-surface stroke shadow-pop-sm" + (left ? " flex-row-reverse" : "");
   const answer = (quote?: ReplyQuote) => {
     flushSync(() => { onMenuOpen(false); setOpen(false); });
     if (quote) { store.setDraft(ctx.conv, { ...store.draft(ctx.conv), replyTo: m.id, quote }); window.getSelection()?.removeAllRanges(); } else acts.reply();
@@ -135,30 +119,27 @@ export function Toolbar({ m, ctx, can, acts, left, menuOpen, onMenuOpen, title, 
       </Menu.Positioner>
     </Menu.Portal>
   </Menu.Root>;
-  const row = can.react && (open || menuOpen) && <div className="flex items-center rounded-[inherit]">
-    {quickReactions().slice(0, 3).map(e => <button key={e} type="button" tabIndex={-1} aria-label={"React " + e} aria-pressed={mine.includes(e)} onClick={() => { react(e, mine.includes(e)); setOpen(false); }}
-      className={btn + (mine.includes(e) ? " [box-shadow:inset_0_0_0_1.5px_var(--an-agent-ink)]" : "")}><span className="text-[18px] leading-none">{e}</span></button>)}
-    <span aria-hidden="true" className="mx-1 h-4 w-px bg-hairline" />
-    {can.reply && <button type="button" aria-label="Reply" title="Reply" onClick={() => answer()} className={btn}><IconArrowBackUp size={18} /></button>}
-    {more}
-  </div>;
+  const row = can.react && (open || menuOpen);
   return (
-    <div className={"pointer-events-none absolute inset-y-0 -bottom-1 z-10 flex w-11 flex-col justify-end fine-only:w-8 " + (left ? "right-[calc(100%-8px)] items-end" : "left-[calc(100%-8px)] items-start")}>
-      <div ref={bar} data-part="message-tools" data-open={open || undefined}
-        onPointerEnter={e => { if (e.pointerType !== "touch") show(); }} onFocus={e => { if (e.target.matches(":focus-visible")) show(); }} onPointerLeave={hide}
-        onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget) && !e.currentTarget.matches(":hover")) hide(); }}
-        onKeyDown={e => {
-          if (e.key !== "Escape" || !open || !e.currentTarget.contains(e.target as Node)) return; // a menu's own keys pass through here too
-          e.preventDefault(); e.stopPropagation();
-          setOpen(false);
-          e.currentTarget.closest<HTMLElement>("[data-message-bubble]")?.focus();
-        }}
-        className="pointer-events-auto sticky bottom-2 rounded-full opacity-0 transition-opacity duration-150 group-hover/msg:opacity-100 group-has-[:focus-visible]/msg:opacity-100 has-[[data-popup-open]]:opacity-100 data-[open]:opacity-100">
-        <div className={pill}>
+    <div className={"pointer-events-none absolute top-0 -bottom-1 z-10 flex flex-col justify-end " + (left ? "-left-[38px] right-0 fine-only:-left-[26px]" : "left-0 -right-[38px] fine-only:-right-[26px]")}>
+      <div className={"sticky bottom-2 flex before:grow" + (left ? " flex-row-reverse" : "")}>
+        <div ref={bar} data-part="message-tools" style={row ? undefined : { borderRadius: "50%" }} data-open={open || undefined}
+          onPointerEnter={e => { if (e.pointerType !== "touch") show(); }} onFocus={e => { if (e.target.matches(":focus-visible")) show(); }} onPointerLeave={hide}
+          onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget) && !e.currentTarget.matches(":hover")) hide(); }}
+          onKeyDown={e => {
+            if (e.key !== "Escape" || !open || !e.currentTarget.contains(e.target as Node)) return; // a menu's own keys pass through here too
+            e.preventDefault(); e.stopPropagation();
+            setOpen(false);
+            e.currentTarget.closest<HTMLElement>("[data-message-bubble]")?.focus();
+          }}
+          className="pointer-events-auto flex shrink-0 items-center rounded-full bg-surface opacity-0 stroke shadow-pop-sm transition-opacity duration-150 group-hover/msg:opacity-100 group-has-[:focus-visible]/msg:opacity-100 has-[[data-popup-open]]:opacity-100 data-[open]:opacity-100">
+          {row && ["👍", "❤️", "😂"].map(e => <button key={e} type="button" tabIndex={-1} aria-label={"React " + e} aria-pressed={mine.includes(e)} onClick={() => { react(e, mine.includes(e)); setOpen(false); }}
+            className={btn + (mine.includes(e) ? " [box-shadow:inset_0_0_0_1.5px_var(--an-agent-ink)]" : "")}><span className="text-[18px] leading-none">{e}</span></button>)}
           {can.react ? <ReactPopover m={m} ctx={ctx} wide all onDone={() => setOpen(false)} onClosed={closed}
             trigger={<button type="button" aria-label="React" title="All emoji" className={btn}><IconMoodSmile size={18} /></button>} /> : more}
-          {/* One element wherever it is placed, so that an open menu stays open as it moves. */}
-          {row && <div className={"rounded-[inherit] " + (!side ? "contents" : "absolute " + (side === "above" ? "bottom-full pb-1.5 " : "top-full pt-1.5 ") + (left ? "left-0" : "right-0"))}><div className={side ? pill : "contents rounded-[inherit]"}>{row}</div></div>}
+          {row && <span aria-hidden="true" className="mx-1 h-4 w-px bg-hairline" />}
+          {row && can.reply && <button type="button" aria-label="Reply" title="Reply" onClick={() => answer()} className={btn}><IconArrowBackUp size={18} /></button>}
+          {row && more}
         </div>
       </div>
     </div>
@@ -184,8 +165,8 @@ function MenuCard({ can, acts, m, ctx, title, beside, onReply, onQuote, onMoreEm
     <Menu.Popup data-message-menu finalFocus={() => !writing.current} className="max-h-[var(--available-height)] min-w-56 max-w-[min(320px,calc(100vw-24px))] overflow-y-auto overscroll-contain rounded-xl bg-surface p-1 text-ink outline-none stroke shadow-pop transition-[opacity,scale] duration-150 data-[ending-style]:opacity-0 motion-reduce:transition-opacity">
       {title && <p className="px-2.5 py-1.5 text-[14px] text-muted">{title}</p>}
       {!beside && can.react && <MenuReactions m={m} ctx={ctx} onMore={onMoreEmoji} />}
-      {can.reply && onQuote && <Menu.Item onClick={write(onQuote)} className={menuItem}><IconQuote size={20} />Quote</Menu.Item>}
-      {!beside && can.reply && <Menu.Item onClick={write(onReply)} className={menuItem}><IconArrowBackUp size={20} />Reply</Menu.Item>}
+      {can.reply && onQuote && <Menu.Item onClick={write(onQuote)} className={menuItem}><IconQuote size={20} />Quote and Reply</Menu.Item>}
+      {!beside && !onQuote && can.reply && <Menu.Item onClick={write(onReply)} className={menuItem}><IconArrowBackUp size={20} />Reply</Menu.Item>}
       <Items can={can} acts={{ ...acts, edit: write(acts.edit) }} m={m} render={(icon, label, onClick, danger, detail) => (
         <Menu.Item key={detail ? "link " + detail : label} onClick={onClick} className={menuItem + (danger ? "text-danger" : "")}>
           {icon}{detail ? <LinkLabel label={label} href={detail} /> : label}
@@ -264,8 +245,9 @@ function Items({ can, acts, m, render }: { can: Can; acts: Acts; m: AnyMsg; rend
 
 // ---- phones: the long-press sheet ----------------------------------------------------
 
-export function ActionSheet({ open, onOpenChange, m, ctx, can, acts, who, onMoreEmoji, title, quote }: {
+export function ActionSheet({ open, onOpenChange, m, ctx, can, acts, who, onMoreEmoji, title, quote, selectableText }: {
   open: boolean; onOpenChange: (o: boolean) => void; m: AnyMsg; ctx: Ctx; can: Can; acts: Acts; who: string; onMoreEmoji: () => void; title?: string;
+  selectableText: boolean;
   quote?: ReplyQuote | null; // the selection in this message's text, mapped to its quote position (MEL-905)
 }) {
   const { root } = useOwned();
@@ -276,14 +258,25 @@ export function ActionSheet({ open, onOpenChange, m, ctx, can, acts, who, onMore
   const reply = () => { flushSync(() => onOpenChange(false)); acts.reply(); focusComposer(root, ctx.conv); };
   // Quote: a reply to this message that carries the selected words, as Telegram's "Reply with quote".
   const store = useApp();
-  const quoteReply = () => {
+  const [picking, setPicking] = useState(false);
+  const quoteReply = (selection: ReplyQuote) => {
     flushSync(() => onOpenChange(false));
-    store.setDraft(ctx.conv, { ...store.draft(ctx.conv), replyTo: m.id, quote: quote! });
+    store.setDraft(ctx.conv, { ...store.draft(ctx.conv), replyTo: m.id, quote: selection });
     window.getSelection()?.removeAllRanges();
     focusComposer(root, ctx.conv);
   };
   const react = useReact(m, ctx);
   const mine = useReactionView(m, ctx).list.filter((r) => r.mine).map((r) => r.emoji);
+  const canPick = open && can.reply && selectableText && !m.deleted;
+  useLayoutEffect(() => {
+    if (picking && !canPick) {
+      setPicking(false);
+      if (open) onOpenChange(false);
+    }
+  }, [picking, canPick, open, onOpenChange]);
+  if (picking && !canPick) return null;
+  if (picking && canPick) return <QuotePicker key={contentVersion(m)} body={shownText(m)}
+    onCancel={() => onOpenChange(false)} onQuote={q => quoteReply({ to: m.id, ...q })} />;
   const snippet = plain(maskSpoilers(mediaWords(replyText(shownText(m))))).split("\n")[0];
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title={title || (who === "You" ? "Your message" : who + "’s message")}
@@ -294,8 +287,9 @@ export function ActionSheet({ open, onOpenChange, m, ctx, can, acts, who, onMore
         </div>
       )}
       <div className="flex flex-col">
-        {can.reply && quote && <SheetItem icon={<IconQuote size={20} />} label="Quote" onClick={quoteReply} />}
+        {can.reply && quote && <SheetItem icon={<IconQuote size={20} />} label="Quote" onClick={() => quoteReply(quote)} />}
         {can.reply && <SheetItem icon={<IconArrowBackUp size={20} />} label="Reply" onClick={reply} />}
+        {canPick && !quote && <SheetItem icon={<IconQuote size={20} />} label="Select text" onClick={() => setPicking(true)} />}
         <Items can={can} acts={{ ...acts, copy: close(acts.copy), copyLink: acts.copyLink && (href => { onOpenChange(false); acts.copyLink!(href); }), unread: acts.unread && close(acts.unread), unreadFrom: acts.unreadFrom && close(acts.unreadFrom), edit: close(acts.edit), del: close(acts.del), details: close(acts.details), select: acts.select && close(acts.select), remind: acts.remind && close(acts.remind), move: acts.move && close(acts.move), assign: acts.assign && close(acts.assign), drive: acts.drive && close(acts.drive) }} m={m}
           render={(icon, label, onClick, danger, detail) => <SheetItem key={detail ? "link " + detail : label} icon={icon} label={detail ? <LinkLabel label={label} href={detail} /> : label} onClick={onClick} danger={danger} />} />
       </div>
@@ -320,7 +314,7 @@ export const inside = (e: { currentTarget: Element; target: EventTarget }) => e.
 
 /** useTouchGestures: long-press opens the sheet; swiping right past 64px replies.
  *  Vertical scrolling stays native (touch-action: pan-y on the row). */
-export function useTouchGestures(onLongPress: () => void, onSwipe: (() => void) | null) {
+export function useTouchGestures(onLongPress: (event: PointerEvent) => void, onSwipe: (() => void) | null) {
   const { root } = useOwned();
   const [dx, setDx] = useState(0);
   const press = useLongPress(root);
@@ -335,7 +329,7 @@ export function useTouchGestures(onLongPress: () => void, onSwipe: (() => void) 
       onPointerDown: (e: PointerEvent) => {
         // A link's own hold opens its menu (Message.links.tsx).
         if (e.pointerType !== "touch" || !inside(e) || (e.target as Element).closest("a[href]")) return;
-        press.start(e, onLongPress);
+        press.start(e, () => onLongPress(e));
       },
       onPointerMove: (e: PointerEvent) => {
         const s = press.move(e);
@@ -366,10 +360,10 @@ export function Confirm({ open, onOpenChange, title, children, ok, onOk, danger 
     <Dialog.Root open={open} onOpenChange={onOpenChange} modal="trap-focus" disablePointerDismissal>
       <Dialog.Portal container={portal}>
         <Dialog.Backdrop className="fixed inset-0 z-40 bg-scrim/40" />
-        <Dialog.Popup {...modal} role="alertdialog" className="fixed left-1/2 top-1/2 z-50 w-[min(440px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 rounded-3xl bg-canvas p-5 text-ink outline-none stroke shadow-pop">
-          <Dialog.Title className="font-display text-[22px] font-extrabold leading-tight">{title}</Dialog.Title>
-          <Dialog.Description render={<div />} className="mt-2 space-y-2 text-[15px] text-text-2">{children}</Dialog.Description>
-          <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+        <Dialog.Popup {...modal} role="alertdialog" className="fixed left-1/2 top-1/2 z-50 flex max-h-[calc(100dvh-32px)] w-[min(440px,calc(100vw-32px))] flex-col -translate-x-1/2 -translate-y-1/2 rounded-3xl bg-canvas p-5 text-ink outline-none stroke shadow-pop">
+          <Dialog.Title className="shrink-0 font-display text-[22px] font-extrabold leading-tight">{title}</Dialog.Title>
+          <Dialog.Description render={<div />} className="mt-2 min-h-0 space-y-2 overflow-y-auto overscroll-contain text-[15px] text-text-2">{children}</Dialog.Description>
+          <div className="mt-5 flex shrink-0 flex-col-reverse gap-2 sm:flex-row sm:justify-end">
             <Dialog.Close render={<Button variant="outline">{cancel}</Button>} />
             <Button variant={danger ? "danger" : "act"} onClick={() => { onOpenChange(false); onOk(); }}>{ok}</Button>
           </div>
@@ -384,7 +378,7 @@ export function DeleteMessage({ open, onOpenChange, m, ctx }: { open: boolean; o
   return (
     <Confirm open={open} onOpenChange={onOpenChange} title="Delete this message?" ok="Delete"
       onOk={() => void store.run((a) => a.retract(controlRef(m, ctx)), "Message deleted")}>
-      <div className="line-clamp-4 rounded-xl bg-surface px-3 py-2 text-ink stroke">{shownText(m) ? <Markdown text={shownText(m)} interactiveLinks={false} /> : "(files only)"}</div>
+      <div className="max-h-32 overflow-hidden rounded-xl bg-surface px-3 py-2 text-ink stroke">{shownText(m) ? <Markdown text={shownText(m)} interactiveLinks={false} /> : "(files only)"}</div>
       <p>It’s removed here and on devices that can read deletions. Anyone who already read it, saved its files or gave it to an agent keeps what they have.</p>
       {isRequest(m) && <p>What was sent to the agent stays on record under Details.</p>}
     </Confirm>
@@ -532,7 +526,10 @@ export function EditBox({ m, ctx, wide, onDone }: { m: AnyMsg; ctx: Ctx; wide: b
     observer.observe(el);
     return () => observer.disconnect();
   }, [text]);
-  const change = (v: string) => setWords(encode(v, shift(spans, text, v).kept));
+  const mentions = useEditMentions(area, m, ctx, text, spans, setWords);
+  // Blurring before click would remove the inline list and move the button
+  // out from under the pointer. Keep activation on click, including on touch.
+  const keepEditFocus = mentions.list ? keep : undefined;
   const filesChanged = attachmentsDiffer(base.initial.items, items);
   const lim = ctx.overview?.files;
   const newItems = items.filter((it): it is Extract<EditDraftItem, { kind: "new" }> => it.kind === "new");
@@ -604,20 +601,24 @@ export function EditBox({ m, ctx, wide, onDone }: { m: AnyMsg; ctx: Ctx; wide: b
         onRemove={(key) => setItems((cur) => cur.filter((it) => it.key !== key))}
         onReplace={(key, file) => setItems((cur) => cur.map((it) => it.key === key ? { key: nextEditFileKey(), kind: "new", file, name: file.name || "file", size: file.size, replaced: true } : it))}
         onAdd={addFiles} />
-      {formatting.controls(<textarea ref={area} value={text} onChange={(e) => change(e.target.value)} onPaste={onPaste} rows={3} aria-label="New text"
+      {mentions.list}
+      {formatting.controls(<textarea ref={area} value={text} {...mentions.aria} onBlur={mentions.close}
+        onChange={e => mentions.change(e.currentTarget, !!(e.nativeEvent as InputEvent).isComposing)} onPaste={onPaste} rows={3} aria-label="New text"
         placeholder={items.length > 0 || media.length > 0 ? "Add a caption (optional)" : undefined}
-        onSelect={e => formatting.select(e.currentTarget)}
+        onSelect={e => { formatting.select(e.currentTarget); mentions.select(e.currentTarget); }}
         onKeyDown={(e) => {
-          if (formatting.key(e)) return;
+          if (mentions.key(e) || formatting.key(e)) return;
           if (e.key === "Escape") { e.preventDefault(); cancel(); }
           if (e.key === "Enter" && !e.nativeEvent.isComposing && (e.metaKey || e.ctrlKey || !e.shiftKey && !e.altKey)) { e.preventDefault(); void save(); }
         }}
         className={"w-full resize-none overflow-y-auto rounded-xl bg-surface px-3 py-2 text-ink outline-none stroke focus-visible:outline-none " +
           (wide ? "max-h-[min(240px,45dvh)]" : "max-h-[min(140px,45dvh)]")} />, {floating: false, clipboard: true})}
-      {isRequest(m) && <p className="text-[14px] text-text-2">The agent keeps what it already got; nothing runs again.</p>}
-      <div className="flex justify-end gap-2">
-        <Button size="sm" variant="ghost" onClick={cancel}>Cancel</Button>
-        <Button size="sm" variant="act" onClick={() => void save()} disabled={!canSave}>Save</Button>
+      {mentions.note}
+      {isRequest(m) && <p className="text-[14px] text-text-2">The original agent may receive this edit as a correction.</p>}
+      <div className="flex items-center justify-end gap-2">
+        {mentions.button}
+        <Button size="sm" variant="ghost" onMouseDown={keepEditFocus} onClick={cancel}>Cancel</Button>
+        <Button size="sm" variant="act" onMouseDown={keepEditFocus} onClick={() => void save()} disabled={!canSave}>Save</Button>
       </div>
     </div>
   );

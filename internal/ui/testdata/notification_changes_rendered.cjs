@@ -17,13 +17,15 @@ f.sound={source:'system',volume:100,revision:0,respect_dnd:false};f.soundWrites=
 const status=()=>({granted:f.granted,app_granted:f.granted});
 const host={platform:mode==='windows'?'daemon':mode,workspace:{id:'notify-changes-'+mode,state:'enrolled'},listen(){return()=>{}},async api(p,b){
  if(p.startsWith('/api/overview')){const snapshot=structuredClone(overview);if(f.holdReads)await new Promise(resolve=>f.reads.push(resolve));return snapshot;}
- if(p.startsWith('/api/dm?'))return {id:conv,seq:1,messages};
+ if(p.startsWith('/api/dm?'))return {id:conv,seq:1,peer:{person:'brin'},messages};
  if(p==='/api/notify/sound'&&!b)return {...f.sound};
  if(p==='/api/notify/sound'||p==='/api/notify/sound-preview')return new Promise((resolve,reject)=>f.soundWrites.push({p,b,resolve,reject}));
  if(p.startsWith('/api/notify/'))return new Promise((resolve,reject)=>f.writes.push({p,b,resolve,reject}));
  if(p.startsWith('/api/typing'))return {preferences:{send:false,show:false},entries:[]};if(p.startsWith('/api/agents'))return {agents:[]};return {};
 }};
-if(mode==='android')host.android={visible:()=>true,notificationStatus:async()=>status(),requestNotifications:()=>new Promise(resolve=>f.permissions.push(granted=>{f.granted=granted;resolve(status())})),onVisibility:fn=>{f.visibility.push(fn);return()=>{f.visibility=f.visibility.filter(x=>x!==fn)}},connection:async()=>{const value={...f.connection};if(f.holdConnectionReads)await new Promise(resolve=>f.connectionReads.push(resolve));return value},setConnection:enabled=>new Promise((resolve,reject)=>f.connectionWrites.push({enabled,resolve,reject}))};
+if(mode==='android')host.android={visible:()=>true,notificationStatus:async()=>status(),requestNotifications:()=>new Promise(resolve=>f.permissions.push(granted=>{f.granted=granted;resolve(status())})),onVisibility:fn=>{f.visibility.push(fn);return()=>{f.visibility=f.visibility.filter(x=>x!==fn)}},
+ onConnectionChange:fn=>{f.serviceChanged=fn;return()=>{delete f.serviceChanged}},
+ connection:async()=>{if(f.failConnectionRead)throw Error("Unavailable");const value={...f.connection};if(f.holdConnectionReads)await new Promise(resolve=>f.connectionReads.push(resolve));return value},setConnection:enabled=>new Promise((resolve,reject)=>f.connectionWrites.push({enabled,resolve,reject}))};
 if(mode==='browser')Object.defineProperty(window,'Notification',{configurable:true,value:{permission:'default',requestPermission:()=>new Promise((resolve,reject)=>f.permissions.push(value=>{if(value==='error')reject(Error('Invented permission request failure'));else resolve(value?'granted':'denied')}))}});
 const store=new Store(host);f.store=store;
 f.retain=async()=>{await store.prefetch({kind:'dm',id:conv});return store.get().views[conv].messages.length};
@@ -170,6 +172,9 @@ async function soundTimings(browser) {
   if(mode==='android'){
    const connection=page.getByRole('switch',{name:'Background connection',exact:true});
    await page.waitForFunction(()=>!document.querySelector('[aria-label="Background connection"]').hasAttribute('data-disabled'));
+   await page.getByText(/Open Android Settings → Apps → AgentNet → App battery usage/).waitFor();
+   await page.getByText(/select the Background connection notification category/).waitFor();
+   await page.getByText(/AgentNet → Notifications → Chat activity channel/).waitFor();
    await page.evaluate(()=>{fixture.holdConnectionReads=true;for(const fn of fixture.visibility)fn()});
    await page.waitForFunction(()=>fixture.connectionReads.length===1);
    await page.evaluate(()=>document.addEventListener('click',()=>{const start=performance.now(),observer=new MutationObserver(()=>{if(document.querySelector('[aria-label="Background connection"]').getAttribute('aria-checked')!=='true')return;observer.disconnect();requestAnimationFrame(()=>requestAnimationFrame(()=>fixture.connectionTimings.push(performance.now()-start)))});observer.observe(document.body,{subtree:true,attributes:true})},{once:true,capture:true}));
@@ -187,9 +192,61 @@ async function soundTimings(browser) {
    if(process.env.AGENTNET_NOTIFICATION_EVIDENCE)await page.screenshot({path:process.env.AGENTNET_NOTIFICATION_EVIDENCE+'-connection-error-'+width+'.png',fullPage:true});
    await connection.click();assert.equal(await connection.getAttribute('aria-checked'),'true');await page.evaluate(()=>fixture.finishConnection(1));
    await page.waitForFunction(()=>!document.querySelector('[aria-label="Background connection"]').hasAttribute('data-disabled'));assert.equal(await connection.getAttribute('aria-checked'),'true');
+   await page.evaluate(()=>{fixture.failConnectionRead=true;for(const fn of fixture.visibility)fn(true)});
+   await page.getByText(/Could not read current Android settings/).waitFor();
+   assert.equal(await connection.isDisabled(),true);
+   assert.equal(await page.getByText(/Service status is unavailable/).count(),0);
+   await page.evaluate(()=>{fixture.failConnectionRead=false});
+   await page.getByRole('button',{name:'Retry connection check'}).click();
+   await page.getByText(/Service status is unavailable/).waitFor();
+   assert.equal(await connection.getAttribute('aria-checked'),'true');
    // A newer native Stop is authoritative after the completed request.
    await page.evaluate(()=>{fixture.connection={enabled:false,badging:false};for(const fn of fixture.visibility)fn()});
    await page.waitForFunction(()=>document.querySelector('[aria-label="Background connection"]').getAttribute('aria-checked')==='false');
+   await connection.click();
+   const denied=page.getByRole('alert').filter({hasText:'Connection stayed off. Allow app notifications'});
+   await page.evaluate(()=>{
+    fixture.holdConnectionReads=true;
+    fixture.connection={enabled:false,app_notifications:false,service:'stopped'};
+    fixture.connectionWrites[2].resolve({...fixture.connection});
+   });
+   await denied.waitFor();
+   // Permission dismissal resumes the activity before the post-write read returns.
+   await page.evaluate(()=>{fixture.connection.channel_registered=false;for(const fn of fixture.visibility)fn(true)});
+   await page.waitForFunction(()=>fixture.connectionReads.length===2);
+   await page.evaluate(()=>fixture.connectionReads.pop()());
+   await page.getByText(/hasn’t created the Background connection category/).waitFor();
+   assert(await denied.isVisible(),'resume with permission still denied must preserve the reason');
+   const serviceChanged=patch=>page.evaluate(v=>{Object.assign(fixture.connection,v);fixture.serviceChanged()},patch);
+   await serviceChanged({channel_registered:true,channel_enabled:false});
+   await page.waitForFunction(()=>fixture.connectionReads.length===2);
+   await page.evaluate(()=>{fixture.holdConnectionReads=false;for(const resolve of fixture.connectionReads.splice(0))resolve()});
+   await page.getByText(/Background connection notifications are off/).waitFor();
+   assert(await denied.isVisible(),'resolved service reads must preserve the denial');
+   assert.equal(await connection.getAttribute('aria-checked'),'false');
+   await page.evaluate(()=>{fixture.connection.app_notifications=true;for(const fn of fixture.visibility)fn(true)});
+   await page.getByText(/Connection stayed off/).waitFor({state:'hidden'});
+   assert.equal(await connection.getAttribute('aria-checked'),'false','permission recovery alone never enables the connection');
+   assert.equal(await page.evaluate(()=>fixture.connectionWrites.length),3);
+   await connection.click();
+   await page.evaluate(()=>{fixture.connection.service='starting';fixture.finishConnection(3)});
+   await page.getByText(/Starting the background service/).waitFor();
+   await serviceChanged({enabled:false,service:'failed'});
+   const failed=page.getByText(/Android couldn’t start the service/);
+   await failed.waitFor();
+   await serviceChanged({service:'stopped'});
+   await page.getByText(/Background connection is off/).waitFor();
+   assert(await failed.isVisible(),'a stopped callback must not erase the failed start');
+   await connection.click();
+   await page.getByText('Changing background connection…',{exact:true}).waitFor();
+   assert.equal(await failed.count(),0,'explicit retry clears the previous failure');
+   await page.evaluate(()=>{fixture.connection.service='active';fixture.finishConnection(4)});
+   await page.getByText(/Background service is running/).waitFor();
+   assert.equal(await toggle.getAttribute('aria-checked'),'false','connection recovery leaves chat alerts off');
+   await serviceChanged({enabled:false,service:'stopped'});
+   await page.getByText(/Background connection is off/).waitFor();
+   assert.equal(await connection.getAttribute('aria-checked'),'false');
+   assert.equal(await failed.count(),0,'Stop does not resurrect an earlier failure');
   }
   assert.equal(await page.getByRole('textbox',{name:'Unrelated draft'}).inputValue(),'Retained while notification storage is blocked');await page.waitForFunction(()=>fixture.timings.length===1);const times=await page.evaluate(()=>fixture.timings);assert(times.every(t=>t<500),JSON.stringify(times));assert.deepEqual(errors,[]);const connectionTimes=await page.evaluate(()=>fixture.connectionTimings);if(mode==='android')assert(connectionTimes.length===1&&connectionTimes.every(t=>t<500),JSON.stringify(connectionTimes));reports.push({width,mode,feedbackMs:times,connectionFeedbackMs:connectionTimes});await page.close();
  }

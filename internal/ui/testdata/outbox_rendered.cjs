@@ -283,7 +283,7 @@ if(require.main===module)(async()=>{
       const beforeResume=await posts();
       const cases=[{id:ids.human,match:'Unsent order draft for Pi',text:'Unsent order draft for Pi',topic:'Order notes',agent:'Pi'}, {id:ids.group,match:'human-file-only.txt',text:'',topic:'Launch files',file:'human-file-only.txt'}, {id:ids.pi,match:'Unsent Pi research draft',text:'Unsent Pi research draft',agent:'Pi'}, {id:ids.claude,match:'claude-file-only.txt',text:'',agent:'Claude',file:'claude-file-only.txt'}];
       for(const d of cases){
-        await drafts.getByRole('listitem').filter({hasText:d.match}).getByRole('button').click();
+        await drafts.getByRole('listitem').filter({hasText:d.match}).locator('[data-open-draft]').click();
         const composer=page.locator('form[data-conv="'+d.id+'"]');await composer.waitFor();await settle(page);
         assert.equal(await composer.getByRole('textbox').inputValue(),d.text,'draft text resumes in original conversation');
         if(d.file)await composer.getByText(d.file,{exact:true}).waitFor();

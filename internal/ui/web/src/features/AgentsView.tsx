@@ -38,23 +38,53 @@ function agentData(store: Store) {
     value = { ...value, ...patch };
     for (const fn of listeners) fn();
   }
+  // An overview change during an explicit check needs one follow-up read.
+  // It must not cancel the check or absorb its error. Saves still win.
+  let checking: Promise<void> | undefined;
+  let queued = false;
+  function check() {
+    if (checking) return checking;
+    const read = ++generation;
+    checking = Promise.all([store.api.responder(), store.api.agents()]).then(([v, c]) => {
+      if (read === generation && store.isActive()) set({ responder: { v }, catalog: { v: c } });
+    }, error => {
+      if (read === generation && store.isActive()) throw error;
+    }).finally(() => {
+      if (read !== generation) return;
+      checking = undefined;
+      if (queued && store.isActive()) refresh();
+    });
+    return checking;
+  }
   function refresh() {
+    if (checking) { queued = true; return; }
+    queued = false;
     const read = ++generation;
     const current = () => read === generation && store.isActive();
     void store.api.responder().then(
       v => current() && set({ responder: { v } }),
-      e => current() && !value.responder.v && set({ responder: { error: errorText(e) } }));
+      e => {
+        if (current() && !value.responder.v) set({ responder: { error: errorText(e) } });
+      });
     void store.api.agents().then(
       v => current() && set({ catalog: { v } }),
-      e => current() && !value.catalog.v && set({ catalog: { error: errorText(e) } }));
+      e => {
+        if (current() && !value.catalog.v) set({ catalog: { error: errorText(e) } });
+      });
+  }
+  function catalogChanged() {
+    checking = undefined;
+    refresh();
   }
   function saved(v: T.ResponderView) {
     ++generation;
+    checking = undefined;
     const c = value.catalog.v;
     const catalog = c?.agents ? { v: { ...c, agents: c.agents.map(a => ({
       ...a, default: !v.manual && a.record.host === c.host && a.record.id === v.agent_id,
     })) } } : value.catalog;
     set({ responder: { v }, catalog, making: "" });
+    if (queued) refresh();
   }
   async function makeDefault(a: T.CatalogAgent) {
     if (value.making || value.turningOff.includes(a.record.id)) return;
@@ -71,7 +101,7 @@ function agentData(store: Store) {
     try { await write(); }
     finally { set({ turningOff: value.turningOff.filter(other => other !== id) }); }
   }
-  return { saved, makeDefault, turnOff, refresh, get: () => value,
+  return { saved, makeDefault, turnOff, refresh, check, catalogChanged, get: () => value,
     subscribe(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn); }; } };
 }
 const lastData = new WeakMap<Store, ReturnType<typeof agentData>>();
@@ -91,7 +121,7 @@ function useAgentData(o: T.Overview | null) {
   const browser = store.host.platform !== "daemon";
   const snapshot = useSyncExternalStore(data.subscribe, data.get);
   useEffect(() => { if (o && !browser) data.refresh(); }, [data, o?.seq, browser]);
-  return { ...snapshot, browser, saved: data.saved, makeDefault: data.makeDefault, turnOff: data.turnOff };
+  return { ...snapshot, browser, refresh: data.check, catalogChanged: data.catalogChanged, saved: data.saved, makeDefault: data.makeDefault, turnOff: data.turnOff };
 }
 
 export function AgentsView() {
@@ -110,7 +140,7 @@ export function AgentsView() {
       </header>
 
       <Section title="Your agents">
-        {data.browser ? <BrowserNote /> : <MyAgent o={o} r={data.responder} onSaved={data.saved} saving={pending || (data.making ? "agent" : "")} />}
+        {data.browser ? <BrowserNote /> : <MyAgent refresh={data.refresh} o={o} r={data.responder} onSaved={data.saved} saving={pending || (data.making ? "agent" : "")} />}
         {!data.browser && <NamedAgents o={o} data={data} />}
         <OwnAgentChats overview={o} includeLocal={false} quiet />
       </Section>
@@ -135,7 +165,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 
 // ---- this computer's agent ----------------------------------------------------
 
-function MyAgent({ o, r, onSaved, saving }: { o: T.Overview; r: Load<T.ResponderView>; saving: string; onSaved: (view: T.ResponderView) => void }) {
+function MyAgent({ o, r, onSaved, saving, refresh }: { refresh: () => Promise<void>; o: T.Overview; r: Load<T.ResponderView>; saving: string; onSaved: (view: T.ResponderView) => void }) {
   const [editing,setEditing]=useState(false),v=r.v;
   // One line, not a card of its own (design review 2026-12-20); the choice opens full width below it.
   return <div className="space-y-2">
@@ -146,7 +176,7 @@ function MyAgent({ o, r, onSaved, saving }: { o: T.Overview; r: Load<T.Responder
     </div>
     {!saving&&v?.problem&&<p className="text-[14px] text-muted">{v.problem}</p>}
     {r.error&&<p role="alert">{r.error}</p>}
-    {v&&editing&&<DefaultAgentChoice view={v} inline saved={value=>{onSaved(value);setEditing(false);}} onCancel={()=>setEditing(false)}/>}
+    {v&&editing&&<DefaultAgentChoice refresh={refresh} view={v} inline saved={value=>{onSaved(value);setEditing(false);}} onCancel={()=>setEditing(false)}/>}
   </div>;
 }
 
@@ -180,14 +210,15 @@ function NamedAgents({ o, data }: { o: T.Overview; data: ReturnType<typeof useAg
   const localAgents=(c.agents || []).filter(a=>a.record.host===o.me.address&&a.record.host_key===o.me.fingerprint);
   const agents = currentCatalogAgents(localAgents,true);
   const occupied=new Set(localAgents.filter(a=>a.enabled).map(a=>a.record.harness));
-  const available=(c.harnesses||[]).filter(h=>h.found&&!occupied.has(h.name));
-  const editable=(c.harnesses||[]).filter(h=>h.found&&(h.name===sheet?.agent?.record.harness||!occupied.has(h.name)));
+  const available=(c.harnesses||[]).filter(h=>(h.found||h.install)&&!occupied.has(h.name));
+  const editable=(c.harnesses||[]).filter(h=>(h.found||h.install)&&(h.name===sheet?.agent?.record.harness||!occupied.has(h.name)));
   const change = async (body: T.AgentCatalogChange, ok: string) => {
     const publish = body.action === "publish";
     if (publish) setSharing(true);
     const r = await store.run((api) => api.changeAgents(body));
     if (publish) setSharing(false);
     if (!r) return false;
+    if (!publish) data.catalogChanged();
     setUnshared(!r.published);
     // The host publishes the whole catalog. A retry supersedes its earlier result.
     if (r.published) store.toast(ok, "ok", "agent-catalog");
@@ -221,7 +252,7 @@ function NamedAgents({ o, data }: { o: T.Overview; data: ReturnType<typeof useAg
       </div>
       {/* The catalog can fill the last slot before create returns. Keep that
           sheet mounted until its own save settles or the user closes it. */}
-      {(sheet||available.length>0)&&<AgentSheet open={!!sheet} onOpenChange={(v) => !v && setSheet(null)} harnesses={sheet?.agent?editable:available} agent={sheet?.agent} onSave={save} />}
+      {(sheet||available.length>0)&&<AgentSheet refresh={data.refresh} open={!!sheet} onOpenChange={(v) => !v && setSheet(null)} harnesses={sheet?.agent?editable:available} agent={sheet?.agent} onSave={save} />}
       <ConfirmSheet open={!!off} onOpenChange={(v) => !v && setOff(null)} title={"Turn off " + (off?.record.label || "") + "?"}
         body={"It stops taking questions and tasks on this computer. Earlier messages stay. You can turn it on again."+(off?.default?" Requests that don't name an agent will wait for you. Turning it on again won't restore the default; choose this agent as the default again when you want it to answer those requests.":"")}
         confirm="Turn off" tone="danger" onConfirm={() => {

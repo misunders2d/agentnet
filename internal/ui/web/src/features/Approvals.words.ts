@@ -1,6 +1,7 @@
 // Words for decisions: who asked, which agent of yours, what happens if
 // you allow it. Everything is read from the server's views; the phase of a
 // request comes from its actions[] (what may be done now) and stored state.
+import { dismissedApproval } from "./Message.model";
 import type { T } from "../api";
 import { mediaWords } from "./media-text.mjs";
 import { agentName, agentWhere, askerWords, chatName, deviceWho, firstLine, isMine, latestReviewReport, nameOf, niceDevice, personName, personOf, plain, whoName } from "../model";
@@ -128,6 +129,7 @@ export function phaseOf(m: Req): Phase | null {
   const acts = m.actions || [];
   const outcome = m.dir === "in" ? m.state : m.exec?.state;
   if (isRequest(m) && ["done", "answered", "manual", "resolved", "declined", "proposal", "unavailable"].includes(outcome || "")) return null;
+  if (dismissedApproval(m)) return null; // Keep the exact reason on the message.
   // An agent's needs_human result is its own chat message (Message.tsx
   // AgentNeedsHumanTurn), answered by an ordinary tagged reply: never a card.
   if (m.continuation || state(m) === "needs_human") return null;
@@ -143,7 +145,8 @@ export function phaseOf(m: Req): Phase | null {
 
 /** Requests that wait for someone else's OK, as the executing device said. */
 export function waitsElsewhere(m: Req): boolean {
-  return isRequest(m) && !(m.actions || []).length && !!m.exec && ["awaiting", "held"].includes(m.exec.state) && !m.exec.stale;
+  return isRequest(m) && !(m.actions || []).length && !!m.exec && ["awaiting", "held"].includes(m.exec.state) &&
+    !m.exec.stale && !dismissedApproval(m);
 }
 
 export const requestText = (m: Req) => plain(mediaWords(m.deleted ? "" : m.edited ? m.text || "" : m.body));

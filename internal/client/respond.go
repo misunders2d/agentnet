@@ -185,7 +185,7 @@ func (a *Agent) AcceptShown(id, shown string) error {
 		return err
 	}
 	if n != 1 {
-		return ErrNotPending
+		return acceptNotPending(a.store.db, id)
 	}
 	if why, err := a.acceptBlocked(id); err != nil {
 		return err
@@ -202,7 +202,7 @@ func (a *Agent) AcceptShown(id, shown string) error {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n != 1 {
-		return ErrNotPending
+		return acceptNotPending(tx, id)
 	}
 	if shown != "" {
 		var body string
@@ -220,6 +220,21 @@ func (a *Agent) AcceptShown(id, shown string) error {
 	notifyDaemon(a.home)
 	a.noteStatus(id)
 	return nil
+}
+
+// A stale Accept can arrive after a signed dismissal closed the approval,
+// including between the eligibility read and the conditional update.
+func acceptNotPending(q querier, id string) error {
+	var dismissed bool
+	err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM inbox WHERE id=? AND pid IS NOT NULL
+		AND replica=0 AND state=? AND attempts=0 AND detail=?)`, id, stateNotRun, dismissedApprovalDetail).Scan(&dismissed)
+	if err != nil {
+		return err
+	}
+	if dismissed {
+		return fmt.Errorf("%w: the agent's participation is dismissed", ErrNothingRuns)
+	}
+	return ErrNotPending
 }
 
 // acceptBlocked says why nothing here would run request id if it were

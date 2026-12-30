@@ -23,8 +23,9 @@ function fixture(workspace = 'default') {
       calls.push({path,body});
       if (path.startsWith('/api/overview')) { if (f.overviewGate) await f.overviewGate.promise; if (f.failOverview) throw Error('Offline fixture'); return f.overview; }
       if (path.startsWith('/api/agents')) return { agents: [] };
-      if (path.startsWith('/api/dm?')) { const id = new URL(path,'https://fixture.test').searchParams.get('id'), view = f.views.get(id), gate = f.dmGates.get(id); if (gate) await gate.promise; if (!view) throw Error('Scope unavailable'); return view; }
+      if (path.startsWith('/api/dm?')) { const id = new URL(path,'https://fixture.test').searchParams.get('id'), view = f.views.get(id), gate = f.dmGates.get(id); if (gate) await gate.promise; if (!view) throw Error('Scope unavailable'); return { peer: { person: 'peer-' + id }, ...view }; }
       if (path.startsWith('/api/thread?')) { const id=new URL(path,'https://fixture.test').searchParams.get('id'); if(!f.threads.has(id))throw Error('Not a device thread');return f.threads.get(id); }
+      if (path==='/api/act' && body?.do==='read') return {};
       if (path.startsWith('/api/typing') || path === '/api/refresh') return {};
       throw Error('Unexpected route: ' + path);
     } };
@@ -184,11 +185,161 @@ for (const disconnect of [false, true]) {
 
 // Back, deliberate navigation, topic selection and unmount cancel stale work.
 const main = await readFile(new URL('../web/src/main.tsx',import.meta.url),'utf8');
-const backStart=main.indexOf('const stopBack = host.onBack?.(() => {');
-assert(backStart>=0,'actual native Back callback remains registered');
-const backEnd=main.indexOf('\n  });',backStart);
-assert(backEnd>backStart,'extract only the registered callback, before later mount setup');
-const backSource=stripTypeScriptTypes(main.slice(backStart+'const stopBack = host.onBack?.('.length,backEnd)+'\n  }');
+const backStart=main.indexOf('const escape = (target: Element)');
+const backEnd=main.indexOf('const dismissOnEscape =',backStart);
+assert(backStart>=0 && backEnd>backStart,'extract native Back registration and its helpers');
+const backSource=stripTypeScriptTypes(main.slice(backStart,backEnd)+'\nstopBack');
+const nativeBack = store => runInNewContext(backSource,{store,host:{onBack:fn=>fn},
+  root:{getRootNode:()=>({activeElement:null}),querySelector:()=>null,querySelectorAll:()=>[]},app:{querySelector:()=>null}})();
+// Recovery must finish the exact local lookup even when the list, an
+// unrelated pane or the superseded read has not returned.
+for (const mode of ['cold','other','deleted','superseded','wrong-direction','focused','busy']) {
+  const f=fixture(), gate=deferred(), old=deferred();
+  f.failOverview=mode==='cold';
+  await f.store.start();
+  f.failOverview=false;
+  if(mode==='other'){
+    f.views.set(other,{id:other,messages:[]});
+    await f.store.open({kind:'dm',id:other});
+    f.dmGates.set(other,old);
+  }
+  if(['cold','other','busy'].includes(mode))f.views.delete(conv);
+  else f.views.set(conv,{id:conv,messages:[]});
+  if(mode==='busy')f.dmGates.set(conv,old);
+  const initial=f.store.openMessage(mid,{conv,dir:'in'});
+  if(mode==='busy'){await tick();f.dmGates.delete(conv);}else await initial;
+  assert(f.store.get().messageLanding);
+  const row={id:mid,kind:'message',dir:mode==='wrong-direction'?'out':'in',topic,unread:true,deleted:mode==='deleted'};
+  const arrived={id:conv,messages:[row,{id:next,kind:'message',dir:'in',unread:true}]};
+  f.views.set(conv,arrived);
+  if(mode==='superseded'){f.dmGates.set(conv,old);f.views.set(conv,{id:conv,messages:[]});}
+  f.calls.length=0;f.overviewGate=gate;
+  f.env.document.hasFocus=()=>mode==='focused';
+  const recovery=f.store.recover([0]);
+  try {
+    await tick();
+    if(mode==='superseded'){
+      f.dmGates.delete(conv);f.views.set(conv,arrived);
+      await f.store.loadOpen(f.store.get().open,true);await tick();
+    }
+    assert(f.calls.some(c=>c.path.startsWith('/api/overview')));
+    assert(!f.calls.some(c=>c.path.startsWith('/api/thread?')),'never guess a device thread');
+    assert.equal(f.calls.filter(c=>c.path.startsWith('/api/dm?')&&c.path.includes(conv)).length,mode==='superseded'?2:1,mode+' reads the exact target once');
+    const state=f.store.get();
+    if(mode==='deleted'||mode==='wrong-direction'){
+      assert.equal(state.open?.focus,undefined);
+      assert.equal(!!state.messageLanding?.deleted,mode==='deleted');
+      assert(state.messageLanding?.error);
+    } else {
+      assert.equal(state.open?.focus,mid,mode+' resolves before overview');
+      assert.equal(state.messageLanding,null);assert.equal(f.store.draft(conv).topic,topic);
+      assert(!f.calls.some(c=>c.body),'opening alone reads nothing');
+      f.store.reportVisible(state.readVisit,[row]);
+      const reads=f.calls.filter(c=>c.body?.do==='read');
+      assert.equal(reads.length,mode==='focused'?1:0,'only a focused visible row is read');
+      if(reads.length)assert.deepEqual([...reads[0].body.ids],[mid]);
+    }
+  } finally {old.resolve();gate.resolve();await Promise.all([recovery,initial]);await tick();f.store.stop();}
+}
+
+// A matching message ID cannot make a chat without its peer a destination.
+{
+  const f=fixture();
+  await f.store.start();
+  f.views.get(conv).peer=null;
+  await f.store.openMessage(mid,{dir:'in'});
+  assert.equal(f.store.get().open,null);
+  assert(f.store.get().messageLanding?.legacyMiss);
+  assert.equal(f.store.get().views[conv],undefined);
+  f.store.stop();
+}
+
+// A failed overview skips the usual post-reconnect retry. The retired tap
+// can still return a convincing but stale answer, even after the last attempt.
+for (const mode of ['missing','refused','no-peer']) {
+  const f=fixture(), old=deferred();
+  await f.store.start();
+  f.views.set(conv,{id:conv,messages:[]});
+  await f.store.open({kind:'dm',id:conv});
+  const arrived={id:conv,messages:[{id:mid,dir:'in',topic}]};
+  f.views.set(conv,arrived);f.dmGates.set(conv,old);f.calls.length=0;
+  const initial=f.store.openMessage(mid,{conv,dir:'in'});await tick();
+  try {
+    assert(f.store.get().messageLanding?.busy);
+    f.failOverview=true;f.dmGates.delete(conv);
+    if(mode==='refused')f.views.delete(conv);
+    else f.views.set(conv,mode==='no-peer'?{...arrived,peer:null}:{id:conv,messages:[{id:next,dir:'in'}]});
+    await f.store.recover([0]);await tick();
+    const landing=f.store.get().messageLanding;
+    assert.equal(landing?.busy,false,mode+': failed reconnect must restore Try again');
+    assert(landing.error && !landing.deleted && !landing.final);
+    assert.equal(landing.target.id,mid);assert.equal(landing.target.context.conv,conv);assert.equal(landing.target.context.dir,'in');
+    old.resolve();await initial;
+    assert.equal(f.store.get().messageLanding,landing,'retired tap cannot consume the retry');
+    assert.equal(f.store.get().open?.focus,undefined);
+    if(mode==='no-peer'){
+      await f.store.retryMessageLanding(false,true);
+      assert.match(f.store.get().messageLanding?.error,/recipient is unavailable/);
+      assert.equal(f.store.get().open?.focus,undefined);
+    }
+    f.views.set(conv,arrived);
+    await f.store.retryMessageLanding(false,true);
+    assert.equal(f.store.get().open?.focus,mid);assert.equal(f.store.get().messageLanding,null);
+    const reads=f.calls.filter(c=>/^\/api\/(dm|thread)\?/.test(c.path));
+    assert.equal(reads.length,mode==='no-peer'?4:3,'only the tap, reconnect and manual retries');
+    assert(reads.every(c=>c.path.startsWith('/api/dm?')&&c.path.includes(conv)));
+    assert(!f.calls.some(c=>c.body),'no read acknowledgement or writes');
+  } finally {old.resolve();await initial;f.store.stop();}
+}
+
+// A late overview failure must leave a replacement lookup in charge, even
+// when it has the same destination as the pre-disconnect tap.
+for (const id of [mid,next]) {
+  const f=fixture(), old=deferred(), fresh=deferred();
+  await f.store.start();f.views.set(conv,{id:conv,messages:[]});
+  await f.store.open({kind:'dm',id:conv});
+  f.views.set(conv,{id:conv,messages:[{id:mid,dir:'in'}]});f.dmGates.set(conv,old);
+  const initial=f.store.openMessage(mid,{conv,dir:'in'});await tick();
+  f.views.set(conv,{id:conv,messages:[]});f.dmGates.delete(conv);
+  f.overviewGate=deferred();f.failOverview=true;
+  const recovery=f.store.recover([0]);await tick();
+  f.views.set(conv,{id:conv,messages:[{id,dir:'in'}]});f.dmGates.set(conv,fresh);
+  const replacement=f.store.openMessage(id,{conv,dir:'in'});await tick();
+  try {
+    f.overviewGate.resolve();await recovery;
+    const landing=f.store.get().messageLanding;
+    assert(landing?.busy && !landing.error && landing.target.id===id,'active lookup still owns busy');
+    fresh.resolve();await replacement;
+    assert.equal(f.store.get().open?.focus,id);
+    const focused=f.store.get().open;
+    old.resolve();await initial;
+    assert.equal(f.store.get().open,focused,'late tap cannot reclaim focus');
+    assert.equal(f.store.get().messageLanding,null);
+  } finally {old.resolve();fresh.resolve();f.overviewGate.resolve();await Promise.all([initial,recovery,replacement]);f.store.stop();}
+}
+console.log('PASS failed bound reconnect: missing, refused, missing peer, manual retry, active retry and newer tap');
+
+for (const cancel of ['back','chat','tap']) {
+  const f=fixture();await f.store.start();f.views.delete(conv);
+  await f.store.openMessage(mid,{conv,dir:'in'});
+  f.views.set(conv,{id:conv,messages:[{id:mid,dir:'in'}]});
+  f.views.set(other,{id:other,messages:[{id:next,dir:'in'}]});
+  const held=deferred();f.dmGates.set(conv,held);f.overviewGate=deferred();
+  const recovery=f.store.recover([0]);await tick();
+  try {
+    assert(f.store.get().messageLanding?.busy,'exact retry in flight');
+    if(cancel==='back'){
+      assert.equal(nativeBack(f.store),true);
+    }else if(cancel==='chat')await f.store.open({kind:'dm',id:other});
+    else await f.store.openMessage(next,{conv:other,dir:'in'});
+    held.resolve();await tick();
+    assert.equal(f.store.get().messageLanding,null);
+    assert.equal(f.store.get().open?.id,cancel==='back'?undefined:other);
+    if(cancel==='tap')assert.equal(f.store.get().open.focus,next);
+  } finally {held.resolve();f.overviewGate.resolve();await recovery;f.store.stop();}
+}
+console.log('PASS bound recovery under held overview: cold/offline, other pane, supersession, deletion, direction, focus, Back, navigation and second tap');
+
 // A normal row carries last_id as a topic preview, never an exact jump past
 // the first unread. A native tap still binds its original message exactly.
 {
@@ -215,8 +366,7 @@ for (const cancel of ['back','chat','tab','topic','stop']) {
   const f=fixture(); await f.store.start(); const gate=deferred(); f.dmGates.set(conv,gate);
   const landing=f.store.openMessage(mid,{conv}); await tick();
   if(cancel==='back') {
-    const back=runInNewContext(backSource,{store:f.store,root:{getRootNode:()=>({activeElement:null}),querySelectorAll:()=>[]},app:{querySelector:()=>null}});
-    assert.equal(back(),true,'actual Android Back callback consumes the unresolved landing');
+    assert.equal(nativeBack(f.store),true,'actual Android Back callback consumes the unresolved landing');
   } else if(cancel==='chat') { f.views.set(other,{id:other,messages:[]}); await f.store.open({kind:'dm',id:other}); }
   else if(cancel==='tab') f.store.showTab('settings');
   else if(cancel==='topic') f.store.setDraft(conv,{text:'retained',topic:'selected'},true);

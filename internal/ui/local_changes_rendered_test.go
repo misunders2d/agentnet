@@ -20,6 +20,27 @@ func TestTrustComparisonRendered(t *testing.T) {
 	t.Log(string(output))
 }
 
+func TestEditMentionsRendered(t *testing.T) {
+	if os.Getenv("AGENTNET_PLAYWRIGHT") == "" {
+		t.Skip("set AGENTNET_PLAYWRIGHT for rendered edit mention checks")
+	}
+	for _, skin := range []string{"comic", "office"} {
+		t.Run(skin, func(t *testing.T) {
+			overlay := ""
+			if skin == "office" {
+				overlay = "skins/office/overlay"
+			}
+			cmd := exec.CommandContext(t.Context(), "node", "testdata/local_changes_rendered.cjs")
+			cmd.Env = append(os.Environ(), "AGENTNET_LOCAL_CHANGES_MODE=mentions", "AGENTNET_LOCAL_CHANGES_OVERLAY="+overlay)
+			output, err := cmd.CombinedOutput()
+			if err != nil || !strings.Contains(string(output), "edit mentions rendered PASS") {
+				t.Fatalf("rendered edit mentions: %v\n%s", err, output)
+			}
+			t.Log(string(output))
+		})
+	}
+}
+
 func TestLocalChangesRendered(t *testing.T) {
 	if os.Getenv("AGENTNET_PLAYWRIGHT") == "" {
 		t.Skip("set AGENTNET_PLAYWRIGHT for rendered local-change checks")

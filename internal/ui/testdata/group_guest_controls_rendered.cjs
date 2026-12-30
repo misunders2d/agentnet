@@ -55,6 +55,23 @@ if(variant==='topic-invite'||variant==='topic-invite-dm'){
  }
 }
 
+if(variant==='dismissed-approval'){
+ fixture.overview.group_invitations=[];fixture.thread.guests=[];
+ const host=fixture.thread.members[1],pid='dismissed-agent';
+ fixture.thread.agents=[{pid,host,inviter:host,state:'dismissed',shared:[]}];
+ const detail='not run: the agent left the chat';
+ const incoming={dir:'in',kind:'question',from:host.address,at:'2026-10-05T10:01:00Z',pid,actions:[],can:[]};
+ fixture.thread.messages.push(
+  {...incoming,id:'local-job',lid:'local-job',body:'Dismissed on host',target:fixture.overview.me,state:'not_run',detail,job_detail:detail},
+  {...incoming,id:'prior-approval',lid:'prior-approval',body:'Dismissed before status arrived',target:fixture.overview.me,state:'not_run',job_detail:detail,exec:{state:'awaiting',host:fixture.overview.me.address}},
+  {...incoming,id:'own-job',lid:'own-job',body:'Dismissed on own device',dir:'out',from:fixture.overview.me.address,target:fixture.overview.me,state:'delivered',job_detail:detail,exec:{state:'not_run',host:fixture.overview.me.address,attempt:0}},
+  {...incoming,id:'observer',lid:'observer',body:'Dismissed for observer',target:host,exec:{state:'not_run',host:host.address,detail}},
+  {...incoming,id:'failed-job',lid:'failed-job',body:'Actual failure',target:fixture.overview.me,state:'failed',job_detail:'Real failure'});
+ for(const stale of [false,true]){
+  const id=stale?'stale-host':'live-host';
+  fixture.thread.messages.push({id,lid:id,from:fixture.overview.me.address,dir:'out',kind:'question',body:'Dismissed '+id,at:'2026-10-05T10:01:00Z',pid,target:{address:host.address,fingerprint:host.fingerprint},exec:{state:'not_run',host:host.address,stale,detail:'not run: the agent left the chat'},actions:[],can:[]});
+ }
+}
 if(variant==='presentation'){
  fixture.overview.group_invitations=[];fixture.thread.guests=[];
  fixture.result=${JSON.stringify(presentationResult)};
@@ -134,6 +151,9 @@ if(variant.startsWith('reply-quote-')){
   {id:'oob-quote',lid:'oob-quote',from:me,dir:'out',kind:'message',body:'> words\\n> [](agentnet:quote/v1/'+'6'.repeat(32)+'/6/50)\\n\\nPast the end',reply_to:'7'.repeat(32),quote:'7'.repeat(32),at:'2026-10-05T10:03:55Z',state:'delivered'},
   // A quote sent with files and no text.
   {id:'file-only-quote',lid:'file-only-quote',from:me,dir:'out',kind:'message',body:'> **drain the relay**, then ask\\n'+mark(9,25),reply_to:src,quote:src,at:'2026-10-05T10:04:00Z',state:'delivered'});
+ const topic='1'.repeat(32);
+ fixture.thread.topics=[{id:topic,title:'Warehouse',state:'active',count:1,last_at:'2026-10-05T10:05:00Z'}];
+ fixture.thread.messages.push({id:'topic-reply',lid:'topic-reply',topic,from:me,dir:'out',kind:'message',body:'> **drain the relay**, then ask\\n'+mark(9,25)+'\\n\\nWhich relay? Check the relay again.',quote:src,reply_to:src,at:'2026-10-05T10:05:00Z',can:['edit','reply']});
  if(variant.endsWith('-dm')){fixture.thread.kind='dm';fixture.thread.peer=fixture.thread.members[1];fixture.thread.members=[];Object.assign(fixture.overview.dms[0],{kind:'dm',peer:fixture.thread.peer});}
 }
 if(variant.startsWith('reply-agent-tag-')){
@@ -588,6 +608,21 @@ const server=http.createServer((req,res)=>{if(req.url==='/native-result'&&req.me
   const openCase=async (variant,platform,touch)=>{const phone=width===390;const context=await browser.newContext({viewport:{width,height:900},isMobile:phone,hasTouch:phone||!!touch,reducedMotion:process.env.AGENTNET_GUI_INVITE_LABELS==='1'?'no-preference':'reduce'});await context.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());if(platform)await context.addInitScript(p=>Object.defineProperty(navigator,'platform',{get:()=>p}),platform);if(process.env.AGENTNET_EMOJI_LAYOUT==='1')await context.addInitScript(()=>{window.pixelReads=0;const read=CanvasRenderingContext2D.prototype.getImageData;CanvasRenderingContext2D.prototype.getImageData=function(...a){window.pixelReads++;return read.apply(this,a);};});const page=await context.newPage();page.setDefaultTimeout(8000);page.on('pageerror',e=>errors.push(skin+': '+e.stack));if(process.env.AGENTNET_GUI_INVITE_LABELS==='1'||process.env.AGENTNET_GUEST_EVENTS==='1')page.on('console',m=>{if(m.type()==='error')errors.push(skin+': '+m.text());});if(process.env.AGENTNET_GUI_INVITE_LABELS==='1'||process.env.AGENTNET_GUEST_EVENTS==='1'){page.on('response',r=>{if(r.status()>=400)errors.push(skin+': HTTP '+r.status()+' '+r.url());});page.on('requestfailed',r=>errors.push(skin+': '+r.url()+' '+r.failure()?.errorText));}await page.goto(origin+'/?skin='+skin+'&case='+variant);try{await page.waitForFunction(()=>window.ready);}catch(e){console.error(JSON.stringify({skin,width,variant,errors,text:await page.locator('body').innerText()}));throw e;}if(variant.startsWith('v32-direct-')||variant==='completion'||variant==='direct-files'||variant==='device-oks'||variant.startsWith('delivery-')||variant.startsWith('decline-invite-'))return {page,context};await page.evaluate(()=>openGroup());if(variant.startsWith('guest-events-')){await page.getByRole('log',{name:'Messages',exact:true}).waitFor();return {page,context};}try{await page.getByText(variant==='oks'?'Main flow conversation':'Selected warehouse context',{exact:false}).first().waitFor();}catch(e){console.error(JSON.stringify({errors,text:await page.locator('#skin').evaluate(e=>e.shadowRoot.innerText||e.shadowRoot.textContent)}));throw e;}return {page,context};};
 
 if(process.env.AGENTNET_REPLY_QUOTE==='1'){
+ const touch=require('./touch_quote.cjs');
+ if(width===390){
+  for(const [variant,check] of [['device-oks',touch.deviceQuote],['reply-quote-group',touch.pickerChecks],['reply-quote-dm',touch.longQuotes]]){
+   const {page,context}=await openCase(variant);
+   try{await check(page,skin);}finally{await context.close();}
+  }
+ }
+ if(width===390)for(const room of ['group','dm']){
+  const {page,context}=await openCase('reply-quote-'+room);
+  try{await touch.inlineQuotes(page,skin,room);}finally{await context.close();}
+ }
+ if(width===390)for(const room of ['group','dm']){
+  const {page,context}=await openCase('reply-quote-'+room);
+  try{await touch.touchQuotes(page,skin,room);}finally{await context.close();}
+ }
  for(const room of ['group','dm']){
   const {page,context}=await openCase('reply-quote-'+room);
   try{
@@ -646,8 +681,8 @@ if(process.env.AGENTNET_REPLY_QUOTE==='1'){
     }
     return width===390?page.getByRole('dialog'):page.locator('[data-message-menu]');
    };
-   const item=width===390?'button':'menuitem'; // a phone's sheet, or the small menu where the mouse clicked
-   const offered=async()=>{const sheet=await actions();await sheet.getByRole(item,{name:'Reply',exact:true}).waitFor();const n=await sheet.getByRole(item,{name:'Quote',exact:true}).count();await page.keyboard.press('Escape');await sheet.waitFor({state:'hidden'});return n;};
+   const item=width===390?'button':'menuitem', quoteLabel=width===390?'Quote':'Quote and Reply'; // a phone's sheet, or the small menu where the mouse clicked
+   const offered=async()=>{const sheet=await actions();await sheet.getByRole(item,{name:/^(Reply|Quote and Reply)$/}).first().waitFor();const n=await sheet.getByRole(item,{name:quoteLabel,exact:true}).count();await page.keyboard.press('Escape');await sheet.waitFor({state:'hidden'});return n;};
    // Masked spoiler text is not even rendered; a selection touching the revealed spoiler is never a quote,
    // even though the same words also appear in plain text.
    assert.equal(await row(src).getByText('secret word',{exact:true}).count(),0);
@@ -668,9 +703,10 @@ if(process.env.AGENTNET_REPLY_QUOTE==='1'){
     document.getSelection().setBaseAndExtent(a,'drain the '.length,b,2);
    },{src});
    const sheet=await actions();
+   if(width!==390)assert.equal(await sheet.getByRole(item,{name:'Reply',exact:true}).count(),0);
    const chip=form.getByText('relay, then ask @Brinny',{exact:true});
    const start=performance.now();
-   await sheet.getByRole(item,{name:'Quote',exact:true}).click();
+   await sheet.getByRole(item,{name:quoteLabel,exact:true}).click();
    await chip.waitFor({timeout:1100});
    const feedback=Math.round(performance.now()-start);
    assert(feedback<1100,'quote local feedback took '+feedback+' ms');
@@ -712,16 +748,16 @@ if(process.env.AGENTNET_REPLY_QUOTE==='1'){
       if(desktop){const r=bubble.getBoundingClientRect();bubble.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,composed:true,cancelable:true,clientX:r.x+4,clientY:r.y+4,button:2}));}
      },{...selection,desktop:!button});
      if(button)await button.press('Enter');
-     const sheet=button?page.getByRole('dialog'):page.locator('[data-message-menu]');await sheet.getByRole(button?'button':'menuitem',{name:'Reply',exact:true}).waitFor();return sheet;
+     const sheet=button?page.getByRole('dialog'):page.locator('[data-message-menu]');await sheet.getByRole(button?'button':'menuitem',{name:/^(Reply|Quote and Reply)$/}).first().waitFor();return sheet;
     };
     assert.equal(await row(lsrc).locator('a[data-quote-link]').innerText(),'example.test/…');
     pick('example.test/…','example.test/…',0);
     let sheet=await sheetFor();
-    assert.equal(await sheet.getByRole(width===390?'button':'menuitem',{name:'Quote',exact:true}).count(),0,'a shortened link label is never quoted');
+    assert.equal(await sheet.getByRole(item,{name:quoteLabel,exact:true}).count(),0,'a shortened link label is never quoted');
     await page.keyboard.press('Escape');await sheet.waitFor({state:'hidden'});
     const sendQuoted=async(text)=>{
      sheet=await sheetFor();
-     await sheet.getByRole(width===390?'button':'menuitem',{name:'Quote',exact:true}).click();
+     await sheet.getByRole(item,{name:quoteLabel,exact:true}).click();
      await page.evaluate(()=>{fixture.requests.length=0;});
      await field.fill(text);await send.click();
      await page.waitForFunction(()=>fixture.requests.some(r=>r.path==='/api/dm/send'));
@@ -737,10 +773,19 @@ if(process.env.AGENTNET_REPLY_QUOTE==='1'){
     for (const text of ['Second column','Open task','After the task']) {
      pick(text,text,0);
      sheet=await sheetFor();
-     await sheet.getByRole(width===390?'button':'menuitem',{name:'Quote',exact:true}).click();
+     await sheet.getByRole(item,{name:quoteLabel,exact:true}).click();
      await page.locator('[data-part=composer]').getByText(text,{exact:true}).waitFor();
      await page.locator('[data-part=composer]').getByRole('button',{name:'Cancel reply',exact:true}).click();
     }
+   }
+   if(width!==390){
+    await select('relay');
+    const menu=await actions();
+    await menu.getByRole(item,{name:quoteLabel,exact:true}).waitFor();
+    await page.evaluate(src=>{fixture.thread.messages.find(m=>m.id===src).revision=2;reloadFixture();},src);
+    await menu.getByRole(item,{name:'Reply',exact:true}).waitFor({timeout:1100});
+    assert.equal(await menu.getByRole(item,{name:quoteLabel,exact:true}).count(),0,'selection belongs to the previous revision');
+    await page.keyboard.press('Escape');
    }
    console.log('reply quote rendered PASS',skin,room,width,feedback);
   }finally{await context.close();}
@@ -755,6 +800,13 @@ if(process.env.AGENTNET_REPLY_QUOTE==='1'){
    const row=id=>page.locator('[data-mid="'+id+'"]');
    const calls=()=>page.evaluate(()=>fixture.requests.filter(r=>['/api/dm/agent/ask','/api/dm/send','/api/request/followup'].includes(r.path)));
    const quoteIn=async(id,text)=>{
+    if(width===390){
+     await touch.openPicker(page,id);
+     for(const word of text.split(' '))await touch.tapWord(page,word);
+     await touch.button(page,'Quote').tap();
+     await form.getByText(text,{exact:true}).waitFor({timeout:1100});
+     return;
+    }
     await row(id).evaluate(e=>e.scrollIntoView({block:'center'}));
     await page.evaluate(({id,text})=>{
      const bubble=document.querySelector('#skin').shadowRoot.querySelector('[data-mid="'+id+'"] [data-message-bubble]');
@@ -762,9 +814,9 @@ if(process.env.AGENTNET_REPLY_QUOTE==='1'){
      if(!n)throw Error('text not rendered: '+text);
      document.getSelection().setBaseAndExtent(n,n.data.indexOf(text),n,n.data.indexOf(text)+text.length);
     },{id,text});
-    if(width===390){const b=row(id).getByRole('button',{name:/^(Message|More) actions$/});await b.focus();await b.press('Enter');}
-    else{const r=await page.evaluate(()=>{const b=[...document.getSelection().getRangeAt(0).getClientRects()].find(x=>x.width>4);return {x:b.x+b.width/2,y:b.y+b.height/2};});await page.mouse.click(r.x,r.y,{button:'right'});}
-    await (width===390?page.getByRole('dialog').getByRole('button',{name:'Quote',exact:true}):page.locator('[data-message-menu]').getByRole('menuitem',{name:'Quote',exact:true})).click();
+    const r=await page.evaluate(()=>{const b=[...document.getSelection().getRangeAt(0).getClientRects()].find(x=>x.width>4);return {x:b.x+b.width/2,y:b.y+b.height/2};});
+    await page.mouse.click(r.x,r.y,{button:'right'});
+    await page.locator('[data-message-menu]').getByRole('menuitem',{name:'Quote and Reply',exact:true}).click();
     await form.getByText(text,{exact:true}).waitFor({timeout:1100});
    };
    await quoteIn('foreign-answer','someone else');
@@ -996,6 +1048,22 @@ if(process.env.AGENTNET_REPLY_AGENT_TAG==='1'){
  continue;
 }
 
+if(process.env.AGENTNET_DISMISSED_APPROVAL==='1'){
+ const {page,context}=await openCase('dismissed-approval');
+ try {
+  for(const id of ['live-host','stale-host','local-job','prior-approval','own-job','observer']){
+   const row=page.locator('[data-mid="'+id+'"]');await row.waitFor();
+   const caption=row.getByText('Not run: the agent left the chat',{exact:true});
+   assert(await caption.isVisible(),skin+' '+width+' '+id+' '+await row.innerText());
+   assert.doesNotMatch(await row.innerText(),/Didn.t finish|Waiting for |Ask again/);
+   assert.match(await caption.getAttribute('class'),/text-muted/);
+   assert.equal((await row.innerText()).match(/not run: the agent left the chat/gi)?.length,1);
+  }
+  assert.match(await page.locator('[data-mid="failed-job"]').innerText(),/Didn.t finish/);
+  console.log('Dismissed approval visible, live and stale',skin,width);
+ } finally {await context.close();}
+ continue;
+}
 if(process.env.AGENTNET_PRESENTATION_REGRESSION==='1'){
  const {page,context}=await openCase('presentation');
  try{
@@ -2907,6 +2975,6 @@ if(process.env.AGENTNET_DELIVERY_STOP_REGRESSION==='1'){
    }
   }
   if(process.env.AGENTNET_RENDERED_RETAIN){const keep=path.resolve(process.env.AGENTNET_RENDERED_RETAIN);assert(keep.startsWith('/tmp/'),'retained synthetic evidence must stay in /tmp');fs.mkdirSync(keep,{recursive:true,mode:0o700});for(const shot of shots)fs.copyFileSync(shot,path.join(keep,path.basename(shot)));}
-  assert.deepEqual(errors,[]);console.log(JSON.stringify({ok:true,checks:process.env.AGENTNET_GUI_INVITE_LABELS==='1'?'Normal-motion own-agent invitation closes wide/narrow; no extra approval; member batch stays open; existing computed scope/human/candidate/context/reminder names and label clicks':process.env.AGENTNET_Q1_CLARIFICATION_REGRESSION==='1'?'Exact ordinary tagged Reply: two rounds, linked/current authors, needs_human/answered, DM/group, four skins, wide/narrow; Comic New topic/Reply/Escape/files/focus/status':process.env.AGENTNET_MENTION_SHORTCUT==='1'?'Physical Ctrl/Cmd+Digit2 reuses permitted DM/group/topic picker; layout/IME guards; caret/draft/hints/no-send; desktop/phone':process.env.AGENTNET_ATTENTION_LABELS==='1'?'Neutral aggregate attention wording; real consent retains OK/actions; unchanged counts, requests and authority; desktop/phone':process.env.AGENTNET_PRESENTATION_REGRESSION==='1'?'Comic short/long needs-human closure: exact agent/request, compact status, full projected result, immutable original, no action dispatch; desktop/mobile':process.env.AGENTNET_COMPOSER_FOLLOWUP_REGRESSION==='1'?'Comic natural tagged steering: no extra UI; running-only exact attempt; ordinary new request without a run; concrete ambiguity and existing Reply binding; strict completion race/retry; Android journal; desktop1280/mobile390':process.env.AGENTNET_LEGACY_LIST_REGRESSION==='1'?'Comic retained legacy list: exact identity/manager, add person, preserved leave, no agent catalog/control/grants; desktop/mobile':process.env.AGENTNET_AGENT_CHILD_REGRESSION==='1'?'Comic verified Codex author to Claude recipient, exact stopped-parent reason, no retry or replay, retained handling; desktop/mobile':process.env.AGENTNET_TOPIC_INVITE_REGRESSION==="1"?"Comic DM/group Main/named topic: Recent/Selected/Since, private files excluded, stable scope after rename/archive/arrival, broad grant disclosure; desktop/mobile":process.env.AGENTNET_REPORT_HISTORY_REGRESSION==="1"?"Comic exact blocker history: arbitrary follow-up success stays separate; confirmed/refused/new attempt and newest empty snapshots; desktop/mobile":completion?'Comic signed exact completion, queued secondary copies/details unchanged; inert/different-target/quote/unrelated negatives desktop1280/mobile390':process.env.AGENTNET_FOLLOWUP_REGRESSION==='1'?'Comic natural tagged composer replaces follow-up sheet/action: stage failure retains files, exact uncertain retry/newer draft, navigation abandons unused stages, deleted source refuses; desktop1280/mobile390':process.env.AGENTNET_REACTION_REGRESSION==='1'?'Comic: first-use/persisted frequency, success/failure/removal, human-count ordering and separate agent chips, desktop/mobile':process.env.AGENTNET_PHONE_REJOIN_REGRESSION==='1'?'Comic phone: active/pending rejoin, stale click/navigation, genuine return, exact key/agent/host identity and fresh-read error':process.env.AGENTNET_DIRECT_REVIEW_REGRESSION==='1'?'Direct review[]: held/running/stopping/complete; decision badge/list vs Working; exact request/Stop; desktop/mobile':process.env.AGENTNET_OKS_REGRESSION==='1'?'Comic: working excluded from OK count, exact topic/repeat focus, unsent draft/files preserved, full reason, future approve separate from held accept, exact Stop':process.env.AGENTNET_NOTIFY_REGRESSION==='1'?'Comic: one person grant across duplicate roots and separate conversation mute':(process.env.AGENTNET_TEST_SKINS||'comic')+': guest/member distinction, exact targets, retract/refresh, rights, desktop/mobile',shots}));
+  assert.deepEqual(errors,[]);console.log(JSON.stringify({ok:true,checks:process.env.AGENTNET_DISMISSED_APPROVAL==='1'?'Exact dismissed approval caption on live and stale hosts':process.env.AGENTNET_GUI_INVITE_LABELS==='1'?'Normal-motion own-agent invitation closes wide/narrow; no extra approval; member batch stays open; existing computed scope/human/candidate/context/reminder names and label clicks':process.env.AGENTNET_Q1_CLARIFICATION_REGRESSION==='1'?'Exact ordinary tagged Reply: two rounds, linked/current authors, needs_human/answered, DM/group, four skins, wide/narrow; Comic New topic/Reply/Escape/files/focus/status':process.env.AGENTNET_MENTION_SHORTCUT==='1'?'Physical Ctrl/Cmd+Digit2 reuses permitted DM/group/topic picker; layout/IME guards; caret/draft/hints/no-send; desktop/phone':process.env.AGENTNET_ATTENTION_LABELS==='1'?'Neutral aggregate attention wording; real consent retains OK/actions; unchanged counts, requests and authority; desktop/phone':process.env.AGENTNET_PRESENTATION_REGRESSION==='1'?'Comic short/long needs-human closure: exact agent/request, compact status, full projected result, immutable original, no action dispatch; desktop/mobile':process.env.AGENTNET_COMPOSER_FOLLOWUP_REGRESSION==='1'?'Comic natural tagged steering: no extra UI; running-only exact attempt; ordinary new request without a run; concrete ambiguity and existing Reply binding; strict completion race/retry; Android journal; desktop1280/mobile390':process.env.AGENTNET_LEGACY_LIST_REGRESSION==='1'?'Comic retained legacy list: exact identity/manager, add person, preserved leave, no agent catalog/control/grants; desktop/mobile':process.env.AGENTNET_AGENT_CHILD_REGRESSION==='1'?'Comic verified Codex author to Claude recipient, exact stopped-parent reason, no retry or replay, retained handling; desktop/mobile':process.env.AGENTNET_TOPIC_INVITE_REGRESSION==="1"?"Comic DM/group Main/named topic: Recent/Selected/Since, private files excluded, stable scope after rename/archive/arrival, broad grant disclosure; desktop/mobile":process.env.AGENTNET_REPORT_HISTORY_REGRESSION==="1"?"Comic exact blocker history: arbitrary follow-up success stays separate; confirmed/refused/new attempt and newest empty snapshots; desktop/mobile":completion?'Comic signed exact completion, queued secondary copies/details unchanged; inert/different-target/quote/unrelated negatives desktop1280/mobile390':process.env.AGENTNET_FOLLOWUP_REGRESSION==='1'?'Comic natural tagged composer replaces follow-up sheet/action: stage failure retains files, exact uncertain retry/newer draft, navigation abandons unused stages, deleted source refuses; desktop1280/mobile390':process.env.AGENTNET_REACTION_REGRESSION==='1'?'Comic: first-use/persisted frequency, success/failure/removal, human-count ordering and separate agent chips, desktop/mobile':process.env.AGENTNET_PHONE_REJOIN_REGRESSION==='1'?'Comic phone: active/pending rejoin, stale click/navigation, genuine return, exact key/agent/host identity and fresh-read error':process.env.AGENTNET_DIRECT_REVIEW_REGRESSION==='1'?'Direct review[]: held/running/stopping/complete; decision badge/list vs Working; exact request/Stop; desktop/mobile':process.env.AGENTNET_OKS_REGRESSION==='1'?'Comic: working excluded from OK count, exact topic/repeat focus, unsent draft/files preserved, full reason, future approve separate from held accept, exact Stop':process.env.AGENTNET_NOTIFY_REGRESSION==='1'?'Comic: one person grant across duplicate roots and separate conversation mute':(process.env.AGENTNET_TEST_SKINS||'comic')+': guest/member distinction, exact targets, retract/refresh, rights, desktop/mobile',shots}));
  }finally{await browser?.close();server.close();}
 })().catch(e=>{console.error(e.stack);process.exitCode=1;});

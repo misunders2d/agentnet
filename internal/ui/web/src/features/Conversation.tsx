@@ -11,6 +11,9 @@ import { useStore, type Open, type State } from "../store";
 import { MOTION, Swap, useLeaving } from "../ui/Motion";
 import { Button } from "../ui/Button";
 import { Composer } from "./Composer";
+import { EditCount } from "./Composer.picker";
+import { Stashes } from "./Composer.stashes";
+import { savedReadOnly } from "../saved-storage";
 import { SavedDraft } from "./Composer.saved";
 import { InviteSheet } from "./InviteSheet";
 import { bringIn, PendingInvitations, RoomSheet } from "./RoomPanel";
@@ -64,6 +67,7 @@ function OpenView({ open }: { open: NonNullable<Open> }) {
   const msgOverview = useCtxOverview(overview);
   const names = useAgentNames();
   const [selected, setSelected] = useState<string[] | null>(null);
+  const [editors, setEditors] = useState(0);
   const [organize, setOrganize] = useState(false);
   // One message's "Move to topic…" (MEL-910): the same review as a selection's
   // move, with exactly that message; the selection itself is left alone.
@@ -127,6 +131,7 @@ function OpenView({ open }: { open: NonNullable<Open> }) {
       }}/> : <TopicBar thread={ctx.thread||undefined} dm={ctx.dm||undefined} />}
       <TopicContinuation dm={t ?? undefined} thread={th ?? undefined} topic={topic || ""} fresh={!!newTopic} open={continueTopic} onClose={() => setContinueTopic(false)} />
       {/* Two reminders can point to different messages in the same device topic. */}
+      <EditCount.Provider value={setEditors}>
       <Swap id={th?.topic?.id || open.id} className="flex min-h-0 flex-1 flex-col" side="flex min-h-0 flex-1 flex-col" enter="an-topic-in" leave="an-topic-out" ms={MOTION.topic} label="timeline">
       <Timeline key={open.id + ":" + (newTopic ? "new" : topic || "main")} ctx={msgCtx} messages={messages} focus={open.focus} focusSeq={open.focusSeq} unread={open.unread} readVisit={readVisit} selected={selected} onSelect={toggle} onMove={canMove ? moveMessage : undefined} start={<TopicStart ctx={ctx} messages={messages} />} end={<TopicEnd ctx={ctx} />}
         footer={left && (
@@ -142,12 +147,13 @@ function OpenView({ open }: { open: NonNullable<Open> }) {
         empty={<EmptyTimeline title={t?.role === "former_member" ? "No saved messages" : th ? "Nothing here yet" : "Say hello"}
           to={t?.role === "former_member" ? "This group is read only here." : t ? "What you write here goes to " + (t.kind === "group" ? "the members of " + title : title) + " only." : "Messages with " + title + " show up here."} />} />
       </Swap>
+      </EditCount.Provider>
       {selected
         ? <SelectBar count={selected.length} onCancel={() => setSelected(null)} onMove={canMove ? () => setOrganize(true) : undefined}
             onContribute={canInvite ? () => setContribute(true) : undefined}
             onBringIn={() => { store.openInvite(ctx.conv, selected); setSelected(null); }} />
         : blocked && blockedPeer ? <BlockedBar person={blockedPeer.person!} name={personName(blockedPeer)} />
-        : <Composer dm={t ?? undefined} thread={th ?? undefined} />}
+        : <Composer editing={editors > 0} dm={t ?? undefined} thread={th ?? undefined} />}
       {!wide && !leaving && <RoomSheet />}
       {!leaving && <InviteSheet />}
       {organize && (t || th) && selected && <OrganizeMessages dm={t ?? undefined} thread={th ?? undefined} ids={selected} onClose={() => setOrganize(false)} onDone={() => { setOrganize(false); setSelected(null); }} />}
@@ -175,11 +181,12 @@ function Loading({ o }: { o: NonNullable<Open> }) {
   const overview = useStore(store, (s) => s.overview);
   const groupPending = useStore(store, (s) => s.groupContextPending === o.id);
   const names = useAgentNames();
+  const field = useRef<HTMLTextAreaElement>(null);
   const failed = useStore(store, s => s.failedOpen === o), gone = useStore(store, s => s.failedOpen === o && !!s.goneOpen);
   // Its messages are part of another chat now. That chat opens only when asked, and a draft here is not carried into it.
   // Until the chat list has it, it has no name to give and is not opened; asking for this one again changes nothing.
   const movedTo = useStore(store, s => s.failedOpen === o && s.movedOpen || "");
-  const moved = useStore(store, s => movedTo ? s.overview?.dms?.find(d => d.id === movedTo) : undefined);
+  const moved = useStore(store, s => movedTo ? s.overview?.dms?.find(d => d.id === movedTo && d.peer) : undefined);
   const drafted = useStore(store, s => !!s.drafts[o.id]?.text || !!s.drafts[o.id]?.files?.length);
   const [phase, setPhase] = useState<"opening" | "slow" | "retry">("opening");
   useEffect(() => {
@@ -233,6 +240,8 @@ function Loading({ o }: { o: NonNullable<Open> }) {
           </p>
         )}
       </div>
+      {failed && !savedReadOnly() && <Stashes key={o.id} conv={o.id} draft={store.draft(o.id)} field={field}
+        sending={false} manageOnly restored={() => {}} />}
       <SavedDraft conv={o.id} />
     </section>
   );

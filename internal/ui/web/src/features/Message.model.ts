@@ -247,6 +247,19 @@ export function answerTo(m: AnyMsg, all: AnyMsg[], ctx?: Pick<Ctx, "overview">) 
   return clarification;
 }
 
+export function dismissedApproval(m: AnyMsg): boolean {
+  if (isThreadMsg(m) || !isRequest(m) || !m.pid || m.excerpt_pid || m.exec?.attempt) return false;
+  const reason = "not run: the agent left the chat";
+  // Only the host has a local job. Its zero-attempt dismissal can be
+  // visible before any status was sent, or alongside the old approval.
+  if (m.dir === "in" && !m.replica && m.state === "not_run" && m.job_detail === reason &&
+      (!m.exec || m.exec.state === "awaiting")) return true;
+  if (m.exec?.state !== "not_run") return false;
+  // For an outgoing request executed here, Live keeps the reason on
+  // the local job and projects just its state and attempt into exec.
+  return m.exec.detail === reason || (!m.exec.detail && m.dir === "out" && !m.replica && m.job_detail === reason);
+}
+
 /** requestState: how far a question or task got, only as its executor or the
  *  conversation proves it: an answer here, the executor's word, the local job. */
 export function requestState(m: AnyMsg, all: AnyMsg[], ctx?: Pick<Ctx, "overview">): { text: string; tone: "ok" | "work" | "wait" | "bad" | "muted" } {
@@ -260,6 +273,7 @@ export function requestState(m: AnyMsg, all: AnyMsg[], ctx?: Pick<Ctx, "overview
   if (answer && !clarification) return { text: m.kind === "task" ? "Done" : "Answered", tone: "ok" };
   const snapshot = terminalStopLabel(m.stop,m.exec);
   if (snapshot) return {text:snapshot,tone:"muted"};
+  if (dismissedApproval(m)) return { text: "Not run: the agent left the chat", tone: "muted" };
   const e = m.exec;
   if (e && e.state) {
     if (e.state === "unavailable") return { text: "Host removed", tone: "muted" };

@@ -16,7 +16,7 @@ function fixture() {
     setTimeout: (fn, ms) => { const t = setTimeout(fn, ms); if (ms) t.unref(); return t; }, clearTimeout };
   const message = (id, extra = {}) => ({ id, dir: 'in', kind: 'message', body: 'Body ' + id[0], unread: true, ...extra });
   let listener, seq = 1;
-  const f = { calls, message, views: new Map([a, b, c].map((id, i) => [id, { id, kind: 'dm', messages: [message(String(i).repeat(32))], agents: [], topics: [] }])), threads: new Map() };
+  const f = { calls, message, views: new Map([a, b, c].map((id, i) => [id, { id, kind: 'dm', peer: { person: 'peer-' + id }, messages: [message(String(i).repeat(32))], agents: [], topics: [] }])), threads: new Map() };
   const host = { platform: 'daemon', workspace: { id: 'default', handle: '1'.repeat(32) }, listen: fn => { listener = fn; return () => {}; },
     async api(path, body) {
       calls.push({ path, body });

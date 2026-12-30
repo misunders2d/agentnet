@@ -16,6 +16,7 @@ import { useStore } from "../store";
 import { AgentAvatar, PersonAvatar } from "../ui/Avatar";
 import { Button } from "../ui/Button";
 import { Tag } from "../ui/Tag";
+import { InstallOptions } from "./AgentInstall";
 import { FolderField } from "./AssistantSetup.folders";
 import { defaultAgentState } from "./AssistantSetup.model";
 import { GroupLabel, Hint } from "./Settings.parts";
@@ -28,8 +29,8 @@ export const harnessName = (h: string) => ({ claude: "Claude", codex: "Codex", p
  *  answers) and its folder, and Save. extra: what shows under the choice
  *  (Settings: what it may do). inline: Cancel and Save always sit under it
  *  (inside a card) instead of a bar kept in view; onCancel closes it. */
-export function DefaultAgentChoice({ view, saved, extra, inline = false, onCancel }: {
-  view: T.ResponderView; saved: (view: T.ResponderView) => void; extra?: (choice: string) => ReactNode; inline?: boolean; onCancel?: () => void;
+export function DefaultAgentChoice({ view, saved, refresh, extra, inline = false, onCancel }: {
+  view: T.ResponderView; refresh: () => Promise<void>; saved: (view: T.ResponderView) => void; extra?: (choice: string) => ReactNode; inline?: boolean; onCancel?: () => void;
 }) {
   const store = useApp();
   const me = useStore(store, (s) => s.overview?.person);
@@ -41,7 +42,7 @@ export function DefaultAgentChoice({ view, saved, extra, inline = false, onCance
   const [busy, setBusy] = useState(false);
   const harnesses = view.harnesses || [];
   const dirty = choice !== current || (choice !== MANUAL && dir.trim() !== (view.dir || ""));
-  const canSave = dirty && !!choice && (choice === MANUAL || !!dir.trim());
+  const canSave = dirty && !!choice && (choice === MANUAL || (!!dir.trim() && harnesses.some(h => h.name === choice && h.found)));
   // On short screens the sticky actions can disappear below the folder.
   // Keep the selected value in view when the action bar goes away.
   const result = useRef<HTMLElement>(null);
@@ -82,9 +83,10 @@ export function DefaultAgentChoice({ view, saved, extra, inline = false, onCance
           {harnesses.map((h) => (
             <Choice key={h.name} value={h.name} selected={choice === h.name} disabled={!h.found}
               avatar={<AgentAvatar seed={h.name} size={40} mood={choice === h.name ? "done" : "neutral"} device="laptop" />}
-              title={harnessName(h.name)} sub={h.found ? "Installed here" : "Not installed on this computer"} />
+              title={harnessName(h.name)} sub={h.found ? "Installed here" : "Not found on this computer"} />
           ))}
         </RadioGroup>
+        <InstallOptions harnesses={harnesses} refresh={refresh} label={harnessName} />
         {!harnesses.some((h) => h.found) && <Hint className="mt-2 px-1">No supported program was found where AgentNet looks for it on this computer.</Hint>}
       </section>
 
@@ -117,7 +119,7 @@ export function DefaultAgentChoice({ view, saved, extra, inline = false, onCance
 /** DefaultAgentPanel: the default agent at the top of "Choose your agents":
  *  its program, its folder and whether it can start, with Change right
  *  there. view null: not read (yet, or error says why). */
-export function DefaultAgentPanel({ view, error, disabled, onSaved }: { view: T.ResponderView | null; error?: string; disabled?: boolean; onSaved: (view: T.ResponderView) => void }) {
+export function DefaultAgentPanel({ view, error, disabled, onSaved, refresh }: { refresh: () => Promise<void>; view: T.ResponderView | null; error?: string; disabled?: boolean; onSaved: (view: T.ResponderView) => void }) {
   const [open, setOpen] = useState(false);
   const s = defaultAgentState(view, harnessName);
   const set = !!view?.chosen && !view.manual;
@@ -136,7 +138,7 @@ export function DefaultAgentPanel({ view, error, disabled, onSaved }: { view: T.
       )}
       {view && open && (
         <div className="mt-2 border-t border-hairline pt-3">
-          <DefaultAgentChoice view={view} inline saved={(value) => { onSaved(value); setOpen(false); }} onCancel={() => setOpen(false)} />
+          <DefaultAgentChoice view={view} refresh={refresh} inline saved={(value) => { onSaved(value); setOpen(false); }} onCancel={() => setOpen(false)} />
         </div>
       )}
     </section>

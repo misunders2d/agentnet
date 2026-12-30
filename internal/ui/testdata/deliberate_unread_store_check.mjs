@@ -13,7 +13,7 @@ function fixture(saved={}) {
  const env={document:{visibilityState:'visible',hasFocus:()=>true,addEventListener(){},removeEventListener(){}},window:{addEventListener(){},removeEventListener(){}},
   localStorage:{getItem:k=>values.get(k)||null,setItem:(k,v)=>values.set(k,v)},setTimeout:(fn,ms)=>{const t=setTimeout(fn,ms);if(ms)t.unref();return t;},clearTimeout};
  const f={rows,calls,readGate:null,saved,dmLoads:[]};
- f.view=()=>({id:conv,messages:structuredClone(rows),topics:[{id:topic}],agents:[]});
+ f.view=()=>({id:conv,peer:{person:'brin'},messages:structuredClone(rows),topics:[{id:topic}],agents:[]});
  f.holdDM=()=>{const d=deferred();f.dmLoads.push(d.promise);return d;};
  const host={platform:'android',workspace:{id:'default',handle:'f'.repeat(32)},workspaces:{state:()=>saved},
   android:{visible:()=>true,onVisibility:fn=>{visibility.add(fn);return()=>visibility.delete(fn);}},listen:fn=>{listeners.add(fn);return()=>listeners.delete(fn);},

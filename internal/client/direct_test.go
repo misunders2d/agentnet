@@ -95,10 +95,18 @@ func TestDirectMessageAndFileBypassHub(t *testing.T) {
 
 func TestUnreachableEndpointFallsBackAndCools(t *testing.T) {
 	w := newWorld(t, "")
-	dead, _ := net.Listen("tcp", "127.0.0.1:0")
+	dead, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dead.Close() // Also release the reservation if runWith fails.
 	deadAddr := dead.Addr().String()
-	dead.Close()
+	// Keep the advertised port reserved until Bob has bound his own port.
+	// Otherwise the OS can give Bob the very endpoint meant to be unreachable.
 	runWith(t, w, w.bob, RunOptions{Listen: "127.0.0.1:0", Advertise: "https://" + deadAddr})
+	if err := dead.Close(); err != nil {
+		t.Fatal(err)
+	}
 	res, err := w.alice.Send(tctx(t), w.bob.Address, "via hub", "")
 	if err != nil || res.Path != protocol.PathRelay {
 		t.Fatalf("send = %+v, %v", res, err)

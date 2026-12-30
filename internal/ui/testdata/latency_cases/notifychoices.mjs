@@ -1,24 +1,29 @@
 // Desktop app controls and an injected Android notification bridge.
 // Neither callback talks to an installer, a command, or the operating system.
-const notifyCalls={check:0,update:0,replace:0,connection:0,alerts:0,background:0};
+const notifyCalls={check:0,update:0,replace:0,connection:0,alerts:0,battery:0,background:0};
 const notifyAttempt=async(name)=>{
  const attempt=++notifyCalls[name];
  await pause(writeDelay||110);
  if(attempt===1)throw Error('Synthetic '+name+' refused');
 };
-let notifyConnected=false;
+let notifyConnected=false,connectionReads=0;
 host.android={
  onVisibility:()=>()=>{},
  visible:()=>true,
  notificationStatus:async()=>({granted:true,app_granted:true}),
  notificationSettings:async()=>{await notifyAttempt('alerts');return{opened:true};},
+ connectionAppSettings:async()=>{await notifyAttempt('battery');return{opened:true};},
  connectionSettings:async()=>{await notifyAttempt('background');return{opened:true};},
- connection:async()=>({enabled:notifyConnected,badging:true}),
+ connection:async()=>{
+  if(++connectionReads===1)throw Error('Synthetic connection read failed');
+  if(connectionReads===2)await pause(writeDelay||110);
+  return{enabled:notifyConnected,badging:false};
+ },
  setConnection:async enabled=>{
   assert(enabled===true,'exact background connection choice');
   await notifyAttempt('connection');
   notifyConnected=enabled;
-  return{enabled,badging:true};
+  return{enabled,badging:false};
  },
 };
 if(host.platform==='daemon'){
@@ -39,8 +44,15 @@ if(host.platform==='daemon'){
 
 // --- actions ---
 await settings('Notifications');
+await until(()=>control('Retry connection check'),'failed connection read offers retry');
+control('Retry connection check').scrollIntoView({block:'center'});await frame();
+await tap('notifychoices.connection-read-retry',control('Retry connection check'),
+ brief(()=>!control('Retry connection check')&&visibleText('Checking background connection…')&&connectionReads===2),
+ 'replace a failed connection check with the pending read',
+ ()=>connectionReads===2&&visibleText('Background connection is off'));
 for(const [kind,name,reason] of [
  ['alerts','Android notification settings','Chat activity channel'],
+ ['battery','Open Android app info','Settings → Apps → AgentNet'],
  ['background','Background notification settings','Background connection notification category'],
 ]){
  for(const [attempt,id] of [[1,'refused'],[2,'retry']]){

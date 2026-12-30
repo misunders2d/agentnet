@@ -20,7 +20,7 @@ const savedChats = Number(process.env.COMPOSER_SAVED_CHATS ?? 100), syncMs = Num
 
 const boot = `
 const q=new URL(location).searchParams,kind=q.get('kind'),skin=q.get('skin'),rows=Number(q.get('rows')),retained=Number(q.get('retained')),saved=Number(q.get('saved'));
-const conv='c'.repeat(64),at='2026-10-05T10:00:00Z',hex=n=>n.toString(16).padStart(32,'0');
+const conv=(q.has('stash')&&kind==='topic'?'d':'c').repeat(64),at='2026-10-05T10:00:00Z',hex=n=>n.toString(16).padStart(32,'0');
 const person=(label,address,key)=>({person:label.toLowerCase().padEnd(32,'a'),label,address,fingerprint:key,state:'pinned',devices:[{address,fingerprint:key}]});
 const me=person('Sergey','sergey/laptop','own-key'),peer=person('Vitalii','vitalii/desktop','peer-key');me.state='self';
 const agentID='6'.repeat(32),topicID='1'.repeat(32);
@@ -69,6 +69,49 @@ const host={version:1,platform:'daemon',workspace:{id:'default',name:'Composer f
  if(p.startsWith('/api/agents'))return {host:peer.address,agents:[{record:{id:agentID,host:peer.address,host_key:peer.fingerprint,label:'Pi',harness:'pi'},enabled:true}],sessions:[],local:false};
  if(p.includes('/groups/invitations'))return [];return {};
 }};
+if (q.has('stash')) {
+  overview.files={max_count:8,max_file:100<<20};
+  host.savedReadOnly=q.has('readonly');
+  host.platform=q.get('platform')||'daemon';
+  host.workspace.handle=crypto.randomUUID();
+  host.workspace.realm=q.get('realm')||'';
+  host.workspace.id=q.get('workspace')||'default';
+  if(q.has('device')) overview.me.fingerprint='other-key';
+  if(q.has('owner')) me.person='other-person';
+  if(kind==='agent'&&q.has('plainDevice')){
+    delete thread.agent_id;
+    overview.agent_devices=[];
+    for(const topic of [thread.topic,overview.topics[0]]){
+      delete topic.agent_id;
+      topic.agent_host=me.address;
+      topic.agent_key=me.fingerprint;
+    }
+    for(const m of messages){delete m.agent_id;m.kind='message';}
+    thread.agent_host_key={pinned:q.get('devicePin')||me.fingerprint};
+    if(q.has('peerPin'))thread.key.pinned=q.get('peerPin');
+  }
+  if(q.has('linked')) peer.devices.push({address:'vitalii/phone',fingerprint:'another-key'});
+  if(q.has('absent')) thread.peer=overview.dms[0].peer=null;
+  if(q.has('frozen')) thread.frozen='Identity check pending.';
+  if(q.has('conflict')) peer.state='conflict';
+  if(q.has('joined')) thread.members.push(person('New member','new/phone','new-key'));
+  if(q.has('collision')) Object.assign(messages[0],{lid:messages.at(-1).id,topic:topicID});
+  if(q.has('incomingOnly')) messages.at(-1).id=hex(401);
+  if(q.has('browserDM')) delete thread.kind;
+  if(q.has('peer')) peer.fingerprint=peer.devices[0].fingerprint='rotated-key';
+  if(kind!=='agent') thread.agents=[{pid:hex(31),agent_id:agentID,invited:at,state:'active',can_ask:true,host:{...peer,fingerprint:q.get('hostkey')||peer.fingerprint},inviter:me,shared:[],tasks_from:[]}];
+  if(q.has('agentChanged')) thread.agents[0].agent_id=hex(54);
+  if(q.has('unavailable')) thread.agents=[];
+  if(q.has('helper')) thread.agents.push({...thread.agents[0],pid:hex(40),agent_id:hex(41)});
+  window.fixture.host=host;
+  if(q.has('seed')){
+    const replyTo=messages.at(-1).id;
+    const draft={text:'[@Pi](agentnet:agent/'+hex(31)+') [@Vitalii](agentnet:person/'+peer.person+') hold this',
+      agent:hex(31),replyTo,plainReply:true,quote:{to:replyTo,at:0,len:8,text:'Retained'}};
+    localStorage.setItem(key,JSON.stringify({[conv]:draft}));
+    fixture.seed=draft;
+  }
+}
 const base='/assets/skins/'+skin+'/',manifest=await(await fetch(base+'skin.json')).json();
 if(manifest.document){const css=new CSSStyleSheet();css.replaceSync((await(await fetch(base+manifest.document)).text()).replaceAll('url(m/','url('+base+'m/'));document.adoptedStyleSheets=[css];}
 const shadow=document.querySelector('#skin').attachShadow({mode:'open'}),css=new CSSStyleSheet();css.replaceSync(await(await fetch(base+manifest.style)).text());shadow.adoptedStyleSheets=[css];
@@ -103,7 +146,8 @@ const server = http.createServer((req, res) => {
 });
 const pct = (a, p) => a.length ? a.slice().sort((x, y) => x - y)[Math.min(a.length - 1, Math.floor(a.length * p))] : 0;
 
-(async () => {
+module.exports = { server };
+if (require.main === module) (async () => {
   let browser; const results = [];
   try {
     await new Promise(r => server.listen(0, '127.0.0.1', r));

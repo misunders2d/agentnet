@@ -1,5 +1,227 @@
 # Next-release interaction coverage and responsiveness
 
+## Connecting local agents and creating folders, December 30, 2026
+
+MEL-961 and MEL-962 reuse Telegram Desktop
+[`5ff61571` download path selection](https://github.com/telegramdesktop/tdesktop/blob/5ff615713d2178b8458e201778d23d7abe78db9b/Telegram/SourceFiles/boxes/download_path_box.cpp#L85-L140)
+and [Check now](https://github.com/telegramdesktop/tdesktop/blob/5ff615713d2178b8458e201778d23d7abe78db9b/Telegram/SourceFiles/settings/sections/settings_advanced.cpp#L1081-L1210).
+The directory dialog returns a choice, Cancel leaves the setting alone and
+Save commits it. A manual recheck reports progress, success or failure.
+AgentNet browses the daemon's filesystem instead of opening an OS dialog.
+A new directory survives canceling setup. The program check only rereads
+local detection and the catalog. Only the person can follow an external
+link to the CLI instructions. Verified the pages for
+[Antigravity](https://antigravity.google/docs/getting-started/?app=antigravity&tab=cli),
+[Claude](https://code.claude.com/docs/en/setup),
+[Codex](https://learn.chatgpt.com/docs/codex/cli#install-codex),
+[OMP](https://github.com/can1357/oh-my-pi#install) and
+[Pi](https://pi.dev/download) for Windows, macOS and Linux on December 30.
+
+| Control | Immediate result | Confirmation or recovery |
+|---|---|---|
+| Install for the displayed computer | External vendor link for missing CLI only | No setup write. The host's OS wins even on a different viewer OS. |
+| Check installed programs / Check again | Checking state, retains edits | Overview changes queue a follow-up read. Failed checks keep the picker open for retry. Later saves supersede older reads. |
+| New folder / Discard name / Escape while editing | Focus the name field or return focus to New folder | No filesystem write. Use is disabled while naming. |
+| Create folder / Enter | Show pending name once, keep navigation available | Enter returned child on success. Conflict refocuses the editable name. Up, Home, Close or other navigation supersede a late response. |
+| Use / Cancel | Select displayed folder or return unchanged | Neither saves the agent. |
+
+Linux Chromium, synthetic host, freshly built skins, using
+`assistant_setup_default_rendered.cjs` (the runner for
+`TestComicDefaultAgentSetupRendered`). Comic 1280 and Office 390 passed
+default, New agent and Connect link checks, a Windows host fixture,
+recheck, discard, conflict, held create, duplicate Enter, Up before late
+success, nested creation and explicit Use. Held creation feedback was 19 ms
+and 9 ms respectively. Both passed keyboard-only naming, held checks across
+overview changes, retry after responder failure and save before a late read
+in Agents and Connect. Standalone setup passed the 44 px link height,
+visible keyboard focus, relaunch guidance and recheck.
+`TestAgentInstallGuidance` covers all 15 mappings, rediscovery on the current
+PATH and an inert executable in a new directory that becomes visible only
+after updating the process PATH. `TestAgentFolderCreation` covers local guards, demo refusal,
+invalid names, missing and read-only parents, duplicate file, directory and
+symlink conflicts. `TestBrowserEngineInvites` and
+`TestPhoneProviderRejectsLocalExecution` cover browser and phone refusals.
+No installer ran. Native Windows/macOS, vendor sign-in, shell handoff,
+external skins and full responsiveness gates remain unverified here.
+
+## Android background connection, December 30, 2026 (MEL-971)
+
+Settings → Notifications → Connection reuses the December 21 Telegram Web A
+`f67a408` flow below. A tap names the opening settings page immediately,
+disables that shortcut until the reply and offers manual steps on refusal.
+Android chooses this app and channel. The App info and Background connection
+shortcuts are independent of the channel's badge setting. Returning refreshes
+the saved switch, background restriction, battery optimization exemption and
+notification choices. Reading them never changes them.
+
+Checked against [Android background restrictions](https://developer.android.com/reference/android/app/ActivityManager#isBackgroundRestricted()),
+[Doze](https://developer.android.com/training/monitoring-device-state/doze-standby),
+[notification permission](https://developer.android.com/develop/ui/compose/notifications/notification-permission)
+and [system settings intents](https://developer.android.com/reference/android/provider/Settings).
+An optimized battery setting alone does not establish a block. Hiding a
+notification does not establish that the service stopped.
+
+Chromium, freshly built Comic, 320 and 390 px. `TestAndroidComicRendered`
+checks restricted, allowed, missing status, permission and category changes
+on return, no-dot access and unavailable App info. `TestNotificationChangesRendered`
+checks pending, duplicate, stale, Stop and refused changes. Simulated
+Android visibility and service callbacks after denial keep the reason
+visible. Restoring permission clears the warning without enabling the
+service. A failed start remains visible after a stopped callback and
+clears on retry. On Android 16 emulator `an14test` at `16e8ef34`, denying
+notification permission left the switch off and the refusal visible
+through Home and return. Activity logs confirmed pause and resume.
+In `notifychoices`,
+64 shortcut and switch actions at normal and 10× history, normal and held
+callbacks, gave local feedback within 31 ms. Simulated results took up to
+1,139 ms. A refusal initially appeared below the fold at 320 px. The error
+now sits next to the switch.
+
+**Locked delivery before the lifecycle correction.** Android 16 emulator an14test, a unique debug fixture,
+AC at 100%, idle state ACTIVE. A disposable local TLS Hub and peer sent
+signed, encrypted messages to the real Android app over a reversed port.
+After Home and verified Swipe lock, copied the fixture SQLite database
+and WAL, checked SQLite integrity and matched inbox IDs and bodies to the
+sender before unlock or reopen. Checked the service and active OS notification
+records separately. No inference about a visible banner.
+
+* At v0.11.47, background and locked sends reached storage in their send
+  second. Removing the route and closing relay sockets left the next send
+  in custody and absent on the phone. It arrived on reconnect while still
+  locked, three seconds after sending.
+* With the new settings, hiding just Background connection left the service
+  foreground and a matching chat notification. Blocking just Chat activity
+  left the service foreground with no matching chat notification. In both
+  five-second locked checks the message was stored in its send second.
+  Both category choices were restored.
+* With Allow background usage off, the panel warned on return and Android
+  demoted the service. The first locked send still arrived. By 69 seconds
+  the service was gone. A send during disconnection and another after route
+  restoration stayed absent through unlock. Both appeared in the second
+  the app reopened, 38 and 20 seconds after sending, respectively.
+* Restoring Allow background usage via App info cleared the warning on
+  return. Battery optimization stayed on.
+  Over 87 seconds locked, the foreground service stayed up. The first
+  message was present by 5.6 seconds. At 66 seconds the same disconnect
+  left the next message in custody and absent from SQLite. Sent at
+  17:33:31.910 UTC, route restored at 17:33:35.413, phone receipt timestamp
+  17:33:35 (device clock, whole seconds). The locked snapshot confirmed
+  storage by 13.0 seconds after send and 9.5 seconds after restoration.
+  A further send at 81 seconds was present by 87.4 seconds.
+
+These checks cover a local relay interruption. Physical phones, mobile
+network handover, prolonged idle, Doze and manufacturer-specific power
+management remain unverified. Those measurements precede the corrective
+changes below.
+
+**Corrective changes.** The existing [first consent rule](revival/NOTIFY.md)
+and [user-started service](plans/NATIVE_ANDROID.md#lifecycle-and-security)
+still apply. A saved Off or notification Stop wins. AgentNet requires app
+notification permission for a new opt-in. The Chat activity category only
+gates alerts. Android itself [requires a foreground notification](https://developer.android.com/develop/ui/compose/notifications/notification-permission)
+even though it does not require a notification grant to launch the service.
+[Launch and promotion](https://developer.android.com/develop/background-work/services/fgs/launch)
+can fail separately. The connection switch shows the saved choice. The
+service line follows callbacks through the Android bridge, with no timer.
+An active service can still be demoted or lose its network. The notification
+Stop action turns the switch off. Android’s [Active apps Stop](https://developer.android.com/develop/background-work/services/fgs/handle-user-stopping)
+kills the process without callbacks. On reopening, Android starts with a fresh
+service observation and AgentNet uses the saved choice. Sources checked
+December 30, 2026.
+
+Five lifecycle JVM tests and the Node bridge test passed. Android test
+sources compiled. Fresh Comic passed at 320 and 390 px in Chromium,
+including connection opt-in with Chat activity blocked, a later service
+failure and foreground Stop signals. The source notification fixture
+showed the pending switch within 30 ms with the callback held. Chromium
+`notifychoices` ran 72 synthetic connection, retry and shortcut actions at
+390 and 1440 px, 1× and 10× history with normal and held replies. Local
+feedback took at most 3.4 ms, with final results visible by 1,120 ms.
+These tests simulate Android callbacks.
+
+**Corrected Android 16 emulator check.** On December 30, a disposable debug
+build of `2b7635f2` with fresh Comic and core ran on API 36, AC power at
+100%, battery optimization enabled. The ten synthetic DMs eventually
+matched sender envelope IDs and bodies in integrity-checked SQLite/WAL
+snapshots. Times below are host bounds to the matching snapshot.
+
+* Denying app permission kept the service off. With permission granted
+  and Chat activity muted, enabling the switch started the service. A
+  locked message was present within 4.4 seconds. Notification Stop removed
+  the service, saved Off and updated the open panel. Enabling alerts did
+  not undo Stop. With just Background connection notifications hidden,
+  the service stayed foreground and a locked DM arrived within 4.3 seconds.
+* Restricting background usage displayed a warning on return. The service
+  lost foreground status by four seconds and disappeared by 72 seconds.
+  During 88.7 seconds locked, an early message arrived. Two later messages
+  remained in custody and absent through unlock, then appeared within
+  2.9 seconds of reopening.
+* Allowing background usage cleared the warning. In 88.8 seconds locked,
+  the service stayed foreground. After 68 seconds the fixture interrupted
+  its local relay route. A message initially absent in storage arrived
+  within 7.3 seconds of restoring that route, 9.6 seconds after send.
+  A later message also arrived before unlock.
+* With forced deep idle confirmed and the screen locked, a DM was present
+  within 10.4 seconds. The test used a reversed local port. It does not
+  establish real network delivery in natural Doze, during a network
+  handover or on a physical phone. The emulator settings were restored.
+
+**Repeat the checks**
+
+* With the debug core AAR built, run
+  `./gradlew --max-workers=1 :app:testDebugUnitTest --tests '*ConnectionLifecycleTest' :app:compileDebugAndroidTestKotlin`
+  in `mobile/android`. The unit tests inject refused launches and promotions,
+  delayed starts, Stop and restart. Compiling instrumentation is only a build
+  check. Run `node internal/ui/static/android_host_test.mjs` from the root.
+  With freshly built Comic, web dependencies and the Chromium environment
+  from [TESTING.md](TESTING.md), run
+  `go test -p 1 -count=1 ./internal/ui -run '^Test(AndroidComicRendered|NotificationChangesRendered)$'`.
+  For the latency run, set both `AGENTNET_LATENCY_SUITES` and
+  `AGENTNET_LATENCY_WRITE_SUITES` to `notifychoices`, then run
+  `TestUIResponsivenessRendered` at `AGENTNET_LATENCY_HISTORY_SCALE` 1 and
+  10 with default viewport and with `AGENTNET_LATENCY_VIEWPORTS=390x844`
+  and `AGENTNET_LATENCY_HOST_PLATFORM=android` together.
+* Use only a fresh emulator fixture with a unique `-PagentnetFixtureRun`
+  suffix and a fresh local directory for each Hub and peer. Start
+  `agentnet hub serve --data "$hub" --listen "127.0.0.1:$port" --public-url "https://127.0.0.1:$port"`
+  and reverse that unused TCP port to the same emulator port. Keep the
+  default pinned TLS. Use the bootstrap invite to join the synthetic
+  sender with `agentnet --home "$peer" join --agent sender`, supplying
+  the code privately. Create the sender person and use
+  `agentnet --home "$peer" admin invite --raw phone` to enroll the fixture
+  through the app. Keep invites and homes private. Verify the two people
+  and a control DM. The offline presentation fixture cannot test delivery.
+* Allow app notifications and background usage. Turn the connection off,
+  block only Chat activity in Android, then turn the connection on. Verify
+  service start and the unchanged category. Return from the shade after
+  tapping the notification’s Stop while Connection is visible. Verify Off
+  without navigating or reloading. Re-enable, then repeat locked sends
+  separately with each category blocked, restoring each choice afterwards.
+  Check the app-wide denial case separately with the switch initially off.
+* Record Android version, power, idle state, restriction and service
+  foreground flag. Press Home, lock and verify keyguard. Use
+  `agentnet --home "$peer" dm send "$dm" "$marker"` with a different
+  synthetic marker each time. Record send time and the sender’s outbox
+  envelope ID for the fixture recipient. Before unlocking or opening,
+  snapshot only the fixture’s `no_backup/agentnet/agent.db` and its
+  `-wal` if present into a new private directory using debug `run-as`.
+  Copy during a quiet interval, retry if either file changed during the
+  copy, and require `PRAGMA integrity_check` to return `ok`. Compare
+  `SELECT id,body,received_at FROM inbox WHERE id=?` with the exact
+  sender ID and marker. Record capture time separately from the device
+  timestamp. Record service and notification observations separately.
+* Repeat with Allow background usage first off and then on, leaving
+  optimization unchanged. Check the warning after each return. For each
+  run keep the screen locked at least 87 seconds. Check an early send,
+  then around 66 seconds remove only that reverse route and close existing
+  connections by restarting the disposable Hub on its same data and port.
+  Send again with the Hub up, verify custody and absence on the device,
+  restore the route and timestamp restoration. Snapshot again while locked,
+  send another marker around 81 seconds and snapshot before unlock, after
+  unlock and after reopen. Report absence at each checkpoint and separate
+  elapsed times from send and restoration. Restore original emulator
+  settings and remove only the disposable fixture, route and private files.
+
 ## Retrying an invitation lookup and closing audio, December 29, 2026
 
 In Bring someone in, Try again replaces the previous error with the pending
@@ -25,11 +247,25 @@ Slack's choices. DECISIONS.md, December 26, says what each mark means.
 | --- | --- | --- | --- |
 | Time and mark | Always visible; a clock from the moment of Send | One check: the server has it. Two: everyone counted has it. Not sent: "!" and Retry. Unknown: no mark, explained in Details | `message_layout_rendered.cjs`, `theme_audit.js` (exactly one visible time on every message) |
 | Mark of a message sent on another own device | As that device knew it | Follows by encrypted own-device sync, both ways between computer and browser | `deliverysync_test.go`, `TestBrowserOwnSyncReceipts`, `TestDeliveryVectorsMatch` |
-| Corner button | Shows on hover or keyboard focus; opens emoji, all emoji, Reply, "…" beside the message, below it when there is no room above | The reaction shows at once and reverts with a reason if refused | `interaction_rendered.cjs`, `message_layout_rendered.cjs` |
+| Corner button (MEL-966) | One round button on hover or focus. Hover it for 👍 ❤️ 😂, all emoji, Reply, "…" across the bottom edge, anchored to the opposite edge on short messages | The reaction shows at once and reverts with a reason if refused | `interaction_rendered.cjs`, `message_layout_rendered.cjs` |
 | Corner button where reacting is not allowed | It is "…" itself | as the menu | `group_guest_controls_rendered.cjs` |
-| "…" Quote | The selected words, as right-click | Shown in the message box | `message_layout_rendered.cjs` |
+| "…" Quote and Reply | The selected words, as right-click | Shown in the message box | `message_layout_rendered.cjs` |
 | "…" Save to Google Drive | Opens the dialog | as before | `review_unread_rendered.cjs`, `comic_setup_parity_check.cjs` |
 | Picture, album, video | Fills the bubble; without words, no bubble and the time on its corner | A picture that cannot be drawn returns to an ordinary file in a bubble | `message_images_rendered.cjs` |
+
+The approved order applies on both sides. `TestMessageLayoutRendered` seeds
+➕ as the most used reaction and checks the actual glyphs and left-to-right
+button positions, the bottom edge, hit targets, short and long messages,
+own messages and the full right-click menu. Light and dark Office and Comic
+run by default. Set `AGENTNET_THEME_SKINS=pulp=DIR` for the rebuilt Pulp overlay.
+
+**Delete confirmation (MEL-975).** Reuses the existing Telegram Web A
+`f67a408` optimistic delete and failure restore described below. AgentNet
+caps the Markdown preview, lets only the explanation scroll and keeps
+the title and both actions visible. `TestMessageControlsRendered` uses
+300 list items and a long code line at 1100×280 and 320×320. Keep it closes
+without a write. Delete projects the pending change before a held refusal
+restores the message. Same skin selection as the layout check.
 
 Touch keeps its press-and-hold sheet with the same actions. A physical phone
 was not checked.
@@ -84,9 +320,9 @@ The same suite confirms that an existing selected range can still be quoted
 from desktop message actions. Chromium phone-width checks and the Android 16
 WebView emulator (Comic and dark Pulp) showed one sheet with Copy text and no
 stray Quote or visible handles on both the baseline and candidate. Neither
-setup reproduced the original handles. In Chromium, long-press and double-tap
-did not establish a touch-only route to intentionally select and quote part
-of a message on either build. The reporting phone remains unverified.
+setup reproduced the original handles. On those builds, long-press and
+double-tap alone did not establish a touch-only route to an intentional
+quote. MEL-905 adds tap → hold and drag, with **Select text** as a fallback. The reporting phone remains unverified.
 
 ## Editing or deleting your guest message in a DM
 
@@ -140,6 +376,35 @@ An unanswered request without confirmed execution remains unconfirmed.
 and the browser topic engine fixture cover historical and current requests
 awaiting decisions, unconfirmed work, and acknowledged queue and running
 states. This evidence covers state projection.
+
+## Mentions while editing, December 30, 2026 (MEL-976)
+
+Telegram Desktop `5ff61571` [refreshes autocomplete while editing](https://github.com/telegramdesktop/tdesktop/blob/5ff615713d2178b8458e201778d23d7abe78db9b/Telegram/SourceFiles/history/history_widget.cpp#L4193-L4196)
+and [keeps the edit draft separate](https://github.com/telegramdesktop/tdesktop/blob/5ff615713d2178b8458e201778d23d7abe78db9b/Telegram/SourceFiles/history/history_widget.cpp#L10237-L10276).
+Comic and Office keep the existing inline editor and use the composer's
+listbox, query matching and exact references against the edited message's
+topic. Only the edit field offers mentions while it is open. Agent options
+say **Link** and the editor explains that the mention starts no work.
+
+| Control or state | Evidence in `TestEditMentionsRendered` |
+| --- | --- |
+| Type @, click or tap @, physical Ctrl+2 or Cmd+2 | Filter, replace a selection, move with arrows, pick with Tab, Enter or tap. IME, AltGr and Shift are left alone. Escape dismisses the list before canceling the edit. |
+| Pointer input with the edit list open | Save and Cancel work on the first click above newer messages and on the first tap at the bottom. Pressing the header keeps text focus. Dragging the desktop scrollbar scrolls the list. Moving focus to the separate composer dismisses the list. |
+| Live roster and scope | A dismissed agent disappears from the open list. An exact topic invitation wins over the whole chat. Other topics, unavailable agents and the guest's own participation stay out. |
+| Cancel, Save, refusal and explicit retry | The bottom @ button stays disabled during edits. The other draft survives. Only the exact edit is posted, with its revision, quote, sticker, old mention and new person, guest and agent links. Pending appears during a held write. A refusal retains the links and note for retry. |
+
+Linux Chromium 159 ran eight source cases with synthetic hosts, each skin
+at 1440 and 390 px with a 100-message DM or a 1,000-message group topic.
+Cases include a guest DM and an existing question in My agents. The upper
+bound to a presentation opportunity for the button, typing @, picking an
+agent and pending Save was 97 ms. Touch cases emulate the Android host.
+Native Android WebView, physical keyboards and live sync remain unverified.
+
+`TestOrdinaryMentionAgentReaction` also delivered an ordinary edited link
+to an active agent's test host. No request, correction job or stub run
+appeared. Existing request edits still follow MEL-894 for the original
+agent (`TestEditQueuedRequestUsesNewestSignedTextOnce`,
+`TestEditRemoteGroupRequestSteersOrFollowsUp`, `TestEditFollowsUpCompletedRequest`).
 
 ## Editing a message at every stage of sending, December 23, 2026
 
@@ -448,6 +713,46 @@ packs. No Telegram account, bot or Telegram media is bundled.
   GIF and WebP pixels. Installed mobile clients and live cross-device
   delivery of online picks remain unverified.
 
+## Retired devices and dismissed agents, December 30, 2026
+
+MEL-963 and MEL-964 reuse the exact message lookup in TDLib `03220f6b`
+and local reconciliation in Telegram Web A `f67a408` recorded below.
+AgentNet also checks signed membership and the exact agent invitation.
+
+- `TestAgentOtherMemberTaskKeyRetired` checks DM and group questions,
+  including an offline group member catching up after removal. Rekeying
+  uses a signed replacement roster without transport because the test Hub
+  reserves revoked addresses. `TestGroupRetiredTaskKeyBeforeAcceptance` and
+  `TestBrowserRoomMembershipHistorical` check the invitation before room
+  consent is recorded, the remaining grant, and inert history. A former
+  device needs its pinned person and exact signed group admission. An
+  unknown device or mismatched admission still holds the invitation.
+  `TestGroupRetiredTaskKeyAfterRecovery` and the browser history check
+  exercise a group admission through two successive account recoveries.
+  A key from the intervening account can explain the original invitation
+  only with the matching signed admission. Retired keys cannot exercise
+  a grant. Go also checks a current successor’s key against a historical
+  invitation without assigning it a historical membership.
+- `TestDismissedAgentAwaitingQuestion` and `TestDismissedApprovalRecovery`
+  check the host job, review, alerts, topic pending IDs and recovery. The
+  DM host reports the exact reason. A dismissed group host cannot publish
+  another status, so the asker, linked device and other group members
+  settle the old approval from the signed dismissal. The host can also
+  show the result of a local job before publishing a status. Accepted,
+  started and terminal outcomes remain unchanged.
+  `TestTopicGuestInvitesOwnAgent` and `TestBrowserGuestOwnAgent` exercise
+  signed human parent ends. An outside DM host cannot send a status.
+- `TestBrowserRoomMembershipHistorical` checks Main and named topics for
+  sent and replicated questions, including missing group proof.
+  `TestBrowserRequestCompletionExactReply` checks later signed statuses.
+  `TestDismissedApprovalRendered` runs the dismissal cases in
+  `group_guest_controls_rendered.cjs`. It verifies “Not run: the agent left the
+  chat” once on live and stale host rows, the incoming host job with or
+  without an earlier approval status, the outgoing local job and an
+  observer’s copy. A failed job keeps its failure label. Comic and Office
+  run at 1280 and 390 CSS pixels in headless Chromium with synthetic data.
+  No device run.
+
 ## Late turns, ended helpers and chat order, December 21, 2026
 
 MEL-952. A browser device asks the relay for recent messages first, so a
@@ -506,6 +811,39 @@ prove that the phone showed it. Copies already refused on a device stay
 refused. The reported copies were refused while their messages showed through
 history; which check refused them is not known.
 
+### MEL-952 follow-up, December 30
+
+Reused the Telegram Android account recovery flow recorded under MEL-911
+(`7606ec2c`) and the TDLib ordering flow above. AgentNet derives the relay's
+sender list from verified local membership. Its signed withdrawals, device
+pins and per-device sender list are AgentNet-specific.
+
+Two reopens over the same store showed that one frozen or unproved roster
+could clear every sender in the group. The browser now uses the existing
+participation resolver to check each signed admission separately, including
+the reader's verified account recovery. It still requires the current
+group head and exact device pins. A local withdrawal removes group-only
+senders immediately, preserving independent DMs. Connected roster pins and
+freezes refresh preferences too.
+
+- `TestBrowserGroupCarrierEngineMatchesGo` and
+  `TestBrowserGroupCarrierRealIndexedDB/carriers` cover reopens, missing
+  and stale rosters, pending and mismatched pins, recovered self, a head
+  gap, an active outside agent, connected withdrawal and reconnect.
+- `TestBrowserNotifyReconnect` holds the sender read and relay response
+  separately. A queued change discards an unsent snapshot. A PUT already
+  in flight finishes before the next starts. Original and queued callers
+  wait for the fresh response, including failure. A missing relay offer
+  leaves the revision pending. `TestBrowserEngineNotify` checks DM
+  preferences with a local relay.
+- Earlier Hub `TestNotify` cases for eligibility, grace, dispatch and
+  rechecks and `TestServiceWorker` passed with synthetic delivery.
+- First-batch realm, newest-first participation and Recent order checks
+  passed. No old refusals were released. These fixtures do not identify the
+  cause of the reported missing banner. A locked iPhone still needs separate
+  group and DM sends, provider outcomes, presentation times, visible-chat
+  suppression and first visible rows across reopen cycles.
+
 ## Outbox recovery on Linux, December 21, 2026
 
 Two separate failures at v0.11.34 led to the same loading screen in
@@ -520,6 +858,33 @@ Telegram Web A `f67a408` and TDLib `03220f6b`'s exact message lookup,
 inspected under **Opening a reminder** below. The host's verified recovery
 can combine DMs. A stored draft belongs to its original conversation, topic
 and agent. It never moves automatically with a returned chat ID.
+
+MEL-965, December 30, 2026. An explicit Drafts open reuses the Telegram
+selection and exact lookup flow above. The preview opens locally. A fresh
+DMPage response must name both conversations in the person's continuity
+family (ChatViewMark or engine.mjs readView), match the listed person, and
+retain the topic, reply and agent targets. Only then may an empty composer
+receive text and files. The destination is saved and checked before the
+earlier copy clears. No send or upload runs. File bytes have the ordinary
+draft lifetime in this window.
+
+Retry repeats the selected draft and workspace checks. The verified view
+opens directly, without a second navigation read. A failed source clear
+opens the restored copy and warns that both drafts remain. Only member DMs
+qualify. Activity-only overview updates reuse the lookup. A changed identity
+invalidates the label. `merged_drafts_store_check.cjs`, run by
+`TestConversationLinkStore`, checks absent peers, rejected roles, exact
+reply IDs and outgoing local IDs, agent authors and continuations, ordinary
+replies, quoted text, file-only drafts and superseded reads.
+
+`outbox_workflows_rendered.cjs` covers the earlier chat name, opening,
+unchanged file bytes, discarded staging handles, conflicting drafts,
+Delete draft, Keep it, storage refusal and retry, failed source clear,
+changed person, missing peer, activity pushes, wrong group, missing topic,
+agent or reply, leaving during a held read and retrying a failed read. Synthetic
+Chromium runs used Office dark at 1280 px with native DM fields and Comic
+light at 390 px with omitted browser DM kind. They do not exercise a device
+or live account recovery.
 
 | Outbox control | Expected result | Regression coverage |
 | --- | --- | --- |
@@ -8553,12 +8918,44 @@ thread first, by the stored message id. The chat scan remains the fallback
 for older notices of conversation messages. A known device thread still
 never reads a chat. If the thread arrives during that fallback, the next
 content change coalesces one more exact read without repeating the scan.
+The legacy scan skips a person chat if its recipient is missing, even on
+an exact message ID match. Topic links and unread rows apply the same
+recipient check before opening. The tests retain the draft on refusal.
 
 Returning from the launcher refreshes the selected stored chat even before
 WebView focus arrives. After a stream drop, the first recovery read starts
 immediately. The overview and the current chat load in parallel, as in the
 normal change path. Marking messages read still requires the visible focused
 view. This uses the existing native visibility callback and recovery backoff.
+
+December 30 follow-up using the same Telegram local recovery flow. When
+the first exact chat lookup missed a notification, a restart left its retry
+prompt up past 1,100 ms with the overview blocked, even after the row was
+available. A successful chat refresh now completes the same pending tap
+when the chat, message and direction match. The legacy search still gets
+the refreshed list. An unfocused refresh sends no read acknowledgement.
+
+`TestComicNotificationLanding` also holds the overview after an offline
+miss with no chat or another chat open. It checks a superseding view,
+a stalled first lookup, deletion, wrong direction, Back, navigation and
+a second tap. Only a visible row in a focused visit is acknowledged.
+These are Store checks. The rendered measurements below predate this
+extended recovery coverage.
+
+`TestComicNotificationLandingRendered` ran against freshly bundled source in
+390 px Chromium with the Android host fixture. Times in ms from navigation
+or resume. The direct row includes the deliberate stylesheet hold.
+
+| Stored rows | Cold direct preview | Direct row | Warm group preview | Launcher resume | Pending group tap on resume |
+| --- | --- | --- | --- | --- | --- |
+| 100 | 63 | 326 | 58 | 16 | 30 |
+| 1,000 | 63 | 319 | 55 | 17 | 37 |
+
+`TestComicNotificationLanding` and the local relay's
+`TestPhoneNotificationRouteResolvesExactThread` passed. The rendered fixture
+supplies already stored data. It measures neither background receipt nor a
+physical phone's process-cold start and cannot explain the full reported
+40–60 seconds.
 
 Telegram Android at `4a0740dc2a41e53bbb563eee9dafdcf3999bb8d7` opens the
 chat or topic from the ordinary notification intent (`NotificationsController.java`
@@ -8812,6 +9209,90 @@ fixture. The encrypted envelope format and permission checks still apply.
 
 Opus measured 73–274 ms from Quote to the chip in the Chromium fixture.
 Physical Android text selection and native WebKit selection remain unverified.
+
+### MEL-905 inline selection, December 30, 2026
+
+[Telegram’s gesture](https://telegram.org/blog/reply-revolution) starts
+with a tap. On Telegram Android at `6121048fa20114a8a44534ffad0758a5587be63d`,
+[ChatMessageCell.checkTextSelection](https://github.com/DrKLO/Telegram/blob/6121048fa20114a8a44534ffad0758a5587be63d/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java#L5474-L5580)
+checks the selected message, supplies the text coordinates and delegates
+to TextSelectionHelper. The helper and ChatActivity paths are linked below.
+In Comic and Office the tap outlines the original bubble. The existing
+200 ms hold now starts a word range there. A drag extends it in either
+direction. Moving either handle adjusts the corresponding endpoint.
+Quote uses the desktop range mapper, then opens the existing reply draft.
+A drag before the hold scrolls. Tapping outside, scrolling, Cancel,
+Escape, a new revision or loss of reply permission dismisses selection.
+Use the sheet below for offscreen ranges or engines without shadow-aware
+caret lookup. Link gestures and unarmed holds keep their own actions.
+
+[Telegram Desktop e3301c2](https://github.com/telegramdesktop/tdesktop/blob/e3301c2cd7f70ef20f6bcd39d5c7231b30f84928/Telegram/SourceFiles/history/view/history_view_context_menu.cpp#L848-L864)
+chooses one reply action by selection and passes the quote and offset to
+the reply handler. Right-click and More show **Quote and Reply** for a
+valid selection. Without a selection, right-click shows **Reply**. More
+leaves that action on the unchanged MEL-966 hover bar.
+
+| Interaction | Evidence |
+| --- | --- |
+| Tap, hold and drag, adjust, Quote | `touch_quote.cjs` uses Chromium touch input at 390 px in groups and DMs. It checks scrolling before the hold, a multiline drag across a spoiler, Cancel, dragging in both directions, the end handle, preserved draft, zero automatic sends and the exact formatted fragment at 19/11 on explicit Send. |
+| Selection limit and cancellation | Dragging past 1,024 characters keeps both handles and disables Quote. Moving back restores Quote. Hidden content gets a separate explanation. Escape dismisses selection alone. `android_comic_rendered.cjs` invokes the Android Back callback before and after a drag and verifies that the chat and existing draft stay open. |
+| Incoming changes | The same fixture changes only the revision or freezes the chat while a selection is active. The desktop case checks that a changed revision removes the quote choice in an open right-click menu. |
+| Both desktop menus | `group_guest_controls_rendered.cjs` checks right-click. `message_layout_rendered.cjs` checks More with and without selection and the unchanged hover controls. |
+| Android | Android 16 emulator `an14test`, WebView 133, disposable Comic group fixture. Trusted touch drag highlighted “relay, then”. Dragging the end handle extended it to “relay, then as”. Quote showed the reply with zero sends. Explicit Send captured the bold first word, offset 19, length 14, logical parent in the marker and stored parent in both reply fields. |
+| Android Back | On the same emulator at `16e8ef34`, Back after tapping a message dismissed the selection prompt and kept the chat and draft open. This offline check stopped before dragging or submitting a quote. |
+
+On December 30 the four trusted Chromium touch cases took 50–74 ms from
+Quote to the visible reply chip. The handles use WebView caret positions
+and DOM ranges. The gesture uses the existing 200 ms AgentNet hold instead
+of Android’s system long-press timeout. No physical phone, shipping APK,
+TalkBack, WebKit or external skin was checked for this gesture.
+
+### MEL-905 fallback selection from message actions
+
+Telegram Android at `6121048fa20114a8a44534ffad0758a5587be63d`,
+[TextSelectionHelper.java](https://github.com/DrKLO/Telegram/blob/6121048fa20114a8a44534ffad0758a5587be63d/TMessagesProj/src/main/java/org/telegram/ui/Cells/TextSelectionHelper.java#L237-L275)
+starts with one word, adjusts the two endpoints (lines 1056–1142), then
+passes the selected message and range to Quote (lines 1810–1826).
+[ChatActivity.java](https://github.com/DrKLO/Telegram/blob/6121048fa20114a8a44534ffad0758a5587be63d/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java#L3589-L3628)
+builds a reply from those offsets. AgentNet keeps the MEL-900 hold and
+uses this word → range → reply flow inside its existing sheet. Tapping
+the first and last words and stepping either edge replaces native handles
+that a WebView may not expose. Only Quote writes the existing reply draft.
+
+| Control or state | Rendered check |
+| --- | --- |
+| Hold, Select text, first/last word, Start and End arrows, Quote, Send | `TestReplyQuoteRendered` uses Chromium touch events and taps at 390 px. Checks the exact formatting, offsets, logical ID, stored parent and pending fragment. |
+| Scroll, Cancel, Edit, hidden words, shortened links | Moving the finger scrolls without a menu. Cancel keeps typed text. Holding inside Edit leaves the editor active. The picker omits spoiler contents and disables Quote across masked spans and shortened links. |
+| Topic reply, repeated words | Tap the second occurrence inside a reply, trim one character and send. Assert the selected topic, parent and exact position, excluding the earlier quote. |
+| Keyboard and assistive technology | Open message actions with Enter. Tab to the single Word slider, move with arrow keys and select with Enter, Space or Select word. Check the accessible word, position, excerpt and updated endpoints after adjustment. |
+| Incoming changes | An edit replaces the text and resets selection. Delete, a files-only edit and loss of reply permission close the picker without a draft or empty sheet. |
+| Limits and offsets | Step over one shortened multi-leaf link. Reject masked and media ranges. Select identical sticker and GIF text in code. Send after those items and check the exact signed-body position. Accept 1,024 trimmed UTF-16 units, reject more or whitespace alone. |
+| Long messages | Use 30 KB of dispatch notes with 120 history entries, then 100 KB of notes and a dense 100 KB single paragraph with 1,200. Check touch scroll inside the picker, tap at the end, adjust and Quote. The timeline keeps its normal paging. |
+| Device answer | Answer a received device request through the picker. Verify the exact request ID and plain blockquote on the captured reply. |
+| Agent answer and follow-up | Touch in a DM and a group. Verify the ask target, follow-up execution reference, display parent and recovery when a held request fails. |
+| Existing menu and desktop controls | `TestMessageLayoutRendered` checks one sheet through release. `TestLongLinkLabelsRendered` checks link holds and taps. Desktop mouse selections and keyboard actions stay covered by `TestReplyQuoteRendered`. |
+
+December 30, 2026, initial candidate `661647c1`, Chromium at 390 px. Quote to visible
+reply chip took 74–131 ms across Comic and Office and 100–161 ms in Pulp
+(overlay from agentnet-skins `82d82e45`). A separate dark-theme check in
+each skin showed the highlight, then confirmed an incoming edit resets
+selection and disables Quote. These checks use simulated hosts.
+
+Corrected Comic and Office builds, 390 px Chromium, December 30. The
+four short touch cases took 70–94 ms from Quote to chip. Across the six
+long cases the slowest observed actions were 225 ms to open, 366 ms for
+the touch scroll, 101 ms to tap, 193 ms to adjust and 542 ms to confirm.
+The picker text used 77 child elements for 30 KB, 257 for 100 KB of
+formatted prose and 853 for the dense single paragraph. The keyboard
+check inspected the slider and live status in the accessibility snapshot.
+
+On Android 16 emulator `an14test`, a disposable WebView loaded the corrected
+Comic bundle from localhost with a synthetic group. Hold → Select text →
+tap “relay” and “ask” → move End earlier → Quote showed “relay, then as”.
+Send produced the expected formatted fragment at 19 with length 14 and
+the distinct logical and stored parent IDs in the fixture. No real send.
+The shipping APK, TalkBack speech, physical phones, WebKit, Classic and
+the corrected Pulp overlay were not tested here.
 
 ## Desktop chat edit after the run started (MEL-901)
 
@@ -9283,7 +9764,7 @@ flips it), in every chat kind and skin:
 |---|---|
 | Read | All messages on the left with picture, name and time on top; the picture stays in view along a long message. Own messages differ by colour. Text stops at `--an-bubble-max` (40rem); a message with a table or code uses the whole column |
 | Point at a message | Small bar beside the message, level with its top; only “…” where the chat is narrow. Every message leaves room for it, so it covers no words. A following message shows its time in the left gutter |
-| "…" and right-click | The same small menu: quick reactions, More reactions, Quote (with selected text), Reply, then the other actions. Right-click opens it at the pointer |
+| "…" and right-click | The same reply choice in both menus. A valid selection changes Reply to Quote and Reply. Right-click opens it at the pointer |
 | Latest | Arrow button at the bottom right, with the count of new messages |
 
 A narrower window and phones keep own messages on the right and the sheet on
@@ -9383,3 +9864,73 @@ read only (DECISIONS.md, December 28).
 
 The page draws these through the existing guest view. No rendered or latency
 check covers this state on the second device yet.
+
+## MEL-973 · Stashed messages, December 30, 2026
+
+Inspected installed T3 Code 0.1.18, `ownerWindow-yERPV0Qm.js`
+(`mod+s` → `composer.stash`), `ChatView-C7QGXF8Z.js` (SHA-256
+`18134442ae2fe7a85bb198f8ea551ef8c585855c4947f87388fe001a596a278a`,
+`hG` captures prompt, reply and files, suppresses duplicate input and checks
+durability), and `ChatMarkdown-BcFG7Ecq.js` (restore and delete drawer).
+Reused the shortcut and multiple-entry picker. Empty input always opens the
+list, even for one entry. Also inspected Telegram Desktop
+[`a8de5f92` StashManager](https://github.com/telegramdesktop/tdesktop/blob/a8de5f928ba68197195e6e752293af39d4db8e6c/Telegram/SourceFiles/history/view/controls/history_view_compose_stash.cpp#L101-L252).
+Reused its history and topic selection, file and reply capture, and
+applicability check. AgentNet offers no direct send or single-slot swap.
+Restore copies to an empty draft. Only confirmed deletion removes a stash.
+
+| Control or state | Local response | Completion or recovery |
+| --- | --- | --- |
+| Composer Ctrl+S / Cmd+S, Stash current draft | Stashing status, draft still editable | Only committed, unchanged input clears. A failed copy or transaction keeps the draft. Repeats during the write do nothing. |
+| Empty shortcut, archive button, Close / Escape | Open the chat or topic list, or dismiss it | Newest first, text and filenames. Display storage errors. |
+| Restore | Restoring status, or disabled with Stash current draft first | Recheck live membership, keys, reply target and empty composer. Restore local Files and encoded text with reply context. |
+| Delete, Cancel, Confirm delete | Show or dismiss confirmation, then Deleting status | Remove metadata and files together. Failure keeps the row. |
+
+`TestComposerStashesRendered` uses isolated Chromium profiles, inert host
+routes and the Comic and Office builds. It checks keyboard and touch, no
+send or schedule, a process restart after removing the source file, actual
+restored bytes, mentions, quote, reply, active draft conflict, cancellation,
+deletion, blocked and aborted transactions, identity changes, read-only
+mode, DM, group, topic and agent thread separation.
+
+The storage key identifies the workspace, local owner and device, chat
+and topic. Recipient checks run separately on restore. A new linked device
+or unrelated helper leaves the list intact. A changed audience, missing
+reply or replaced agent blocks restoration while keeping the entry and its
+files available to the same owner for deletion. A missing DM recipient
+blocks opening the editor. On the failed chat screen, the same owner can
+still list or delete saved entries. One frozen member cannot
+prevent an ordinary group stash. A reply matches its stored ID first, then
+only an outgoing logical ID. The rendered check covers these changes and
+`TestComposerOwnGroupCurrentAttempt` checks both ID paths.
+
+Stashes stay in the web view's IndexedDB. The browser uses its site origin.
+Desktop reuses the home’s saved loopback port when available
+(`cmd/agentnet/app.go`, `appRunner.listen`). Android remembers and requires
+its port (`AgentNetApp.kt`, `mobile/core/app.go`). A different origin or
+browser profile cannot open the earlier store. Clearing site data removes it.
+The renderer test simulates Android host settings. A separate Android 16
+emulator check on `0538625e` used Comic in the app WebView and a synthetic
+person DM on a loopback relay. Two touch-created stashes survived process
+termination and removal of the source file. Both texts, the reply target
+and all 1,250,021 file bytes were recovered. The three existing outbox
+records were unchanged. This check did not cover a physical phone, other
+skins or the release responsiveness matrix.
+
+The offline device-history fixture rejected a stash on that build. Its
+plain thread names the local device as the original host. The corrected
+renderer checks the host and peer pins separately. The Chromium test
+restores the text and file with both pins intact and refuses a change
+to either. On Android 16 emulator `an14test` at `16e8ef34`, stashing
+cleared the composer and restoring returned the exact text with the
+two distinct pins unchanged. The 100 existing outbox rows stayed
+identical and SQLite integrity passed. Send was visible and was not
+pressed on the emulator. In the separate Chromium test, tapping Send
+after restore showed the read-only notice, kept the text and file and
+made no send request.
+
+The same test changes the persisted draft revision while IndexedDB is
+busy, without notifying the open window. Save keeps the committed stash
+and the newer draft. Restore refuses to overwrite the newer draft or
+an unseen clear. The revision check immediately precedes the write.
+The two localStorage operations are not an atomic transaction.

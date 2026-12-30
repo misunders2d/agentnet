@@ -79,11 +79,15 @@ class NativeHost(private val application: Application) {
     fun observe(observer: (HostState) -> Unit) { observers.add(observer); observer(state); open() }
     fun remove(observer: (HostState) -> Unit) { observers.remove(observer) }
     fun keepConnected() = options.getBoolean("keep-connected", false)
-    fun setKeepConnected(value: Boolean) { options.edit().putBoolean("keep-connected", value).apply() }
+    // Debug instrumentation also runs against the preview release. Keep the
+    // Kotlin internal getter independent of the build variant's module name.
+    @get:JvmName("getConnection")
+    internal val connection = ConnectionLifecycle(::keepConnected,
+        { options.edit().putBoolean("keep-connected", it).apply() }, ::background)
     // First consent uses the existing visible foreground service. A saved Stop
     // or settings choice always wins, including after upgrades and restarts.
     fun afterNotificationConsent(granted: Boolean, start: () -> Unit) {
-        startConnectionAfterConsent(options, granted, start)
+        startConnectionAfterConsent(options, granted) { connection.start(true, start) }
     }
     fun foreground(value: Boolean) { val resumed = value && !foreground; foreground = value; if (value) open(); reconcile(resumed) }
     // Timing only (core openmarks.go): how long ago is taken before the lane's queue.
@@ -145,7 +149,7 @@ class NativeHost(private val application: Application) {
         }
         catch (_: Exception) { /* The page's existing connection state reports transport failures. */ }
     }
-    private fun notificationAppPermitted(): Boolean {
+    fun notificationAppPermitted(): Boolean {
         if (Build.VERSION.SDK_INT >= 33 && application.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false
         val manager = application.getSystemService(NotificationManager::class.java)
         return manager.areNotificationsEnabled()

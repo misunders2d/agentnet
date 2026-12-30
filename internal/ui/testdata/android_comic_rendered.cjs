@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const { chromium } = require(process.env.AGENTNET_PLAYWRIGHT);
 const fs = require('node:fs');
+const { glyph, drag } = require('./touch_quote.cjs');
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.AGENTNET_CHROMIUM || '/usr/bin/chromium', headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
   try {
@@ -13,13 +14,18 @@ const fs = require('node:fs');
         window.androidAppCalls=[];window.androidOpenSteps=[];window.androidNotificationGranted=true;window.androidNotificationCalls=[];
         window.androidNotificationChannel={importance:3,sound:true,vibration:true};
         window.androidUpdateResult='';window.androidConnectionBadging=true;window.androidConnectionCalls=[];
+        window.androidConnectionStatus={service:"active",restricted:true,ignoring_optimizations:false,channel_enabled:false,app_notifications:false};
         let updateCalls=0;
         window.AgentNetAndroid = { postMessage(raw) {
           const request=JSON.parse(raw);
           if(request.type==='open:step')window.androidOpenSteps.push(request.step);
           if(request.type.startsWith('connection:')) {
             window.androidConnectionCalls.push(request.type);
-            queueMicrotask(()=>this.onmessage?.({data:JSON.stringify({id:request.id,ok:true,...(request.type==='connection:settings'?{opened:true}:{enabled:true,badging:window.androidConnectionBadging})})}));return;
+            if(request.type==='connection:set')window.androidConnectionStatus={enabled:request.enabled,service:request.enabled?'starting':'stopped',app_notifications:window.androidNotificationGranted};
+            const result=request.type==='connection:settings'?{opened:true}
+              :request.type==='connection:app-settings'?{opened:false}
+              :{enabled:true,badging:window.androidConnectionBadging,...window.androidConnectionStatus};
+            queueMicrotask(()=>this.onmessage?.({data:JSON.stringify({id:request.id,ok:true,...result})}));return;
           }
           if(request.type.startsWith('notifications:')) {
             window.androidNotificationCalls.push(request.type);
@@ -120,6 +126,27 @@ const fs = require('node:fs');
       assert.equal(attempts.length,2);assert.deepEqual(attempts[1],attempts[0],'retry must retain exact recipient, body and ID');
       await context.unroute('**/api/dm/send');
       await composer.waitFor();
+      // Route the wrapper's Back through the real host with both the hint
+      // and an active range. Only the next Back may leave this conversation.
+      const prose=page.locator('[data-quote-root]').filter({hasText:'Keep this exact mobile send'}).last();
+      const layer=page.locator('[data-inline-quote]');
+      await field.fill('Draft after retry');
+      for(const select of [false,true]){
+        await prose.scrollIntoViewIfNeeded();
+        const start=await glyph(prose,'Keep');
+        await page.touchscreen.tap(start.x,start.y);
+        await layer.waitFor({timeout:1100});
+        if(select){
+          await drag(page,start,await glyph(prose,'mobile'));
+          await layer.getByRole('button',{name:'Quote',exact:true}).waitFor({timeout:1100});
+        }
+        await back();
+        await layer.waitFor({state:'hidden',timeout:1100});
+        assert(await composer.isVisible());
+        assert.equal(await field.inputValue(),'Draft after retry');
+        assert.equal(await composer.getByRole('button',{name:'Cancel reply'}).count(),0);
+      }
+      await field.fill('');
       await back(); await page.locator('section[aria-label="Chats"]').waitFor();
 
       // The actual mobile tab navigation, without a replacement Kotlin menu.
@@ -175,9 +202,48 @@ const fs = require('node:fs');
       assert.equal(await page.evaluate(()=>window.androidConnectionCalls.filter(x=>x==='connection:settings').length),1);
       assert.equal(await page.evaluate(()=>window.androidNotificationCalls.filter(x=>x==='notifications:settings').length),0,'background recovery opens its own channel, not Chat activity');
       assert.equal(await page.evaluate(()=>window.androidConnectionCalls.filter(x=>x==='connection:set').length),0,'recovery never toggles the connection');
-      await page.evaluate(()=>{window.androidConnectionBadging=false;window.agentnetNativeVisibility(true);});
+      await page.getByText(/Android restricts background activity/).waitFor();
+      await page.getByText(/Background connection notifications are off/).waitFor();
+      await page.getByText(/App notifications are off/).waitFor();
+      await page.evaluate(()=>{
+        window.androidConnectionBadging=false;
+        window.androidConnectionStatus={restricted:false,ignoring_optimizations:false,channel_enabled:true,app_notifications:true};
+        window.agentnetNativeVisibility(true);
+      });
       await page.getByText(/Android allows the background connection to show a notification dot/).waitFor({state:'hidden'});
-      assert.equal(await page.getByRole('button',{name:'Background notification settings',exact:true}).count(),0,'fresh no-badge channel needs no repair action');
+      assert.equal(await page.getByRole('button',{name:'Background notification settings',exact:true}).count(),1,'even a fresh no-badge channel has a shortcut');
+      await page.getByText(/Android reports no background restriction/).waitFor();
+      await page.getByText(/Battery optimization is on/).waitFor();
+      assert.equal(await page.getByText(/Background connection notifications are off|App notifications are off/).count(),0);
+      await page.getByRole('button',{name:'Open Android app info',exact:true}).click();
+      await page.getByRole('alert').filter({hasText:'Settings → Apps → AgentNet'}).waitFor();
+      assert.equal(await page.evaluate(()=>window.androidConnectionCalls.filter(x=>x==='connection:app-settings').length),1);
+      await page.evaluate(()=>{window.androidConnectionStatus={ignoring_optimizations:true};window.agentnetNativeVisibility(true);});
+      await page.getByText(/Android background restriction status is unavailable/).waitFor();
+      await page.getByRole('alert').filter({hasText:'Settings → Apps → AgentNet'}).waitFor({state:'hidden'});
+      await page.getByText(/Service status is unavailable/).waitFor();
+      await page.getByText(/Background notification settings are unavailable/).waitFor();
+      await page.getByText(/Battery optimization is off/).waitFor();
+      assert.equal(await page.evaluate(()=>window.androidConnectionCalls.filter(x=>x==='connection:set').length),0);
+      const connection=page.getByRole('switch',{name:'Background connection',exact:true});
+      const changed=state=>page.evaluate(v=>{window.androidConnectionStatus=v;window.agentnetNativeConnectionChanged()},state);
+      await changed({service:'starting',channel_registered:false});
+      await page.getByText(/Starting the background service/).waitFor();
+      await page.getByText(/hasn’t created the Background connection category/).waitFor();
+      await changed({service:'failed',enabled:false});
+      await page.getByText(/Android couldn’t start the service/).waitFor();
+      assert.equal(await connection.getAttribute('aria-checked'),'false');
+      await changed({service:'active',channel_registered:true,channel_enabled:true,app_notifications:true});
+      await page.getByText(/Background service is running/).waitFor();
+      assert.equal(await connection.getAttribute('aria-checked'),'true');
+      await changed({service:'stopped'});
+      await page.getByText(/switch is on, but the service stopped/).waitFor();
+      await changed({enabled:false,service:'stopped'});
+      await page.getByText(/Background connection is off/).waitFor();
+      assert.equal(await connection.getAttribute('aria-checked'),'false');
+      assert.equal(await page.getByText(/couldn’t start the service/).count(),0);
+      assert.equal(await page.evaluate(()=>window.androidConnectionCalls.filter(x=>x==='connection:set').length),0);
+      await fits('Connection settings');
 
       await page.getByText(/Notifications are blocked in Android settings/).waitFor();
       const notificationToggle=page.getByRole('switch',{name:'Notifications',exact:true});
@@ -198,6 +264,13 @@ const fs = require('node:fs');
       await page.evaluate(()=>{window.androidNotificationChannel={importance:0,sound:false,vibration:false};window.agentnetNativeVisibility(true);});
       await page.getByText(/Chat activity notifications are blocked in Android settings/).waitFor();
       assert.equal(await notificationToggle.getAttribute('aria-checked'),'false');
+      await connection.click();
+      await page.getByText(/Starting the background service/).waitFor();
+      assert.equal(await page.evaluate(()=>window.androidConnectionCalls.filter(x=>x==='connection:set').length),1);
+      assert.equal(await notificationToggle.getAttribute('aria-checked'),'false','connection opt-in leaves blocked Chat activity alone');
+      await changed({enabled:false,service:'failed'});
+      await page.getByText(/Android couldn’t start the service/).waitFor();
+      assert.equal(await connection.getAttribute('aria-checked'),'false','late service failure rolls the saved switch back');
       await page.evaluate(()=>{window.androidNotificationChannel={importance:3,sound:true,vibration:true};window.agentnetNativeVisibility(true);});
       await page.getByText(/Chat activity notifications are blocked/).waitFor({state:'hidden'});
       assert.equal(await page.getByText(/Chat activity vibration is off/).count(),0);

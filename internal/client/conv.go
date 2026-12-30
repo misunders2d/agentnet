@@ -1850,14 +1850,13 @@ func (a *Agent) admitConv(ctx context.Context, env envelope.Envelope, in envelop
 		}
 	}
 	var also func(*sql.Tx) error
+	dismissal := false
 	if in.Sub == envelope.SubEvent { // a participation record, stored with its message or not at all
-		ev, err := checkParticipationEvent(in, sender.Fingerprint(), sender.SignKey)
+		ev, err := a.checkedDMEvent(in, sender.Fingerprint(), sender.SignKey)
 		if err != nil {
 			return hold(reasonInvalid, err.Error())
 		}
-		if err := a.scopeMatchesInvite(ev); err != nil {
-			return hold(reasonInvalid, err.Error())
-		}
+		dismissal = ev.Type == protocol.EventDismiss
 		raw := []byte(in.Body)
 		also = func(tx *sql.Tx) error { return insertParticipationEvent(tx, ev, raw) }
 	}
@@ -1954,8 +1953,8 @@ func (a *Agent) admitConv(ctx context.Context, env envelope.Envelope, in envelop
 		} else {
 			a.wakeWorker() // an event or message that may let one run or stop
 		}
-		if statusDue(state, in.Kind) != 0 {
-			a.wakeStatus() // its requester hears it waits here (stored with it)
+		if dismissal || statusDue(state, in.Kind) != 0 {
+			a.wakeStatus()
 		}
 		a.wakeAlerts()
 		if len(forward) > 0 {

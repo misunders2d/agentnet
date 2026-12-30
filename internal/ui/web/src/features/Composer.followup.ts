@@ -85,6 +85,12 @@ export function composerReplyFollowup(dm: T.DMThread | undefined, pid: string, t
   if (strict) throw Error("The selected request or its exact agent cannot be continued. Nothing was sent; your draft is kept.");
 }
 
+// A pending outgoing message may have been selected by its local id.
+// Never bind an incoming copy by that id or prefer it over an exact match.
+export function composerReply(dm: T.DMThread | null | undefined, id: string) {
+  return dm?.messages?.find(m => m.id === id) || dm?.messages?.find(m => m.dir === "out" && m.lid === id);
+}
+
 // A standard Reply continues only an exact request bound by stored ancestry.
 export function replyFollowupAgent(dm: T.DMThread | undefined, topic: string, ctx: Ctx, replyTo?: string): string | undefined {
   if (!dm || !replyTo) return;
@@ -95,6 +101,11 @@ export function replyFollowupAgent(dm: T.DMThread | undefined, topic: string, ct
   return composerReplyFollowup(dm, pid, topic, ctx, replyTo) ? pid : undefined;
 }
 
+// The original request still matters when the agent or attempt is gone.
+export function replyToOwnRequest(dm: T.DMThread | undefined, topic: string, replyTo?: string) {
+  return replyRequestRows(dm, topic, replyTo, false, true)?.some(m => m.dir === "out" && !m.verified_agent);
+}
+
 // A fresh tag addresses the verified author, not the recipient of an
 // agent-to-agent request. Merged invitations name the same exact executor.
 export function replyAgentAuthor(dm: T.DMThread | undefined, topic: string, replyTo?: string): string | undefined {
@@ -102,7 +113,7 @@ export function replyAgentAuthor(dm: T.DMThread | undefined, topic: string, repl
   if (!message?.verified_agent || message.deleted || message.excerpt_pid || (message.topic || "") !== topic) return;
   // Keep the existing continuation rules even if our original request has
   // since become unavailable. Its reply must not silently start new work.
-  if (replyRequestRows(dm, topic, replyTo, false, true)?.some(m => m.dir === "out" && !m.verified_agent)) return;
+  if (replyToOwnRequest(dm, topic, replyTo)) return;
   const author = message.agent_author_pid || message.pid;
   if (!author) return;
   return dm?.agents?.find(a => a.can_ask && scopeMatches(a, topic) &&

@@ -294,7 +294,7 @@ jobs:
         if: ${{ !inputs.test_run && (!inputs.test_packages || contains(inputs.test_packages, './...') || contains(inputs.test_packages, 'internal/ui')) }}
         shell: bash
         env:
-          AGENTNET_RENDERED_RUN: ${{ inputs.test_run || '^(TestAndroidSendPendingRendered|TestAttentionReplyPendingRendered|TestComposerMediaPickerRendered|TestEditAttachmentsRendered)$' }}
+          AGENTNET_RENDERED_RUN: ${{ inputs.test_run || '^(TestAndroidSendPendingRendered|TestAndroidComicRendered|TestComicDefaultAgentSetupRendered|TestDismissedApprovalRendered|TestComicNotificationLandingRendered|TestAttentionReplyPendingRendered|TestComposerMediaPickerRendered|TestComposerStashesRendered|TestReplyQuoteRendered|TestEditAttachmentsRendered)$' }}
           AGENTNET_RENDERED_COUNT: ${{ inputs.test_count || '1' }}
         run: |
           tooling="$RUNNER_TEMP/agentnet-interaction-regressions"
@@ -305,7 +305,7 @@ jobs:
         if: ${{ !inputs.test_run && (!inputs.test_packages || contains(inputs.test_packages, './...') || contains(inputs.test_packages, 'internal/ui')) }}
         shell: bash
         env:
-          AGENTNET_RENDERED_RUN: ${{ inputs.test_run || '^(TestAnimatedImageRendered|TestFileChipTextPreviewRendered|TestLocalChangesRendered|TestFileDropRendered|TestReplyAgentTagRendered|TestEmojiPickerLayoutRendered|TestComicOutboxRendered|TestOutboxWorkflowsRendered|TestReminderChangesRendered|TestPhoneFitRendered)$' }}
+          AGENTNET_RENDERED_RUN: ${{ inputs.test_run || '^(TestAnimatedImageRendered|TestFileChipTextPreviewRendered|TestLocalChangesRendered|TestEditMentionsRendered|TestFileDropRendered|TestReplyAgentTagRendered|TestEmojiPickerLayoutRendered|TestComicOutboxRendered|TestOutboxWorkflowsRendered|TestReminderChangesRendered|TestPhoneFitRendered)$' }}
           AGENTNET_RENDERED_COUNT: ${{ inputs.test_count || '1' }}
         run: |
           tooling="$RUNNER_TEMP/agentnet-interaction-regressions"
@@ -333,7 +333,7 @@ jobs:
         shell: bash
         env:
           AGENTNET_THEME_DESKTOP: webkit
-          AGENTNET_RENDERED_RUN: '^(TestThemeScreensRendered|TestMessageLayoutRendered)$'
+          AGENTNET_RENDERED_RUN: '^(TestThemeScreensRendered|TestMessageLayoutRendered|TestMessageControlsRendered)$'
         run: |
           tooling="$RUNNER_TEMP/agentnet-interaction-regressions"
           "$tooling/node_modules/.bin/playwright" install --with-deps webkit

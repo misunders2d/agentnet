@@ -1,10 +1,10 @@
 // Choosing a folder on this computer by browsing it, never by typing a path
-// (owner, MEL-534): the folder an agent works in. Read-only: it lists the
-// folders the server shows (GET /api/folders) and creates nothing. Used by
+// (owner, MEL-534): the folder an agent works in. Only Create folder writes.
+// Selecting a folder and saving the agent remain separate actions. Used by
 // AssistantSetup and by Settings → Your agent; Agents (the New agent sheet
 // and the Connect an agent wizard) can use FolderField the same way.
 import { IconArrowUp, IconChevronRight, IconDeviceDesktop, IconFolder, IconHome } from "@tabler/icons-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { errorText, type FoldersView } from "../api";
 import { useApp } from "../context";
 import { Button } from "../ui/Button";
@@ -52,8 +52,24 @@ export function FolderSheet({ open, onOpenChange, start, title, onPick }: {
   const [error, setError] = useState("");
   const [tries, setTries] = useState(0);
   const gen = useRef(0);
+  const [name, setName] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState("");
+  const pending = useRef(false);
+  const newFolder = useRef<HTMLButtonElement>(null);
+  const nameField = useRef<HTMLInputElement>(null);
+  const discarded = useRef(false);
+  useLayoutEffect(() => {
+    if (discarded.current) newFolder.current?.focus();
+    else if (createError) nameField.current?.focus();
+    discarded.current = false;
+  }, [name, createError]);
+  const resetCreate = () => {
+    pending.current = false; setCreating(false); setName(null); setCreateError("");
+  };
+  const discard = () => { discarded.current = true; resetCreate(); };
   // Each opening starts where the field is (or at home).
-  useEffect(() => { if (open) { setPath(start || undefined); setV(null); setLast(null); setError(""); } }, [open]);
+  useEffect(() => { if (open) { resetCreate(); setPath(start || undefined); setV(null); setLast(null); setError(""); } }, [open]);
   useEffect(() => {
     if (!open) return;
     const mine = ++gen.current;
@@ -65,17 +81,34 @@ export function FolderSheet({ open, onOpenChange, start, title, onPick }: {
   }, [open, path, tries]);
   // Opening another folder forgets the one shown, so "Use" never picks a folder no longer on screen.
   // No path: the server's own default folder (home).
-  const go = (p?: string) => { setV(null); setPath(p); };
+  const go = (p?: string) => { gen.current++; resetCreate(); setV(null); setPath(p); };
   const shown = error ? null : v;
   const dirs = shown ? folderEntries(shown) : [];
+  const create = async () => {
+    if (!shown?.can_create || !name?.trim() || pending.current || !store.isActive()) return;
+    const mine = gen.current;
+    pending.current = true; setCreating(true); setCreateError("");
+    try {
+      const child = await store.api.createFolder(shown.path, name);
+      if (mine === gen.current && store.isActive()) go(child.path);
+    } catch (e) {
+      if (mine !== gen.current || !store.isActive()) return;
+      pending.current = false; setCreating(false); setCreateError(errorText(e));
+    }
+  };
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Choose a folder" description={title}
+    <Sheet open={open} title="Choose a folder" description={title}
+      onOpenChange={(next, details) => {
+        if (details.reason === "escape-key" && name !== null && !pending.current) {
+          details.cancel(); discard();
+        } else onOpenChange(next);
+      }}
       footer={
         <div className="flex flex-col gap-2">
-          <Button variant="act" size="lg" disabled={!shown} onClick={() => shown && onPick(shown.path)}>
+          <Button variant="act" size="lg" disabled={!shown || name !== null} onClick={() => shown && onPick(shown.path)}>
             {shown ? "Use “" + folderName(shown.path) + "”" : "Use this folder"}
           </Button>
-          <Button variant="ghost" size="lg" onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button variant="ghost" size="lg" onClick={() => onOpenChange(false)}>{creating ? "Close picker" : "Cancel"}</Button>
         </div>
       }>
       {error ? (
@@ -97,7 +130,26 @@ export function FolderSheet({ open, onOpenChange, start, title, onPick }: {
             {(shown.roots || []).map((r) => (
               <Button key={r} size="sm" icon={<IconDeviceDesktop size={18} />} disabled={r === shown.path} onClick={() => go(r)}>{r}</Button>
             ))}
+            {shown.can_create && name === null && <Button ref={newFolder} size="sm" onClick={() => setName("")}>New folder</Button>}
           </div>
+          {shown.can_create && name !== null && (
+            <div className="space-y-2 rounded-2xl stroke bg-surface p-3">
+              <label className="block font-semibold">Folder name
+                <input ref={nameField} autoFocus autoComplete="off" value={name} disabled={creating}
+                  onChange={e => { setName(e.target.value); setCreateError(""); }}
+                  onKeyDown={e => {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); void create(); }
+                  }}
+                  className="mt-1 min-h-12 w-full rounded-xl stroke bg-surface px-3 text-[16px]" />
+              </label>
+              {createError && <p role="alert" className="text-danger">{createError}</p>}
+              {creating ? <p role="status" className="break-words">Creating “{name}”… Closing won’t stop creation.</p> :
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" variant="act" disabled={!name.trim()} onClick={create}>Create folder</Button>
+                  <Button size="sm" variant="ghost" onClick={discard}>Discard name</Button>
+                </div>}
+            </div>
+          )}
           {dirs.length ? (
             <ul aria-label={"Folders in " + folderName(shown.path)} className="divide-y divide-hairline overflow-hidden rounded-2xl stroke bg-surface">
               {dirs.map((d) => (

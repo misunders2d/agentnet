@@ -60,7 +60,21 @@ for(const group of [false,true]) {
   check(witness.memberships.some(e=>e.pid===parent.pid&&e.type==='accept')&&!witness.memberships.some(e=>e.pid===parent.pid&&e.type==='invite'),'inert witness carries only exact public parent closure');
   await a.groupHistoryWitness(chat,{...item,group_history:witness});
  }
+ const pending=await a.askAgent({pid:child.pid,topic,body:'Pending when guest leaves'});
+ // Project a cached host approval against the signed parent end, without
+ // changing which external hosts can transport controls.
+ const approvalPending=async()=>{
+  const read=await a.readView(conv);
+  read.inbox.push({conv,control:true,sub:wire.SubStatus,from:host.address,fp:host.fp,
+   ref:{id:pending.lid,fingerprint:a.fp},body:JSON.stringify({state:'awaiting',n:1,at:Math.floor(now/1000)})});
+  const rows=await a.convMessages(conv,read.inbox,read.outbox,read),row=rows.find(m=>m.lid===pending.lid);
+  const summary=(await a.chatTopicSummaries(conv,rows,read)).topics.find(t=>t.id===topic);
+  check(!!row&&!!summary,'pending request and its topic remain visible');
+  return summary.pending_ids?.includes(row.id);
+ };
+ check((await approvalPending()),'approval remains pending before parent end '+group);
  await a.changeHuman('end',{pid:parent.pid});await a.discloseHumanPass();await b.discloseHumanPass();await w.drain(host);await host.retryHeld();
+ check(!(await approvalPending()),'exact parent end closes pending child approval '+group);
  check((await host.agentConv(child.pid)).info.state==='dismissed','browser outside host learns parent end '+group);
  await refuses(()=>a.askAgent({pid:child.pid,topic,body:'After parent ended'}),/not active/);
 }

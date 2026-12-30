@@ -424,3 +424,130 @@ console.log('PASS C: all 8 negative browser membership proof cases fail closed')
  assert.equal(await archiveBrowser.store.get('pins',outsideOld.address),undefined,'removed outside device stays unpinned after archive import');
  console.log('PASS D: browser history-archive import admits group with revoked historical signers and progresses past group');
 }
+
+// MEL-963. Bob named Alice's desk and old phone. Alice's fresh browser
+// first sees the original invitation after the old key disappeared.
+{
+ const e=aliceBrowser, chat=await e.groupRecord(conv), pid=wire.newID(), author=memberAccept.author;
+ const invite=await wire.signEvent(bob.keys,{...memberInvite,pid,author,task_keys:[aliceDesk.fp,aliceOld.fp],
+  group:{...memberInvite.group,task_admissions:[aliceAdmHash,aliceAdmHash]}});
+ const accepted=await wire.signEvent(bob.keys,{...memberAccept,pid,prev:await wire.eventHash(invite)});
+ const evidence=async events=>Promise.all(events.map(async e=>({e,hash:await wire.eventHash(e)})));
+ const events=await evidence([invite,accepted]);
+ const m=await e.dmMembers(chat,events);
+ assert.equal(m.roomEvents.size,0);
+ assert.equal(e.resolveAgent(pid,events.slice(0,1),m).state,'invited');
+ const active=e.resolveAgent(pid,events,m);
+ assert.equal(active.state,'active');
+ assert.deepEqual(active.taskKeys,[aliceDesk.fp]);
+ const witness=inv=>e.groupHistoryWitness(chat,{pid,group_history:{root:groupRoot,state:groupState,memberships:[inv]}});
+ const past=await witness(invite);
+ const historical=await e.dmMembers(chat,events.slice(0,1),[],past);
+ assert.deepEqual(e.resolveAgent(pid,events.slice(0,1),historical).taskKeys,[aliceDesk.fp]);
+ assert(!historical.epochs.has(aliceOld.fp));
+ for(const [key,epoch] of [[aliceOld.fp,bobAdmHash],[outsideOld.fp,aliceAdmHash]]){
+  const wrong=await wire.signEvent(bob.keys,{...invite,task_keys:[key],group:{...invite.group,task_admissions:[epoch]}});
+  const records=await evidence([wrong]);
+  assert(!e.resolveAgent(pid,records,await e.dmMembers(chat,records)).invite);
+  await assert.rejects(witness(wrong),/epochs differ/);
+ }
+
+ // MEL-964. Read signed events from the group ledger, without a DM root.
+ // Model the asker's own copy and a synchronized copy of the same person's turn.
+ const end=await wire.signEvent(bob.keys,{conv,pid,type:'dismiss',author,prev:await wire.eventHash(accepted),ts:ts+9});
+ const topic=wire.newID(),requests=[],statuses=[];
+ for(const selected of ['',topic])for(const replica of [false,true]){
+  const id=wire.newID(),lid=wire.newID(),sender=replica?aliceDesk:e;
+  requests.push({id,lid,conv,pid,kind:'question',topic:selected,body:'Waiting for approval',at:ts*1000,state:'delivered',
+   target:{address:bob.address,fingerprint:bob.fp},...(replica?{from:sender.address,fp:sender.fp,own:true,replica:true}:{to:bob.address})});
+  statuses.push({id:wire.newID(),lid:wire.newID(),conv,control:true,sub:wire.SubStatus,from:bob.address,fp:bob.fp,
+   ref:{id:lid,fingerprint:sender.fp},body:JSON.stringify({state:'awaiting',n:1,at:ts})});
+ }
+ const install=async events=>e.store.write([{s:'kv',k:'room-memberships/'+conv,v:events.map(wire.eventJSON)}]);
+ const pending=async unavailable=>{
+  const read=await e.readView(conv);
+  assert(!read.convs.some(c=>c.id===conv));
+  read.inbox.push(...statuses);
+  if(unavailable)read.parts.set(conv,Promise.reject(Error('Group proof pending')));
+  const {main_topic,topics}=await e.chatTopicSummaries(conv,requests,read);
+  return [main_topic,topics.find(t=>t.id===topic)].map(t=>(t.pending_ids||[]).sort());
+ };
+ await install([invite,accepted]);
+ const before=['',topic].map(id=>requests.filter(r=>r.topic===id).map(r=>r.id).sort());
+ assert.deepEqual(await pending(),before);
+ await install([invite,accepted,end]);
+ assert.deepEqual(await pending(true),before);
+ assert.deepEqual(await pending(),[[],[]]);
+ // Incoming group copies have no local job. Only the exact unstarted
+ // approval settles, including on a linked viewer of another person's turn.
+ const observed=[];
+ for(const [state,attempt] of [['awaiting',0],['awaiting',1],['running',1],['failed',1],['answered',1]]){
+  const id=wire.newID(),lid=wire.newID();
+  const row={...requests[0],id,lid,from:bob.address,fp:bob.fp,replica:true,state:''};
+  const status={...statuses[0],id:wire.newID(),lid:wire.newID(),ref:{id:lid,fingerprint:bob.fp},body:JSON.stringify({state,attempt,n:1,at:ts})};
+  await e.store.write([row,status].map(v=>({s:'inbox',k:v.id,v})));
+  observed.push([id,attempt?state:'not_run']);
+ }
+ const thread=await e.groupThread(conv);
+ for(const [id,expected] of observed){
+  const row=thread.messages.find(r=>r.id===id);
+  assert.equal(row?.dir,'in');
+  assert.equal(row.exec?.state,expected);
+  if(expected==='not_run')assert.equal(row.exec.detail,'not run: the agent left the chat');
+ }
+ console.log('PASS E: retired task device, exact signed admissions, Main and topic approvals');
+}
+
+// Recovery preserves Bob's original signed slot. Verified aliases can prove
+// retired devices, but neither an email match alone nor a different epoch can.
+{
+ const e=aliceBrowser, chat=await e.groupRecord(conv), old=await e.store.get('persons',bob.me.person);
+ const fresh=await newPerson('bob/recovered'), phone=await linkSibling(fresh,'bob/phone');
+ await removeAndRevoke(fresh,phone);
+ const email='bob@example.com';
+ await e.store.write([
+  {s:'persons',k:old.person,v:{...old,email}},
+  {s:'persons',k:fresh.me.person,v:{...fresh.me,email,state:'pinned'}},
+  {s:'kv',k:'revoked-device/'+bob.address,v:{address:bob.address,fingerprint:bob.fp}},
+ ]);
+ const author={person:e.me.person,roster:e.me.hash,address:e.address,fingerprint:e.fp,group_admission:aliceAdmHash};
+ const sign=(fp,epoch)=>wire.signEvent(e.keys,{...memberInvite,pid:wire.newID(),author,host:{person:e.me.person,address:e.address,fingerprint:e.fp},
+  task_keys:[e.fp,fp],group:{...memberInvite.group,host_admission:aliceAdmHash,task_admissions:[aliceAdmHash,epoch]}});
+ const check=async (invite,valid,active=false)=>{
+  const {pid}=invite,events=[{e:invite,hash:await wire.eventHash(invite)}],m=await e.dmMembers(chat,events);
+  const p=e.resolveAgent(pid,events,m);
+  const witness=()=>e.groupHistoryWitness(chat,{pid,group_history:{...basePacket,memberships:[invite]}});
+  assert.equal(p.state==='invited',valid);
+  if(!valid){
+   await assert.rejects(witness,/Historical invite epochs differ/);
+   return;
+  }
+  const expected=active?invite.task_keys:[e.fp];
+  assert.deepEqual(p.taskKeys,expected);
+  assert.equal(m.epochs.has(invite.task_keys[1]),active);
+  const past=await e.dmMembers(chat,events,[],await witness());
+  assert.deepEqual(e.resolveAgent(pid,events,past).taskKeys,expected);
+ };
+ await check(await sign(phone.fp,bobAdmHash),false);
+ await e.store.write([{s:'kv',k:'continuity-head/'+old.person,v:{person:old.person,hash:old.hash}}]);
+ assert.equal((await e.logicalPersons()).get(old.person),fresh.me.person);
+ await check(await sign(bob.fp,bobAdmHash),true);
+ await check(await sign(phone.fp,bobAdmHash),true);
+ await check(await sign(phone.fp,aliceAdmHash),false);
+ const invite=await sign(fresh.fp,bobAdmHash),wrong=await sign(fresh.fp,aliceAdmHash);
+ await check(invite,true,true);
+ await check(wrong,false);
+ const latest=await newPerson('bob/latest');
+ await e.store.write([
+  {s:'persons',k:latest.me.person,v:{...latest.me,email,state:'pinned'}},
+  {s:'kv',k:'revoked-device/'+fresh.address,v:{address:fresh.address,fingerprint:fresh.fp}},
+  {s:'kv',k:'continuity-head/'+fresh.me.person,v:{person:fresh.me.person,hash:fresh.me.hash}},
+ ]);
+ const aliases=await e.logicalPersons();
+ assert.equal(aliases.get(old.person),latest.me.person);
+ assert.equal(aliases.get(fresh.me.person),latest.me.person);
+ await check(invite,true);
+ await check(wrong,false);
+ await check(await sign(phone.fp,bobAdmHash),true);
+ console.log('PASS F: retired task keys after verified recovery');
+}

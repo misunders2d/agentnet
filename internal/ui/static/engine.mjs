@@ -1011,6 +1011,16 @@ const topicUndelivered = new Set(["failed", "expired", "quarantined", "not_deliv
 const replyCloses = (r) => (r.kind === "answer" || r.kind === "result") && r.status !== "needs_human";
 const topicExecutionClosed = new Set(["done", "answered", "failed", "timeout", "cancelled", "stopped", "declined", "resolved", "not_run", "proposal", "unavailable"]);
 const topicRequest = (k) => k === "question" || k === "task";
+// Only a verified dismissal of this exact participation ends a pending
+// approval. Keep the signed host status intact, including any later result.
+function settleAgentApproval(m, exec, p) {
+  if (exec?.state === "awaiting" && !exec.attempt && !m.excerpt_pid && p?.state === "dismissed" &&
+      (p.dismissal || p.parentDismissed) && p.dismissalConv === m.conv && p.pid === m.pid && p.host?.address === m.target.address &&
+      p.host.fingerprint === m.target.fingerprint && (p.agent_id || "") === (m.target.agent_id || "")) {
+    exec.state = "not_run";
+    exec.detail = "not run: the agent left the chat";
+  }
+}
 // topicOpen: one message keeps its topic pending (client topicOpen).
 const topicOpen = (r, replied) => !r.deleted && (r.notice ? r.state === "needs_human"
   : r.in || r.localJob ? !r.selected && (topicOpenIn.has(r.state) || r.state === "interrupted" && topicRequest(r.kind)) // interrupted: waits for the person (client reviewStates)
@@ -4656,6 +4666,7 @@ export class Engine {
         await put(this.store, "pins", d.address, { ...pin, pending: { json: d.json, fingerprint: d.fingerprint } });
       }
     }
+    if (this.connected) this.syncNotify().catch(() => {});
   }
 
   // The person whose current devices include address (with fingerprint fp, if given).
@@ -5040,6 +5051,7 @@ export class Engine {
     if (p.state === "self") return p;
     const f = { ...p, state: "conflict" };
     await put(this.store, "persons", p.person, f);
+    if (this.connected) this.syncNotify().catch(() => {});
     this.changed();
     return f;
   }
@@ -6691,6 +6703,17 @@ export class Engine {
       const exec=!m.excerpt_pid&&topicRequest(m.kind)&&m.target&&fp?this.execOn(controls.filter(c=>c.ref?.id===m.lid&&c.ref.fingerprint===fp&&c.from===m.target.address),m.target.address,false):undefined;
       return {...m,...(m.to?{from:this.address}:{}),exec,deleted:this.retractedInView(m,read)};
     });
+    if (msgs.some(m => m.pid && m.exec?.state === "awaiting" && !m.exec.attempt)) {
+      const dm = read.convs.find(c => c.id === conv);
+      // Groups have a separate directory. A frozen view can lack current
+      // group proof. In that case keep the last known status unchanged.
+      const c = dm || await this.groupRecord(conv).catch(() => null);
+      if (c) {
+        const resolved = this.participationsOf(c, read);
+        const parts = new Map((await (dm ? resolved : resolved.catch(() => []))).map(p => [p.pid, p]));
+        for (const m of msgs) settleAgentApproval(m, m.exec, parts.get(m.pid));
+      }
+    }
     assigned ||= chatTopicAssignments(msgs);
     const ids=[...new Set(assigned.values())].filter(id=>wire.validID(id)),scope=await mainTopicScope(conv);
     const selected=await this.store.getMany("kv",[...ids.map(id=>"topic/"+conv+"/"+id),"topic/"+scope+"/"+MAIN_TOPIC_KEY,...ids.map(id=>this.sharedTopicTitleKey(conv,id))]);
@@ -7001,6 +7024,7 @@ export class Engine {
       const {here,out,event,fp,targetPerson,named,view,attachments}=basis(m),ev=m.sub==="event"?this.eventFields(m.body,members,humanHosts):null;
       view.can=view.deleted||event||m.excerpt_pid||frozen||role!=="member"?[]:["react",...(targetPerson===this.me.person?["edit","delete"]:[])];
       const exec=m.target&&["question","task"].includes(m.kind)?this.execOn(named.filter(x=>x.sub===wire.SubStatus&&x.from===m.target.address),m.target.address,answered.has((m.pid||"")+"/lid/"+m.lid)||answered.has((m.pid||"")+"/id/"+m.id)):null;
+      settleAgentApproval(m, exec, parts.get(m.pid));
       return {id:m.id,lid:m.lid,dir:out?"out":"in",from:here?this.address:m.from,kind:m.kind,status:m.status||"",actions:m.status===wire.StatusProposal?await this.proposalActions(m):[],proposal:m.kind==="task"?await this.proposalProvenance(m,read):undefined,body:event?"":m.body,event,...(ev&&ev.type?{event_type:ev.type,event_by:ev.by}:{}),pid:m.pid||"",...(m.human?.author_pid?{agent_author_pid:m.human.author_pid}:{}),...(m.target?{target:m.target,to:m.target.address}:{}),...(m.agent_id?{agent_id:m.agent_id}:{}),...(m.excerpt_pid?{excerpt_pid:m.excerpt_pid}:{}),reply_to:shownReply(m.reply_to),quote:shownReply(m.quote),sent_at:sentAt(m),delivery:m.delivery||"",at:iso(m.at),send_group:m.send_group_conflict?"":m.send_group||"",send_group_author:here?this.fp:m.fp||m.claimed_key||"",origin:m.origin||"",verified_agent:verifiedAgent(m,parts.get(m.human&&wire.agentAuthor(m.human)?m.human.author_pid:m.pid),here?this.address:m.from,fp),job_detail:this.needsYouText(m,privateReports),state:m.state||"",...this.cancellationView(m),state_text:event?"":here?this.outStateText(m,m.state==="not_delivered"&&m.lagging?words(m.lagging):"the group"):"",detail:m.detail||"",...this.attentionFields(m,read,out),replica:!!m.replica,synced_from:m.history?m.synced_from:"",claimed_key:m.claimed_key||"",via:m.own&&!m.history?m.from:"",copies:here?this.shownCopies(m.copies,read.persons):undefined,group_ref:groupRefs&&!frozen&&role==="member"&&m.kind==="message"&&!m.sub&&!m.pid&&!m.excerpt_pid?{lid:m.lid,author:m.claimed_key||m.fp||this.fp,hash:await wire.groupHistoryContentHash(conv,m)}:undefined,...view,...(exec?{exec,stop:await this.stopOf(m,fp,exec),...(this.continuationOf(m,fp,exec)?{continuation:await this.handledOf(this.continuationOf(m,fp,exec)),actions:["continue"]}:{})}:{}),attachments:attachments.length?await this.formatAttachments(attachments,here,true):[] };
     }))};
   }
@@ -7452,6 +7476,7 @@ export class Engine {
       copies.push(await this.groupCarrierCopy(packet.root,wire.SubGroupContext,{v:1,seq:packet.state.seq,hash:await wire.groupStateHash(packet.state)},wire.groupContextJSON(update),target.device,{pid:target.pid},true));
     }
     await this.store.write([{s:"kv",k:"group/"+conv,v:next},...copies.map(v=>({s:"outbox",k:v.id,v}))],checks);this.changed();
+    if (this.connected) this.syncNotify().catch(() => {});
     if(this.connected)for(const rec of copies)await this.post(rec);
     return {queued:true};
   }
@@ -7778,7 +7803,7 @@ export class Engine {
     for(const resourceTurn of resourceTurns)ops.push(...await this.sharedTopicTitleOps(resourceTurn,this.fp,finalChecks));
     if(invitation) {const k="group-invitation/out/"+invitation,row=await this.groupRead(finalChecks,"kv",k);if(!row || row.status!=="accepted") throw Error("Exact accepted invitation missing.");const {last_error,...done}=row;void last_error;ops.push({s:"kv",k,v:{...done,status:"published"}});}
     await this.store.write(ops,finalChecks);this.changed();this.syncInvitations().catch(()=>{});
-    if (this.connected) this.notifyState().then(st => st.enabled ? this.syncNotify() : undefined).catch(() => {});
+    if (this.connected) this.syncNotify().catch(() => {});
     for(const rec of copies) if(rec.state==="queued") await this.post(rec);
     return packet;
   }
@@ -8305,7 +8330,7 @@ export class Engine {
     h=await this.groupHistoryScope(c,h,checks);
     const p=h.group_history,g=await this.groupRead(checks,"kv","group/"+c.id);
     if(!p||!h.pid||wire.rootJSON(p.root)!==c.root||p.proof?.length||!p.memberships?.length||p.memberships.length>8*(wire.MaxHumanAudience+1))throw new Hold("invalid","Malformed historical group witness.");
-    this.historyTaskEpochs?.delete(p);
+    this.historyTaskKeys?.delete(p);
     wire.parseGroupContext(wire.groupContextJSON(p));
     const records=(g?.records||[]).map(wire.parseGroupCommit),authority=records[p.state.seq];
     if(!authority)throw new Hold("proof_pending","Original historical authority is missing.");
@@ -8318,7 +8343,7 @@ export class Engine {
     const resolve=(person,hash)=>rosters.get(hash)?.person===person?rosters.get(hash):null;
     for(const w of p.withdrawals||[])await wire.verifyGroupWithdrawal(w,p.state,resolve);
     await wire.verifyGroupCurrent(p.state,p.root,authority,resolve,seq=>records[seq],p.withdrawals||[]);
-    const pids=new Set([h.pid,...(h.human?.audience||[]).map(s=>s.pid)]),taskEpochs=new Map();let bound=false;
+    const pids=new Set([h.pid,...(h.human?.audience||[]).map(s=>s.pid)]),retired=new Set();let bound=false;
     for(const e of p.memberships)if(pids.has(e.pid)&&e.parent){for(const a of p.memberships)if(a.type==="accept"&&await wire.eventHash(a)===e.parent)pids.add(a.pid);}
     for(const e of p.memberships){
       if(e.conv!==c.id||!pids.has(e.pid)||e.type==="share")throw new Hold("invalid","Historical witness is outside the captured participation.");
@@ -8329,24 +8354,18 @@ export class Engine {
       await wire.verifyEvent(e,(await this.pubOf(pin)).sign_key);
       if(["invite","scope"].includes(e.type)&&!e.parent){
         const member=wire.groupMember(p.state,e.author.person);if(!member||await wire.groupAdmissionHash(member.admission)!==e.author.group_admission)throw new Hold("invalid","Historical inviter admission differs.");
-        // A removed unused task device can still be named by this exact
-        // signed roster. It gains no current device, author or host rights.
-        for(const [i,fp] of (e.task_keys||[]).entries())if(!person.devices.some(d=>d.fingerprint===fp)&&step.devices.some(d=>d.endsWith("|"+fp))&&e.group?.task_admissions?.[i]===e.author.group_admission){
-          if(taskEpochs.has(fp)&&taskEpochs.get(fp)!==e.author.group_admission)throw new Hold("invalid","Historical task admission conflicts.");
-          taskEpochs.set(fp,e.author.group_admission);
-        }
       }
       if(e.pid===h.pid&&["invite","scope"].includes(e.type)&&e.group?.seq===p.state.seq&&e.group.hash===await wire.groupStateHash(p.state))bound=true;
     }
-    const evidence=await Promise.all(p.memberships.map(async e=>({e,hash:await wire.eventHash(e)}))),members=await this.dmMembers(c,evidence,checks,p,taskEpochs),taskEpoch=fp=>members.epochs.get(fp)||taskEpochs.get(fp);
-    for(const {e} of evidence)if(["invite","scope"].includes(e.type)){
+    const evidence=await Promise.all(p.memberships.map(async e=>({e,hash:await wire.eventHash(e)}))),members=await this.dmMembers(c,evidence,checks,p,retired);
+    for(const {e,hash} of evidence)if(["invite","scope"].includes(e.type)){
       const scope=e.group,record=scope&&records[scope.seq],host=members.get(e.host?.person),author=wire.groupMember(p.state,e.author.person);
       const derived=e.parent&&this.guestAuthor(e,members);
-      if(!scope||!record||record.hash!==scope.hash||scope.seq>p.state.seq||!derived&&members.epochs.get(e.author.fingerprint)!==e.author.group_admission||(scope.host_role==="member"?!host||members.epochs.get(e.host.fingerprint)!==scope.host_admission:scope.host_role!=="visitor"||host||scope.host_admission)|| (e.task_keys||[]).length!==(scope.task_admissions||[]).length||(e.task_keys||[]).some((fp,i)=>!taskEpoch(fp)||taskEpoch(fp)!==scope.task_admissions[i])||!derived&&scope.host_role==="visitor"&&e.role!=="human"&&(!author?.admin||!record.admins.includes(e.author.person)))throw new Hold("invalid","Historical invite epochs differ from signed original state.");
+      if(!scope||!record||record.hash!==scope.hash||scope.seq>p.state.seq||!derived&&members.epochs.get(e.author.fingerprint)!==e.author.group_admission||(scope.host_role==="member"?!host||members.epochs.get(e.host.fingerprint)!==scope.host_admission:scope.host_role!=="visitor"||host||scope.host_admission)|| (e.task_keys||[]).length!==(scope.task_admissions||[]).length||(e.task_keys||[]).some((fp,i)=>!retired.has(hash+"/"+fp) && (!members.epochs.has(fp) || members.epochs.get(fp)!==scope.task_admissions[i]))||!derived&&scope.host_role==="visitor"&&e.role!=="human"&&(!author?.admin||!record.admins.includes(e.author.person)))throw new Hold("invalid","Historical invite epochs differ from signed original state.");
     }
     if(!bound)throw new Hold("invalid","Historical state is not bound to this participation.");
     // Only this verified in-memory packet can supply task-only fallback.
-    (this.historyTaskEpochs ||= new WeakMap()).set(p,taskEpochs);
+    (this.historyTaskKeys ||= new WeakMap()).set(p,retired);
     return p;
   }
 
@@ -9188,7 +9207,7 @@ export class Engine {
       if (ops.some(o => o.s === "inbox" && o.v?.conv && !o.v.control && !o.v.sub && ["question", "task"].includes(o.v.kind))) { this.retryHeld().catch(() => {}); this.retryPendingReceives().catch(() => {}); }
       if (ops.groupCarrier) this.recoverGroupIntents().catch(() => {});
       if (this.connected && ops.some(o => o.s === "convs" || o.s === "kv" && o.k.startsWith("group/") && o.v?.context || o.s === "inbox" && o.v?.sub === "event")) {
-        this.notifyState().then(st => st.enabled ? this.syncNotify() : undefined).catch(() => {});
+        this.syncNotify().catch(() => {});
       }
       this.reminderWake();if(ops.reminderSync||ops.some(o=>o.s==="kv"&&o.k.startsWith("reminder-mark/")))this.syncReminders().catch(()=>{});if(ops.blockSync)this.syncBlocks().catch(()=>{});
       if(ops.topicSync)this.syncTopicTitles().catch(()=>{});
@@ -13228,6 +13247,7 @@ export class Engine {
     const execView = async (m, here) => {
       if (!m.target || (m.kind !== "question" && m.kind !== "task")) return {};
       const e = this.execOn(this.controlsNaming(read, familyIDs, here ? this.fp : m.fp, m.lid).filter((x) => x.sub === wire.SubStatus && x.from === m.target.address), m.target.address, answered.has(m.id));
+      settleAgentApproval(m, e, parts.get(m.pid));
       const continuation=await this.handledOf(this.continuationOf(m,here?this.fp:m.fp,e));
       return e ? { exec: e, stop:await this.stopOf(m,here?this.fp:m.fp,e), ...(continuation?{continuation,actions:["continue"]}:{}) } : {};
     };
@@ -14650,20 +14670,26 @@ export class Engine {
     return out;
   }
 
-  async dmMembers(c, events = null, checks = [], currentPacket=null, historyTaskEpochs=null, view=null) {
+  async dmMembers(c, events = null, checks = [], currentPacket=null, historyTaskKeys=null, view=null) {
     const group = c.kind === "group" || JSON.parse(c.root).kind === "group";
     const packet = group ? currentPacket || await this.groupCurrentState(c.id, checks) : null;
     const root = group ? packet.root : wire.parseRoot(c.root);
     const out = new Map();
-    if (group) { out.group=packet;out.epochs=new Map();out.groupInvites=new Set();out.roomEvents=new Set();out.roomAuthors=new Map();out.historyTaskEpochs=historyTaskEpochs||this.historyTaskEpochs?.get(currentPacket); }
+    if (group) { out.group=packet;out.epochs=new Map();out.groupInvites=new Set();out.roomEvents=new Set();out.roomAuthors=new Map();out.retiredTaskKeys=historyTaskKeys||this.historyTaskKeys?.get(currentPacket)||new Set(); }
     const aliases=group?await this.logicalPersons():null;
-    for (const member of group ? await this.logicalGroupMembers(packet) : root.members) {
+    const admissions = group ? new Map() : null;
+    for (const member of group ? await this.logicalGroupMembers(packet,aliases) : root.members) {
       let p = group ? await this.groupRead(checks, member.person === this.me?.person ? "kv" : "persons", member.person === this.me?.person ? "person" : member.person) : member.person === this.me?.person ? this.me : await this.store.get("persons", member.person);
-      if (p && p.state !== "conflict" && p.hashes.includes(group ? member.roster : wire.rootMember(root, p.person))) {
+      if (p && p.state !== "conflict" && p.hashes?.includes(group ? member.roster : wire.rootMember(root, p.person))) {
+        const original = p;
         if(group){const id=aliases.get(p.person)||p.person;if(id!==p.person)p=await this.groupRead(checks,id===this.me?.person?"kv":"persons",id===this.me?.person?"person":id);}
         if(!p||!["pinned","self"].includes(p.state))continue;
         out.set(p.person,p);
-        if (group) { const epoch=await wire.groupAdmissionHash(member.admission);for(const d of p.devices)out.epochs.set(d.fingerprint,epoch); }
+        if (group) {
+          const epoch = await wire.groupAdmissionHash(member.admission);
+          admissions.set(epoch, {current:p, original});
+          for (const d of p.devices) out.epochs.set(d.fingerprint, epoch);
+        }
       }
     }
     events ||= await this.convEvents(c.id, checks, undefined, view);
@@ -14674,6 +14700,42 @@ export class Engine {
       if (!h || out.has(h.person)) continue;
       const p = group ? await this.groupRead(checks, h.person === this.me?.person ? "kv" : "persons", h.person === this.me?.person ? "person" : h.person) : h.person === this.me?.person ? this.me : await this.store.get("persons", h.person);
       if (p && ["self", "pinned"].includes(p.state) && p.devices.some((d) => d.address === h.address && d.fingerprint === h.fingerprint)) out.hosts.set(h.person, p);
+    }
+    // Original task-only evidence belongs to this invite. A pinned
+    // historical device never becomes a current member or gets a grant.
+    // A supplied historical packet must pass groupHistoryWitness first.
+    if (group && (historyTaskKeys || !currentPacket?.memberships?.length)) {
+      for (const {e,hash} of events) {
+        if (e.type !== "invite" || !e.task_keys?.length) continue;
+        const step = out.get(e.author.person)?.steps?.find(s => s.hash === e.author.roster);
+        if (!step) continue;
+        for (const [i,fp] of e.task_keys.entries()) {
+          if (out.epochs.has(fp)) continue;
+          const owner = admissions.get(e.group?.task_admissions?.[i]);
+          if (!owner) continue;
+          let listed;
+          if (owner.current.person === e.author.person) {
+            listed = step.devices.some(d => d.endsWith("|" + fp));
+          } else {
+            const knows = p => p.known?.some(d => d.fingerprint === fp);
+            listed = knows(owner.current) || knows(owner.original);
+            // An intervening recovery can also explain this admission's
+            // retired keys. Never add those identities to out or its epochs.
+            if (!listed && owner.original.person !== owner.current.person) {
+              if (!owner.intermediate) {
+                owner.intermediate = [];
+                for (const [id, successor] of aliases) {
+                  if (successor !== owner.current.person || id === successor || id === owner.original.person) continue;
+                  const prior = await this.groupRead(checks, "persons", id);
+                  if (prior?.person === id && prior.state === "pinned") owner.intermediate.push(prior);
+                }
+              }
+              listed = owner.intermediate.some(knows);
+            }
+          }
+          if (listed) out.retiredTaskKeys.add(hash + "/" + fp);
+        }
+      }
     }
     if(group) for(const {e,hash} of events) {
       const kept=await this.groupRead(checks,"kv","room-event/"+c.id+"/"+hash);
@@ -14718,7 +14780,10 @@ export class Engine {
         if(e.type!=="invite"&&e.type!=="scope"&&e.type!=="share" || !scope || !record || record.hash!==scope.hash || scope.seq>packet.state.seq || !derived && !out.roomEvents.has(hash) && (!author || out.epochs.get(e.author.fingerprint)!==e.author.group_admission))continue; // a room scope carries its invite's binding
         const host=out.get(e.host.person), isMember=!!host;
         if(scope.host_role==="member" ? !isMember || out.epochs.get(e.host.fingerprint)!==scope.host_admission : scope.host_role!=="visitor" || isMember || scope.host_admission)continue;
-        if(!out.roomEvents.has(hash) && (e.task_keys || []).some((fp,i)=>{const epoch=out.epochs.get(fp)||out.historyTaskEpochs?.get(fp);return !epoch||epoch!==scope.task_admissions?.[i];}))continue;
+        if (!out.roomEvents.has(hash) && (e.task_keys || []).some((fp,i) => {
+          const epoch = out.epochs.get(fp);
+          return epoch ? epoch !== scope.task_admissions?.[i] : !out.retiredTaskKeys?.has(hash + "/" + fp);
+        })) continue;
         if(!derived && scope.host_role==="visitor" && e.role!=="human" && ["invite","scope"].includes(e.type) && (!wire.groupMember(packet.state,e.author.person)?.admin || !record.admins.includes(e.author.person)))continue;
         out.groupInvites.add(hash);
       }
@@ -14874,12 +14939,16 @@ export class Engine {
     const at = (p, address, fp) => (p && p.devices.some((d) => d.address === address && d.fingerprint === fp) ? { ...p, address, fingerprint: fp } : null);
     const author = (a) => { const p = m.get(a.person); return p && p.hashes.includes(a.roster) && (m.group ? m.epochs.get(a.fingerprint)===a.group_admission : !a.group_admission) ? at(p, a.address, a.fingerprint) : null; };
     const host = (h) => (h ? at(m.get(h.person) || m.hosts?.get(h.person), h.address, h.fingerprint) : null);
-    const memberKey = (fp) => [...m.values()].some((p) => p.devices.some((d) => d.fingerprint === fp)) || !!m.historyTaskEpochs?.has(fp);
-    // A DM invite's task key that is no member's now but a device of the
-    // very roster step its author signed it under: an own device removed
-    // since (participation.go loadDepartedTaskKeys). The invite still
-    // counts; that key asks nothing. Any other unknown key holds it.
-    const departed = (x, fp) => !m.group && !memberKey(fp) && !!m.get(x.e.author.person)?.steps?.find((s) => s.hash === x.e.author.roster)?.devices.some((d) => d.endsWith("|" + fp));
+    const memberKey = (fp) => [...m.values()].some((p) => p.devices.some((d) => d.fingerprint === fp));
+    // Match loadDepartedTaskKeys: the inviter's exact step, or a
+    // verified former device of the other pinned DM member. Never a grant.
+    const departed = (x, fp) => {
+      if (memberKey(fp)) return false;
+      if (m.group) return m.retiredTaskKeys?.has(x.hash + "/" + fp);
+      const step = m.get(x.e.author.person)?.steps?.find(s => s.hash === x.e.author.roster);
+      return !!step && (step.devices.some(d => d.endsWith("|" + fp)) ||
+        [...m.values()].some(p => p.person !== x.e.author.person && p.known?.some(d => d.fingerprint === fp)));
+    };
     const priorAuthor=x=>m.roomEvents?.has(x.hash)?at(m.roomAuthors?.get(x.e.author.person),x.e.author.address,x.e.author.fingerprint):null;
     const eventAuthor=e=>e.parent?this.guestAuthor(e,m):author(e.author);
     const invites = new Map(), decisions = [], dismisses = [], scopes = [], shares = [];
@@ -14915,7 +14984,7 @@ export class Engine {
     if (invites.size === 1) {
       [[info.invite, inv]] = [...invites];
       if (!info.scope) for (const s of scopes) if (wire.projectsHash(s.e, inv.e, info.invite) && (!info.scope || s.hash < info.scope)) info.scope = s.hash;
-      Object.assign(info, { parent:inv.e.parent||"", role: inv.e.role || "", ...(inv.e.topic!=null?{topic:inv.e.topic}:{}), host: host(inv.e.host), inviter: eventAuthor(inv.e)||priorAuthor(inv), grant: [...(inv.e.grant || [])], snapshots:[...(inv.e.snapshots||[])], taskKeys: inv.e.host.person !== inv.e.author.person ? [] /* only the agent's own person says who may use it */ : m.group && m.roomEvents?.has(inv.hash) ? (inv.e.task_keys||[]).filter((fp,i)=>m.epochs.get(fp)===inv.e.group.task_admissions?.[i]) : (inv.e.task_keys || []).filter((fp) => !departed(inv, fp)), audience: inv.e.audience || "", until: inv.e.until || 0,
+      Object.assign(info, { parent:inv.e.parent||"", role: inv.e.role || "", ...(inv.e.topic!=null?{topic:inv.e.topic}:{}), host: host(inv.e.host), inviter: eventAuthor(inv.e)||priorAuthor(inv), grant: [...(inv.e.grant || [])], snapshots:[...(inv.e.snapshots||[])], taskKeys: inv.e.host.person !== inv.e.author.person ? [] /* only the agent's own person says who may use it */ : m.group ? (inv.e.task_keys||[]).filter((fp,i)=>m.epochs.get(fp)===inv.e.group.task_admissions?.[i]) : (inv.e.task_keys || []).filter((fp) => !departed(inv, fp)), audience: inv.e.audience || "", until: inv.e.until || 0,
         external: m.group ? inv.e.group.host_role === "visitor" : !m.has(inv.e.host.person),
         ...(m.group ? {group:inv.e.group} : {}),
         ...(inv.e.host.agent_id ? { agent_id: inv.e.host.agent_id } : {}), note: inv.e.note, invited: inv.e.ts, state: "invited",
@@ -14948,12 +15017,19 @@ export class Engine {
       if (!author(x.e.author) && !priorAuthor(x) && !((info.role === "human" || info.member && info.external) && x.e.author.person === h.person && x.e.author.address === h.address && x.e.author.fingerprint === h.fingerprint)) { info.held++; continue; }
       if(m.group && info.member && info.external && !priorAuthor(x) && ![info.host.person,info.inviter.person].includes(x.e.author.person) && !wire.groupMember(m.group.state,x.e.author.person)?.admin) {info.held++;continue;}
       if (!known.has(x.e.prev)) { info.held++; continue; }
-      if (info.state !== "dismissed" || x.hash < info.dismissal) { info.dismissal = x.hash; info.dismissalEvent = wire.eventJSON(x.e); }
+      if (info.state !== "dismissed" || x.hash < info.dismissal) { info.dismissal = x.hash; info.dismissalConv = x.e.conv; info.dismissalEvent = wire.eventJSON(x.e); }
       info.state = "dismissed";
     }
     // A room's end time, by this device's clock (ROOM_V1 §2.2): past it, it counts as ended; it orders nothing.
     if (info.until > 0 && ["invited", "active"].includes(info.state) && Math.floor(this.now() / 1000) > info.until) info.state = "dismissed";
-    if(info.parent && m.guestParents.get(info.parent)?.state!=="active" && ["invited","active"].includes(info.state))info.state="dismissed";
+    if (info.parent && ["invited","active"].includes(info.state)) {
+      const parent = m.guestParents.get(info.parent);
+      if (parent?.state !== "active") info.state = "dismissed";
+      if (parent?.state === "dismissed" && parent.dismissal) {
+        info.parentDismissed = true;
+        info.dismissalConv = parent.dismissalConv;
+      }
+    }
     return info;
   }
 
@@ -15048,6 +15124,7 @@ export class Engine {
       const here = !m.fp && !m.excerpt_pid, fp = here ? this.fp : m.fp;
       const answered = msgs.some((r) => r.fp && r.reply_to === m.id && replyCloses(r));
       const e = this.execOn(ctls.filter((x) => x.sub === wire.SubStatus && x.ref && x.ref.id === m.lid && x.ref.fingerprint === fp && x.from === m.target.address), m.target.address, answered);
+      settleAgentApproval(m, e, info);
       if (!e || !["awaiting", "needs_human", "interrupted", "running"].includes(e.state)) continue; // client.PageReview's states
       if (e.state === "awaiting" && this.retractedInView(m,read)) continue;
       // A decision waits there only while its host's word is current: a
@@ -15486,7 +15563,7 @@ export class Engine {
     this.changed();
     try {
       await this.syncNotify();
-      return true;
+      return (await this.notifyState()).synced >= st.rev;
     } catch (e) {
       return false;
     }
@@ -15509,14 +15586,18 @@ export class Engine {
     const eligible = new Set(chats.map(c => c.peer)), exact = new Map();
     for (const g of view?.groups || await this.store.prefix("kv","group/")) if (g?.root && g.context && Array.isArray(g.records)) {
       try {
-        const conv = wire.parseGroupContext(g.context).state.conv, packet = await this.groupCurrentState(conv);
-        if (!wire.groupMember(packet.state, this.me?.person)) continue;
-        for (const p of await this.groupPeople(packet)) if (p.person !== this.me.person) eligible.add(p.person);
-        chats.push({id:conv,kind:"group",root:g.root});
+        const conv = wire.parseGroupContext(g.context).state.conv, packet = await this.groupCurrent(conv);
+        // groupCurrent checks the reader's logical admission and latest head.
+        // Resolve each signed member independently, as for participation.
+        const chat = {id:conv,kind:"group",root:g.root};
+        const members = await this.dmMembers(chat, [], [], packet);
+        if (!members.has(this.me.person)) continue;
+        for (const person of members.keys()) if (person !== this.me.person) eligible.add(person);
+        chats.push(chat);
       } catch (_) { /* unavailable/current membership is not a notification grant */ }
     }
     const people = view?.persons || await this.store.all("persons");
-    const devices = people.filter(p => eligible.has(p.person) && p.state !== "conflict").flatMap(p => p.devices);
+    const devices = people.filter(p => eligible.has(p.person) && p.state === "pinned").flatMap(p => p.devices);
     const pins = devices.length ? await this.store.getMany("pins", devices.map(d => d.address)) : [];
     for (const [i,d] of devices.entries()) {
       const pin = pins[i];
@@ -15534,14 +15615,31 @@ export class Engine {
     return [...exact.values()];
   }
 
-  // syncNotify sends this device's preferences to the relay; what it sent
-  // is confirmed (a change made meanwhile stays pending).
-  async syncNotify() {
+  // One writer. A change during a read discards that snapshot. A change
+  // during a PUT follows it. All callers wait for the final relay response.
+  syncNotify() {
+    this.notifyAgain = true;
+    if (!this.notifySending) this.notifySending = Promise.resolve().then(async () => {
+      try {
+        while (this.notifyAgain) {
+          this.notifyAgain = false;
+          try { await this.sendNotifyPrefs(); }
+          catch (e) { if (!this.notifyAgain) throw e; }
+        }
+      } finally { this.notifySending = null; }
+    });
+    return this.notifySending;
+  }
+
+  // Confirm only what this attempt sent. A later change stays pending.
+  async sendNotifyPrefs() {
     const st = await this.notifyState();
-    if (!(await this.notifyInfo())) return;
+    if ((!st.enabled && st.synced >= st.rev) || !(await this.notifyInfo())) return;
     const mutes = [];
     for (const conv of await this.effectiveNotifyMutes(st)) mutes.push(await wire.notifyChannel(conv, this.fp));
-    await this.call("PUT", "/v1/notify/prefs", { enabled: st.enabled, senders: await this.notifySenders(st), mutes });
+    const senders = await this.notifySenders(st);
+    if (this.notifyAgain) return;
+    await this.call("PUT", "/v1/notify/prefs", { enabled: st.enabled, senders, mutes });
     const now = await this.notifyState();
     if (now.synced < st.rev) {
       await put(this.store, "kv", "notify", { ...now, synced: st.rev });

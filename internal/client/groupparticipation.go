@@ -40,7 +40,7 @@ func (m dmMembers) keyEpoch(fp string) string {
 			}
 		}
 	}
-	return m.historyTaskEpochs[fp]
+	return ""
 }
 
 // Scope is bound to original public proof, never a label or today's inferred host role.
@@ -81,7 +81,7 @@ func (m dmMembers) verifyInviteEpoch(q dbq, ev protocol.ParticipationEvent) (boo
 		return false, nil
 	}
 	for i, fp := range ev.TaskKeys {
-		if current := m.keyEpoch(fp); !m.roomEvents[ev.Hash()] && (current == "" || current != scope.TaskAdmissions[i]) {
+		if current := m.keyEpoch(fp); !m.roomEvents[ev.Hash()] && !m.departedTaskKeys[ev.Hash()][fp] && (current == "" || current != scope.TaskAdmissions[i]) {
 			return false, nil
 		}
 	}

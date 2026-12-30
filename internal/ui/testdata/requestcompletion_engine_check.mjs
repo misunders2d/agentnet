@@ -116,6 +116,41 @@ if(process.env.AGENTNET_COMPLETION_PROJECTION){
  const {writeFile}=await import('node:fs/promises');
  await writeFile(process.env.AGENTNET_COMPLETION_PROJECTION,JSON.stringify({overview:ctx.overview,thread:projected,first:first.id,second:second.id,answer:answer.id}));
 }
+// MEL-964: the signed approval status stays stored after the exact
+// participation ends. Neither the bubble nor the topic remains pending.
+const sendStatus = async (fields,ref={id:second.lid,fingerprint:phone.fp}) => receive(await wire.seal({v:3,id:wire.newID(),from:laptop.address,to:phone.address,ts:now,kind:'message',conv,lid:wire.newID(),replica:true,sub:wire.SubStatus,body:JSON.stringify({at:now,...fields}),ref},laptop.keys,phone.pub));
+// The host's linked phone also sees an incoming request from the peer.
+const incomingLID=wire.newID();
+await receive(await from(peer,{lid:incomingLID,kind:'question',pid:pid2,target:targetOf(laptop),body:'Peer approval',ts:now,replica:true}));
+await sendStatus({state:'awaiting',n:1},{id:incomingLID,fingerprint:peer.fp});
+const incomingNow=async ()=>(await phone.dm(conv)).messages.find(m=>m.lid===incomingLID);
+assert.equal((await incomingNow())?.dir,'in');
+assert.equal((await incomingNow()).exec?.state,'awaiting');
+await sendStatus({state:'awaiting',n:1});
+const secondNow = async () => (await phone.dm(conv)).messages.find(m=>m.lid===second.lid);
+assert.equal((await secondNow()).exec?.state,'awaiting');
+assert.ok((await phone.chatTopicSummaries(conv)).main_topic?.pending_ids?.includes(second.id));
+const leave = await wire.signEvent(host.keys,{conv,pid:pid2,type:'dismiss',prev:await wire.eventHash(acc2),ts:now,author:host.author()});
+await receive(await from(host,{sub:'event',pid:pid2,body:wire.eventJSON(leave)}));
+const incomingEnded=await incomingNow();
+assert.equal(incomingEnded.exec?.state,'not_run');
+assert.equal(presentation.requestState(incomingEnded,[incomingEnded]).text,'Not run: the agent left the chat');
+const ended = await secondNow();
+assert.equal(ended.exec?.state,'not_run');
+assert.equal(presentation.requestState(ended,[ended]).text,'Not run: the agent left the chat');
+assert.ok(!(await phone.chatTopicSummaries(conv)).main_topic?.pending_ids?.includes(second.id));
+// A newer signed report wins. Never derive a reason from a generic
+// not-run, an accepted request, or an attempt already started.
+for(const fields of [
+ {n:2,state:'queued'}, {n:3,state:'running',attempt:1}, {n:4,state:'awaiting',attempt:1},
+ {n:5,state:'not_run',detail:'not run here'}, {n:6,state:'not_run',detail:'not run: the agent left the chat'}
+]){
+ await sendStatus(fields);
+ const row=await secondNow();
+ assert.equal(row.exec.state,fields.state);
+ assert.equal(row.exec.detail||'',fields.detail||'');
+ if(fields.n===6)assert.equal(presentation.requestState(row,[row]).text,'Not run: the agent left the chat');
+}
 for(const d of devices)await d.close();
 console.log('Signed exact reply completion and native DTO parity PASS');
 

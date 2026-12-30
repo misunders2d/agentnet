@@ -292,7 +292,7 @@ export function chatList(o: T.Overview | null, agentNames: Record<string, string
   for (const d of o.dms || []) {
     // Group/guest rooms keep their own audience. Only verified person IDs
     // group human DMs: matching display names never merge identities.
-    const person = d.kind !== "group" && (!d.role || d.role === "member") && d.peer.person;
+    const person = d.kind !== "group" && (!d.role || d.role === "member") && d.peer?.person;
     const key = person ? "person:" + person : "dm:" + d.id;
     const roots = chats.get(key);
     if (roots) roots.push(d);
@@ -309,7 +309,7 @@ export function chatList(o: T.Overview | null, agentNames: Record<string, string
       kind: group ? "group" : "person",
       title: group ? d.title || "Group" : personName(d.peer),
       subtitle: group ? (d.members || []).map((m) => m.label).filter(Boolean).join(", ") : undefined,
-      avatarSeed: group ? d.id : d.peer.person || d.peer.address,
+      avatarSeed: group ? d.id : d.peer?.person || d.peer?.address || d.id,
       last: firstLine(d.last),
       lastAt: d.last_at,
       unread: conversations.reduce((n, c) => n + c.unread, 0),

@@ -8,11 +8,18 @@ global.document={visibilityState:'visible',hasFocus:()=>false,addEventListener()
 global.window={localStorage,addEventListener(){},removeEventListener(){}};
 const {Store}=require(process.argv[2]);
 const conv='b'.repeat(64),topic='c'.repeat(32),root='d'.repeat(32),saved={};
-let view={id:conv,role:'member',topics:[{id:topic}],messages:[]};
+const peer={person:'bob',address:'bob/desk'};
+let view={id:conv,peer,role:'member',topics:[{id:topic}],messages:[]};
 const calls=[],host={workspace:{id:'default',handle:'a'.repeat(32)},platform:'daemon',workspaces:{state:()=>saved},listen:()=>()=>{},api:async(path,body)=>{calls.push({path,body});return view;}};
 (async()=>{
  const s=new Store(host),bytes=new File(['unsent attachment'],'draft.txt'),token={id:'owned-staged-token'},file={key:'f1',name:'draft.txt',file:bytes,staged:token},draft={text:'unsent',agent:'chosen-agent',replyTo:'e'.repeat(32),files:[file],topic};
  s.setDraft(conv,draft);
+ const available=view;
+ view={...available,peer:null};
+ await assert.rejects(s.openLinkTarget(conv,'topic',{topic}),/recipient is unavailable/);
+ assert.equal(s.get().open,null);
+ assert.equal(s.draft(conv).files[0],file);
+ view=available;
  await s.openLinkTarget(conv,'topic',{topic:'main'});
  assert.equal(s.get().open.id,conv);assert.deepEqual(s.draft(conv),{...draft,topic:'',newTopic:false});
  assert.equal(s.draft(conv).files[0],file);
@@ -21,7 +28,7 @@ const calls=[],host={workspace:{id:'default',handle:'a'.repeat(32)},platform:'da
  await assert.rejects(s.openLinkTarget(conv,'topic',{topic}),/not available/);
  assert.equal(s.get(),before,'failed landing leaves every state value intact');
  for(const role of ['visitor','human_guest']){
-  view={id:conv,role,frozen:'',topics:[{id:topic}],messages:[]};
+  view={id:conv,peer,role,frozen:'',topics:[{id:topic}],messages:[]};
   await s.openLinkTarget(conv,'topic',{topic});
   before=s.get();const kept=before.drafts[conv];
   await assert.rejects(s.openLinkTarget(conv,'topic',{topic:'main'}),/not available/);
@@ -55,9 +62,9 @@ const calls=[],host={workspace:{id:'default',handle:'a'.repeat(32)},platform:'da
   const retry=new Store({...host,workspaces:undefined,api:async(path,body)=>{
    assert.equal(path,'/api/dm?id='+conv+'&group_refs=0');assert.equal(body,undefined);
    if(++attempts===1)return new Promise(resolve=>{release=resolve;});
-   if(kind==='topic')return{id:conv,topics:[],messages:[message]};
-   if(kind==='unread')return{id:conv,topics:[{id:topic}],messages:[{...message,claimed_key:'different'}]};
-   return{id:conv,topics:[{id:topic}],messages:[{...message,body:'Latest'}]};
+   if(kind==='topic')return{id:conv,peer:{person:'bob',address:'bob/desk'},topics:[],messages:[message]};
+   if(kind==='unread')return{id:conv,peer:{person:'bob',address:'bob/desk'},topics:[{id:topic}],messages:[{...message,claimed_key:'different'}]};
+   return{id:conv,peer:{person:'bob',address:'bob/desk'},topics:[{id:topic}],messages:[{...message,body:'Latest'}]};
   }});
   retry.setDraft(conv,draft);
   const opening=kind==='topic'?retry.openLinkTarget(conv,'topic',{topic})
@@ -68,7 +75,7 @@ const calls=[],host={workspace:{id:'default',handle:'a'.repeat(32)},platform:'da
   const target=retry.get().open;
   await Promise.all([retry.retryOpen(target),retry.retryOpen(target)]);
   assert.equal(attempts,2);
-  release({id:conv,topics:[{id:topic}],messages:[{...message,body:'Old'}]});
+  release({id:conv,peer:{person:'bob',address:'bob/desk'},topics:[{id:topic}],messages:[{...message,body:'Old'}]});
   await opening;
   await retry.retryOpen(target); // obsolete control
   assert.equal(attempts,2);
@@ -111,6 +118,7 @@ const calls=[],host={workspace:{id:'default',handle:'a'.repeat(32)},platform:'da
  reading.state={...reading.state,open:{kind:'thread',id:ids.topic}};present();await tick();
  assert(reads.at(-1).includes(ids.question),'reopening a topic can acknowledge its exact displayed IDs again');
  reading.stop();
+ await require('./merged_drafts_store_check.cjs')(Store,host,records);
  console.log('conversation link store read check PASS: exact IDs, sibling isolation, dedup, retry, topic-scoped retention');
  console.log('conversation link store check PASS: exact local landing, failure identity, draft/agent/reply/files, remount binding, no action/history refresh');
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -86,6 +86,19 @@ func TestOrdinaryMentionAgentReaction(t *testing.T) {
 	if _, err = host.SendAgentReaction(tctx(t), p.PID, ControlRef{Conv: p.Conv, ID: plain.LID, Fingerprint: ref.Fingerprint}, "👍", false); err == nil {
 		t.Fatal("plain name substituted for exact PID")
 	}
+	// MEL-976: an edit may link the active agent by its exact PID. The
+	// recipient must see the revision without a request or a correction job.
+	edited := "Thanks [@Agent](agentnet:agent/" + p.PID + ")"
+	if _, err := author.Revise(tctx(t), ControlRef{Conv: p.Conv, ID: plain.LID, Fingerprint: ref.Fingerprint}, edited); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "agent host sees the edited link", func() bool {
+		m, ok := findLID(t, host, p.Conv, plain.LID)
+		return ok && m.Edited && m.Text == edited && m.Kind == envelope.KindMessage && m.Target == nil
+	})
+	if count(t, host, "inbox WHERE kind IN ('question','task')") != before || count(t, host, "inbox WHERE sub='"+requestEditJob+"'") != 0 || stub.runs() != 0 {
+		t.Fatal("an agent link in an ordinary edit started work")
+	}
 	own, err := host.SendConv(tctx(t), p.Conv, ConvOutgoing{Body: "Owner's ordinary [@Agent](agentnet:agent/" + p.PID + ") message"})
 	if err != nil {
 		t.Fatal(err)

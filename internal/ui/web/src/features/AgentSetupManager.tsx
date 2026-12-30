@@ -9,7 +9,7 @@ import { AgentSheet, type AgentSetup } from "./AgentsView.forms";
 import { harnessName } from "./DefaultAgent";
 import { Details } from "./Settings.parts";
 
-export function AgentSetupManager({catalog,onSaved}:{catalog:T.AgentCatalogView|null;onSaved:()=>void|Promise<void>}) {
+export function AgentSetupManager({catalog,onSaved,refresh}:{refresh:()=>Promise<void>;catalog:T.AgentCatalogView|null;onSaved:()=>void|Promise<void>}) {
   const store=useApp(),me=useStore(store,s=>s.overview?.me);
   const [editing,setEditing]=useState<T.CatalogAgent|null>(null),[busy,setBusy]=useState(""),[error,setError]=useState("");
   if(!me||!catalog?.local||catalog.host!==me.address)return null;
@@ -35,11 +35,11 @@ export function AgentSetupManager({catalog,onSaved}:{catalog:T.AgentCatalogView|
     return store.api.changeAgents({action:"publish"});
   },"current");
   const selected=entries.find(a=>a.record.id===editing?.record.id);
-  const harnesses=(catalog.harnesses||[]).filter(h=>h.found&&(!entries.some(a=>a.enabled&&a.record.id!==selected?.record.id&&a.record.harness===h.name)||h.name===selected?.record.harness))
+  const harnesses=(catalog.harnesses||[]).filter(h=>(h.found||h.install)&&(!entries.some(a=>a.enabled&&a.record.id!==selected?.record.id&&a.record.harness===h.name)||h.name===selected?.record.harness))
     .sort((a,b)=>Number(b.name===selected?.record.harness)-Number(a.name===selected?.record.harness));
   const save=(s:AgentSetup)=>{
     if(!selected){setError("That exact saved setup is no longer available. Check again.");return Promise.resolve(false);}
-    if(!harnesses.some(h=>h.name===s.harness)||!(s.dir.startsWith("/")||/^[A-Za-z]:\\/.test(s.dir))){setError("Choose an installed program and its working folder.");return Promise.resolve(false);}
+    if(!harnesses.some(h=>h.found&&h.name===s.harness)||!(s.dir.startsWith("/")||/^[A-Za-z]:\\/.test(s.dir))){setError("Choose an installed program and its working folder.");return Promise.resolve(false);}
     if(entries.some(a=>a.enabled&&a.record.id!==selected.record.id&&a.record.harness===s.harness)){setError("Turn off the other enabled setup for this program first, or choose its exact current setup above.");return Promise.resolve(false);}
     return perform(selected.record.id,()=>store.api.changeAgents({action:"update",id:selected.record.id,harness:s.harness,dir:s.dir}));
   };
@@ -63,6 +63,6 @@ export function AgentSetupManager({catalog,onSaved}:{catalog:T.AgentCatalogView|
       </div>)}
     </section>)}
     {error&&<p role="alert" className="text-danger">{error}</p>}
-    <AgentSheet open={!!editing} onOpenChange={open=>!open&&setEditing(null)} harnesses={harnesses} agent={selected||editing||undefined} onSave={save}/>
+    <AgentSheet refresh={refresh} open={!!editing} onOpenChange={open=>!open&&setEditing(null)} harnesses={harnesses} agent={selected||editing||undefined} onSave={save}/>
   </Details>;
 }

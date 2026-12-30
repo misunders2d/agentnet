@@ -1,6 +1,6 @@
 // "Connect your coding sessions": Comic's port of the old setup
 // (static/assistant-setup.mjs, MEL-528 item 11). It lists the coding tools
-// the server found on this computer (Claude Code, Codex, Pi, OMP), lets the
+// the server found on this computer (Claude Code, Codex, Antigravity, Pi, OMP), lets the
 // person choose which to connect and the named agent each one gets (a name
 // and a folder chosen in a folder browser), shows exactly what will change,
 // and applies only that reviewed change. Settings → Your agent shows it;
@@ -27,6 +27,7 @@ import {
 import { FolderField } from "./AssistantSetup.folders";
 import { Card, Details, Fact, Hint, input } from "./Settings.parts";
 import { BrowserAppSetup } from "./BrowserAppSetup";
+import { InstallLink, InstallHint } from "./AgentInstall";
 import { DefaultAgentPanel, harnessName } from "./DefaultAgent";
 import { AgentSetupManager } from "./AgentSetupManager";
 
@@ -75,7 +76,12 @@ export function AssistantSetup({ start = false, onDone }: { start?: boolean; onD
       if (!ready() || statusRead.current) return;
       statusRead.current = true;
       const generation = statusGeneration.current;
-      void readSetup(calls).then(({ view: v, catalog: c, responder: r, responderError }) => { if (ready() && generation === statusGeneration.current) { setView(v); setCatalog(c); if (r !== undefined) setResponder({ v: r, error: responderError }); } }).catch((e) => {
+      void readSetup(calls).then(({ view: v, catalog: c, responder: r, responderError }) => {
+        if (!ready() || generation !== statusGeneration.current) return;
+        if (responderError) throw new Error(responderError);
+        setView(v); setCatalog(c);
+        if (r !== undefined) setResponder({ v: r });
+      }).catch((e) => {
         if (ready() && generation === statusGeneration.current) setError("Setup status could not be refreshed: " + errorText(e) + " Check again.");
       }).finally(() => { statusRead.current = false; });
     });
@@ -86,26 +92,36 @@ export function AssistantSetup({ start = false, onDone }: { start?: boolean; onD
 
   const fail = (e: unknown) => { if (alive.current) { setBusy(""); setError(errorText(e)); } };
 
-  const read = async () => {
-    if (busy) return;
-    statusGeneration.current++;
+  const read = async (mode: "open" | "refresh" | "sheet" | "saved" = "open") => {
+    // A saved setup supersedes a check already in progress.
+    if (busy && !(mode === "saved" && busy === "read")) return;
+    const generation = ++statusGeneration.current;
+    const current = () => alive.current && store.isActive() && generation === statusGeneration.current;
     setBusy("read"); setError("");
     try {
       const { view: v, catalog: c, responder: r, responderError } = await readSetup(calls);
-      if (!alive.current) return;
+      if (!current()) return;
+      if ((mode === "sheet" || mode === "refresh") && responderError) throw new Error(responderError);
       setView(v); setBusy("");
       if (!v.local) return;   // this installation sets nothing up: its note is shown instead
       setCatalog(c); setResponder({ v: r || null, error: responderError });
       // Keep the exact current identity while this setup is reviewed.
-      setPicks(firstPicks(v, c, r)); setChosen(startChosen(v, c)); setReview(null); setDone(null);
+      if (mode === "open" || mode === "saved") { setPicks(firstPicks(v, c, r)); setChosen(startChosen(v, c)); }
+      else setChosen(prev => new Set(tools(v).filter(h => prev.has(h.id) && selectable(h, c)).map(h => h.id)));
+      setReview(null); setDone(null);
       setStage("choose");
-    } catch (e) { fail(e); }
+    } catch (e) {
+      if (!current()) return;
+      if (mode === "sheet") { setBusy(""); throw e; }
+      fail(e);
+    }
   };
   useEffect(() => { if (start && !browser) void read(); }, []);
 
   // A default change may select a newly saved configuration. Refresh both
   // views so the exact responder ID is not compared with an older catalog.
   const rereadDefault = (confirmed: T.ResponderView) => {
+    setBusy(action => action === "read" ? "" : action);
     setResponder({ v: confirmed });
     const generation = ++statusGeneration.current;
     Promise.all([store.api.responder(), store.api.agents()]).then(([v, c]) => {
@@ -186,7 +202,7 @@ export function AssistantSetup({ start = false, onDone }: { start?: boolean; onD
         <section aria-label={CARD_TITLE} className="space-y-2">
           {head(CARD_TITLE)}
           <p className="text-[15px] text-text-2">
-            {browser ? "A browser can’t look for programs or change them. Set up your Claude Code, Codex, Pi or OMP agents in the AgentNet app on the computer they run on." : view?.note || "This installation can’t look for programs or change them."}
+            {browser ? "A browser can’t look for programs or change them. Set up your Claude Code, Codex, Antigravity, Pi or OMP agents in the AgentNet app on the computer they run on." : view?.note || "This installation can’t look for programs or change them."}
           </p>
           {browser && <BrowserAppSetup />}
         </section>
@@ -201,15 +217,16 @@ export function AssistantSetup({ start = false, onDone }: { start?: boolean; onD
         {error && <p ref={errorBox} tabIndex={-1} role="alert" className="rounded-2xl bg-danger-bg px-3.5 py-2.5 text-[15px] font-semibold text-danger">{error}</p>}
 
         {stage === "home" && <>
-          <p className="text-[15px] text-text-2">Set up a Claude Code, Codex, Pi or OMP agent for chats, questions and approved tasks. It uses your own settings, skills, plugins and sign-in.</p>
+          <p className="text-[15px] text-text-2">Set up a Claude Code, Codex, Antigravity, Pi or OMP agent for chats, questions and approved tasks. It uses your own settings, skills, plugins and sign-in.</p>
           {o && <p className="text-[15px] text-text-2">{o.me.responder ? "Your default agent, used when a request names no agent, is " + harnessName(o.me.responder) + "." : "This computer has no default agent, so questions wait for you."} The next step shows it, and you can change it there.</p>}
-          <Button variant="act" {...pending("read")} onClick={read}>{busy === "read" ? "Looking…" : "Find them"}</Button>
+          <Button variant="act" {...pending("read")} onClick={() => void read()}>{busy === "read" ? "Looking…" : "Find them"}</Button>
         </>}
 
         {stage === "choose" && <>
-          <DefaultAgentPanel view={responder.v} error={responder.error} disabled={!!busy} onSaved={rereadDefault} />
-          <AgentSetupManager catalog={catalog} onSaved={read}/>
+          <DefaultAgentPanel refresh={() => read("sheet")} view={responder.v} error={responder.error} disabled={!!busy} onSaved={rereadDefault} />
+          <AgentSetupManager refresh={() => read("sheet")} catalog={catalog} onSaved={() => read("saved")}/>
           <p className="text-[15px] text-text-2">Their own settings, skills, plugins and sign-in stay as they are. Ready checks the installed program and folder; it does not test sign-in.</p>
+          {list.some(h => !h.detected && h.install && !canHaveAgent(catalog, h.id)) && <InstallHint />}
           <ChooseAll catalog={catalog} list={list} chosen={chosen} disabled={!!busy} onChange={setChosen} />
           <ul className="space-y-2.5">
             {list.map((h) => (
@@ -222,6 +239,7 @@ export function AssistantSetup({ start = false, onDone }: { start?: boolean; onD
                     <span className="block text-[14px] text-text-2">{agentStatus(h, catalog, pickFor(picks, h, catalog, def)).sentence}</span>
                   </span>
                 </label>
+                {!h.detected && h.install && !canHaveAgent(catalog, h.id) && <InstallLink label={h.label} install={h.install} />}
                 <div className="px-3 pb-1"><NativeDetails h={h}/></div>
                 {chosen.has(h.id) && <AgentChoice h={h} catalog={catalog} pick={pickFor(picks, h, catalog, def)} disabled={!!busy} onPick={(p) => setPick(h.id, p)} />}
               </li>
@@ -230,7 +248,7 @@ export function AssistantSetup({ start = false, onDone }: { start?: boolean; onD
           <Hint className="px-1">{picked.length} chosen. Setup gives nobody your history or permission to give tasks.</Hint>
           <div className="flex flex-wrap justify-end gap-2">
             <Button variant="ghost" disabled={!!busy} onClick={leave}>{onDone ? "Back" : "Cancel"}</Button>
-            <Button variant="outline" {...pending("read")} onClick={read}>{busy === "read" ? "Looking…" : "Check again"}</Button>
+            <Button variant="outline" {...pending("read")} onClick={() => void read("refresh")}>{busy === "read" ? "Looking…" : "Check again"}</Button>
             <Button variant="act" {...pending("review", !picked.length)} onClick={toReview}>{busy === "review" ? "Reading changes…" : "Review changes"}</Button>
           </div>
         </>}
