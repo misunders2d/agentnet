@@ -13,14 +13,14 @@ assert.equal(sentState({ state: 'custody', delivery: 'delivered' }).s, 'delivere
 
 (async () => {
   const world = await start(), browser = await chromium.launch({ executablePath: process.env.AGENTNET_CHROMIUM });
-  const run = async (skin, width, open) => {
-    const name = skin + ' ' + open + ' ' + width, touch = width < 600;
+  const run = async (skin, width, open, theme = "light") => {
+    const name = skin + ' ' + theme + ' ' + open + ' ' + width, touch = width < 600;
     const page = await browser.newPage({ viewport: { width, height: 860 }, hasTouch: touch, isMobile: touch }), errors = [];
     page.setDefaultTimeout(8000);
     page.on('pageerror', e => errors.push(e.message));
-    await page.goto(world.origin + '/?skin=' + skin + '&theme=light&open=' + open);
+    await page.goto(world.origin + '/?skin=' + skin + '&theme=' + theme + '&open=' + open);
     await page.waitForFunction(() => window.ready);
-    const bubble = text => page.locator('[data-part=bubble]', { hasText: text }).first();
+    const bubble = text => page.locator('[data-part=bubble]', text === 'ok' ? { has: page.locator('[data-quote-root]', { hasText: /^ok/ }) } : { hasText: text }).first();
     const box = locator => locator.evaluate(el => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width }; });
     const [mine, theirs] = open === 'dm' ? ['Yes, this morning', 'Great, thank you'] : ['Fourth one for me too', 'Morning! The samples'];
     await bubble(mine).scrollIntoViewIfNeeded();
@@ -38,18 +38,58 @@ assert.equal(sentState({ state: 'custody', delivery: 'delivered' }).s, 'delivere
     }
     const row = page.locator('[data-part=message]').filter({ has: bubble(mine) }).first();
     const openMore = async text => { await bubble(text).hover(); await bubble(text).locator('[data-part=message-tools]').hover(); await bubble(text).getByRole('button', { name: 'More actions', exact: true }).click(); };
-    // Nothing the open row shows may cover the message's words or when it was sent, or stick out of the chat;
-    // only a message at the chat's bottom edge has no other place for it than its last words.
-    const clear = async (at, name) => {
-      const hidden = await at.evaluate(el => {
-        const box = e => e.getBoundingClientRect(), t = box([...el.querySelectorAll('[data-part=message-time]')].pop()), log = box(el.closest('[role=log]').parentElement), words = [...el.querySelectorAll('[data-quote-root]')].flatMap(e => { const all = document.createRange(); all.selectNodeContents(e); return [...all.getClientRects()]; });
-        const tools = el.querySelector('[data-part=message-tools]'), at = box(tools), low = at.bottom + at.height + 8 > log.bottom;
-        const shown = r => tools.contains(el.getRootNode().elementFromPoint(r.left + r.width / 2, r.bottom - 3));
-        const over = (b, t) => b.left < t.right && b.right > t.left && b.top < t.bottom && b.bottom > t.top;
-        return [...el.querySelectorAll('[data-part=message-tools] button')].map(b => [b.getAttribute('aria-label'), box(b)]).filter(([, b]) => [t, ...low ? [] : words].some(t => over(b, t)) || b.left < log.left || b.right > log.right || !el.querySelector('[data-popup-open]') && !shown(b)).map(([label]) => label);
-      });
-      assert.deepEqual(hidden, [], name + ': the controls cover the words or the time, leave the chat or lie under something');
+    // MEL-966: verify the visible order, including the actual glyphs. A
+    // frequently used plus belongs in the menu, never on the fixed row.
+    const checkRow = async (at, left = false) => {
+      const row = await at.evaluate((el, left) => {
+        const tools = el.querySelector('[data-part=message-tools]'), box = tools.getBoundingClientRect();
+        const bubble = el.getBoundingClientRect(), log = el.closest('[role=log]').parentElement.getBoundingClientRect();
+        const expected = left ? Math.min(bubble.left - 26, bubble.right - box.width) : Math.max(bubble.left, bubble.right + 26 - box.width);
+        const buttons = [...tools.querySelectorAll('button')].sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
+        return {
+          labels: buttons.map(b => b.getAttribute('aria-label')),
+          icons: buttons.slice(0, 3).map(b => b.textContent),
+          picker: buttons[3]?.title,
+          offset: box.left - expected, bottom: box.bottom - bubble.bottom,
+          inside: box.left >= log.left && box.right <= log.right && box.height <= 36,
+          blocked: buttons.filter(b => {
+            const r = b.getBoundingClientRect();
+            return !b.contains(el.getRootNode().elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+          }).map(b => b.getAttribute('aria-label')),
+        };
+      }, left);
+      assert.deepEqual(row.labels, ['React 👍', 'React ❤️', 'React 😂', 'React', 'Reply', 'More actions'], name);
+      assert.deepEqual(row.icons, ['👍', '❤️', '😂'], name);
+      assert.equal(row.picker, 'All emoji', name);
+      assert(row.inside && Math.abs(row.offset) <= 2 && Math.abs(row.bottom) <= 9, name + ': bottom edge ' + JSON.stringify(row));
+      assert.deepEqual(row.blocked, [], name);
     };
+    const hoverRow = async (text, left, shot) => {
+      const at = bubble(text), bar = at.locator('[data-part=message-tools]');
+      await at.evaluate(el => el.scrollIntoView({ block: el.offsetHeight > innerHeight / 2 ? 'end' : 'center' }));
+      await at.hover();
+      await bar.waitFor();
+      const corner = await bar.evaluate(el => {
+        const r = el.getBoundingClientRect(), bubble = el.closest('[data-message-bubble]'), b = bubble.getBoundingClientRect();
+        const mark = [...bubble.querySelectorAll('[data-part=message-time]')].pop().getBoundingClientRect();
+        return { width: r.width, height: r.height, round: getComputedStyle(el).borderTopLeftRadius,
+          left: b.left - r.right, right: r.left - b.right, bottom: r.bottom - b.bottom,
+          overMark: r.left < mark.right && r.right > mark.left, buttons: el.querySelectorAll('button').length };
+      });
+      assert(corner.buttons === 1 && corner.width === corner.height && corner.width <= 36 && (corner.round === '50%' || parseFloat(corner.round) >= corner.width / 2)
+        && Math.abs(left ? corner.left : corner.right) <= 10 && Math.abs(corner.bottom) <= 9 && !corner.overMark, name + ': one round button on the corner ' + JSON.stringify(corner));
+      const capture = async label => {
+        if (!process.env.AGENTNET_LAYOUT_SHOTS || !shot) return;
+        await bar.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+        await page.screenshot({ path: path.join(process.env.AGENTNET_LAYOUT_SHOTS, [skin, theme, width, shot, label].join('-') + '.png') });
+      };
+      await capture('corner');
+      await bar.hover();
+      await bar.getByRole('button', { name: 'More actions', exact: true }).waitFor();
+      await checkRow(at, left);
+      await capture('row');
+    };
+    await page.evaluate(() => localStorage.setItem('agentnet.messenger.reaction-usage.v1', JSON.stringify([['➕', 99]])));
     if (touch) {
       const prose = bubble(mine).locator('[data-quote-root]').first(), sheet = page.getByRole('dialog');
       await prose.scrollIntoViewIfNeeded();
@@ -86,9 +126,9 @@ assert.equal(sentState({ state: 'custody', delivery: 'delivered' }).s, 'delivere
     if (width === 800) {
       // A narrower window with a mouse has the same controls, on the inner side of your own messages.
       for (const text of [mine, theirs]) {
-        await bubble(text).evaluate(el => el.scrollIntoView({ block: 'center' }));
-        await openMore(text);
-        await page.locator('[data-message-menu]').waitFor(); await clear(bubble(text), name);
+        await hoverRow(text, text === mine, open === 'dm' && text === mine ? 'own' : '');
+        await bubble(text).getByRole('button', { name: 'More actions', exact: true }).click();
+        await page.locator('[data-message-menu]').waitFor();
         await page.keyboard.press('Escape'); await page.locator('[data-message-menu]').waitFor({ state: 'detached' });
         assert.equal(await bubble(text).getByRole('button', { name: /^React ./ }).count(), 3, name + ': a few emoji');
         await page.mouse.move(2, 2);
@@ -100,25 +140,11 @@ assert.equal(sentState({ state: 'custody', delivery: 'delivered' }).s, 'delivere
       const head = await row.evaluate(el => { const top = s => el.querySelector(s).getBoundingClientRect().top, bubble = top('[data-part=bubble]'), name = top('[data-part=message-name]'); return { name, bubble, face: [...el.closest('[data-part=message-rows]').querySelectorAll('[data-part=message-face]')].map(f => f.getBoundingClientRect().top).find(t => Math.abs(t - name) < 24) }; });
       assert(head.face <= head.bubble && head.name <= head.bubble, name + ': face and name on top ' + JSON.stringify(head));
       // One small button on the message's corner; pointing at it opens the row (owner, 2026-12-26).
-      for (const text of [mine, 'I went through the photos', ...(open === 'group' ? ['Checked all three suppliers'] : [])]) {
-        await bubble(text).evaluate(el => el.scrollIntoView({ block: el.offsetHeight > innerHeight / 2 ? 'end' : 'center' })); // in a message taller than the window the button stays in view instead
-        await bubble(text).hover();
-        const bar = bubble(text).locator('[data-part=message-tools]'), place = () => bubble(text).evaluate(el => {
-          const t = el.querySelector('[data-part=message-tools]').getBoundingClientRect(), e = el.getBoundingClientRect(), mark = [...el.querySelectorAll('[data-part=message-time]')].pop().getBoundingClientRect(), log = el.closest('[role=log]').getBoundingClientRect();
-          return { width: t.width, height: t.height, left: t.left - e.right, bottom: t.bottom - e.bottom, overMark: mark.right - t.left, room: log.right - t.right, tall: e.height > innerHeight / 2 };
-        });
-        await bar.waitFor();
-        const small = await place();
-        assert(small.width <= 36 && small.height <= 36 && Math.abs(small.left) <= 10 && small.bottom >= (small.tall ? -9 : 0) && small.bottom <= 8 && small.overMark <= 0 && small.room >= 0, name + ': one button on the corner ' + JSON.stringify(small));
-        await bar.hover();
-        await bar.getByRole('button', { name: 'More actions', exact: true }).waitFor();
-        assert.deepEqual((await bar.getByRole('button').evaluateAll(all => all.map(el => el.getAttribute('aria-label')))).filter(n => !/^React ./.test(n)), ['React', 'Reply', 'More actions'], name + ': what the row offers');
-        assert.equal(await bar.getByRole('button', { name: /^React ./ }).count(), 3, name + ': a few emoji');
-        const wideOpen = await place();
-        assert(wideOpen.height <= 36 && wideOpen.room >= 0 && Math.abs(wideOpen.bottom - small.bottom) < 1, name + ': the row opens in place ' + JSON.stringify(wideOpen));
-        await clear(bubble(text), name);
+      for (const text of [mine, 'I went through the photos', ...(open === 'group' ? ['Checked all three suppliers', 'ok'] : [])]) {
+        const shot = width === 1280 && open === 'group' ? text === 'ok' ? 'short' : text === 'I went through the photos' ? 'long' : '' : '';
+        await hoverRow(text, false, shot);
         await page.mouse.move(2, 2);
-        await bar.waitFor({ state: 'detached' });
+        await bubble(text).locator('[data-part=message-tools]').waitFor({ state: 'detached' });
       }
       // No room above: the row opens in view all the same.
       await bubble(mine).evaluate(el => el.scrollIntoView({ block: 'start' }));
@@ -126,7 +152,7 @@ assert.equal(sentState({ state: 'custody', delivery: 'delivered' }).s, 'delivere
       await bubble(mine).getByRole('button', { name: 'More actions', exact: true }).waitFor();
       const seen = await bubble(mine).evaluate(el => { const log = el.closest('[role=log]').getBoundingClientRect(); return [...el.querySelectorAll('[data-part=message-tools] button')].every(b => { const r = b.getBoundingClientRect(); return r.top >= log.top - 1 && r.bottom <= log.bottom + 1; }); });
       assert(seen, name + ': the row stays in view at the top of the chat');
-      await clear(bubble(mine), name); await page.mouse.move(2, 2);
+      await checkRow(bubble(mine)); await page.mouse.move(2, 2);
       // "…" and a right-click open the same small menu; no window over the chat.
       const menu = page.locator('[data-message-menu]'), items = async () => { await menu.waitFor(); const list = await menu.locator('[role^=menuitem]').evaluateAll(all => all.map(el => el.getAttribute('aria-label') || el.textContent.trim())); await page.keyboard.press('Escape'); await menu.waitFor({ state: 'detached' }); return list; };
       await bubble(mine).scrollIntoViewIfNeeded();
@@ -143,7 +169,7 @@ assert.equal(sentState({ state: 'custody', delivery: 'delivered' }).s, 'delivere
       assert.equal(await page.getByRole('dialog').count(), 0, name + ': a right-click opens no window');
       const all = await items();
       assert.deepEqual(all.filter(n => !/^(React .|More reactions$|Reply$)/.test(n)), dots, name + ': one message menu; the row beside "…" already has the emoji and Reply');
-      assert(all[0] === 'React 👍' && all.includes('More reactions') && all.includes('Reply'), name + ': reactions first ' + all);
+      assert(all[0] === 'React ➕' && all.includes('More reactions') && all.includes('Reply'), name + ': reactions first ' + all);
       // Reply from the menu lands in the message box; a reaction from it shows at once.
       await bubble(mine).click({ button: 'right', position: { x: 12, y: 12 } });
       await menu.getByRole('menuitem', { name: 'Reply', exact: true }).click();
@@ -209,8 +235,14 @@ assert.equal(sentState({ state: 'custody', delivery: 'delivered' }).s, 'delivere
   try {
     const cases = [];
     for (const skin of ['comic', 'office']) for (const width of [1280, 1024, 800, 390]) for (const open of ['group', 'dm']) cases.push([skin, width, open]);
+    const pulp = process.env.AGENTNET_THEME_SKINS?.split(',').some(s => s.startsWith('pulp='));
+    for (const skin of ['comic', 'office', ...(pulp ? ['pulp'] : [])]) {
+      for (const theme of skin === 'pulp' ? ['light', 'dark'] : ['dark']) {
+        cases.push([skin, 1280, 'group', theme], [skin, 800, 'dm', theme]);
+      }
+    }
     const done = [];
-    for (let i = 0; i < cases.length; i += 4) done.push(...await Promise.all(cases.slice(i, i + 4).map(c => run(...c))));
+    for (const c of cases) done.push(await run(...c));
     // The desktop app's own engine keeps a selection to itself: words marked with the mouse are quoted there too.
     if (require('node:fs').existsSync(webkit.executablePath())) {
       const app = await webkit.launch();

@@ -1985,10 +1985,11 @@ slack-style options". Telegram Desktop (source ee5819b) is the model for the row
   unknown state shows no mark and is explained in Details. There is no read mark.
 - One face per run of messages, kept in view while the run scrolls.
 - One corner button per message under the mouse
-  (`history_view_reactions_button.cpp`) opens Slack's row: three emoji, all
-  emoji, Reply, "…". The row may never cover the message's time or leave the
-  chat; where the side has no room it opens above the button. "…" leaves out what
-  the row already shows; a right-click has everything.
+  (`history_view_reactions_button.cpp`) opens Slack's choices along the
+  message's bottom edge (MEL-966). Always 👍 ❤️ 😂, all emoji, Reply, "…",
+  from left to right. Only the open row may cover the last line. It keeps
+  its end at the button or starts at the opposite edge of a short message.
+  "…" leaves out what the row already shows. A right-click has everything.
 - Pictures fill the bubble, at most 430 px wide (`msgMaxWidth`). Without words
   they have no bubble and the time is on the picture. While a message waits with
   something to say, failed, or is being changed, it keeps its bubble.

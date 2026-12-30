@@ -25,11 +25,25 @@ Slack's choices. DECISIONS.md, December 26, says what each mark means.
 | --- | --- | --- | --- |
 | Time and mark | Always visible; a clock from the moment of Send | One check: the server has it. Two: everyone counted has it. Not sent: "!" and Retry. Unknown: no mark, explained in Details | `message_layout_rendered.cjs`, `theme_audit.js` (exactly one visible time on every message) |
 | Mark of a message sent on another own device | As that device knew it | Follows by encrypted own-device sync, both ways between computer and browser | `deliverysync_test.go`, `TestBrowserOwnSyncReceipts`, `TestDeliveryVectorsMatch` |
-| Corner button | Shows on hover or keyboard focus; opens emoji, all emoji, Reply, "…" beside the message, below it when there is no room above | The reaction shows at once and reverts with a reason if refused | `interaction_rendered.cjs`, `message_layout_rendered.cjs` |
+| Corner button (MEL-966) | One round button on hover or focus. Hover it for 👍 ❤️ 😂, all emoji, Reply, "…" across the bottom edge, anchored to the opposite edge on short messages | The reaction shows at once and reverts with a reason if refused | `interaction_rendered.cjs`, `message_layout_rendered.cjs` |
 | Corner button where reacting is not allowed | It is "…" itself | as the menu | `group_guest_controls_rendered.cjs` |
 | "…" Quote | The selected words, as right-click | Shown in the message box | `message_layout_rendered.cjs` |
 | "…" Save to Google Drive | Opens the dialog | as before | `review_unread_rendered.cjs`, `comic_setup_parity_check.cjs` |
 | Picture, album, video | Fills the bubble; without words, no bubble and the time on its corner | A picture that cannot be drawn returns to an ordinary file in a bubble | `message_images_rendered.cjs` |
+
+The approved order applies on both sides. `TestMessageLayoutRendered` seeds
+➕ as the most used reaction and checks the actual glyphs and left-to-right
+button positions, the bottom edge, hit targets, short and long messages,
+own messages and the full right-click menu. Light and dark Office and Comic
+run by default. Set `AGENTNET_THEME_SKINS=pulp=DIR` for the rebuilt Pulp overlay.
+
+**Delete confirmation (MEL-975).** Reuses the existing Telegram Web A
+`f67a408` optimistic delete and failure restore described below. AgentNet
+caps the Markdown preview, lets only the explanation scroll and keeps
+the title and both actions visible. `TestMessageControlsRendered` uses
+300 list items and a long code line at 1100×280 and 320×320. Keep it closes
+without a write. Delete projects the pending change before a held refusal
+restores the message. Same skin selection as the layout check.
 
 Touch keeps its press-and-hold sheet with the same actions. A physical phone
 was not checked.

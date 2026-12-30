@@ -69,12 +69,10 @@ if (typeof document !== "undefined") for (const type of ["keydown", "pointerdown
 
 // One small button on the message's corner, as Telegram Desktop's reaction
 // button (history_view_reactions_button.cpp; chat.style reactionCornerCenter),
-// on the left for a message on the right; pointing at it opens Slack's row of a
-// few emoji, all emoji, Reply and "…" (owner, 2026-12-26). The button never
-// moves: the row opens beside it over the empty side of the chat, or below it
-// where there is none, so it covers neither the message's words nor its time
-// (above it only for the last message of the chat, with no room below). A message that takes no reactions has "…" there instead. In a message
-// taller than the window it stays in view. toolRoom is its overhang.
+// on the left for a message on the right. Slack's choices open over the
+// bottom edge (MEL-966). The spacer shrinks to zero on a short bubble,
+// anchoring the row at its opposite edge. Only the wrapper mirrors, never
+// the controls. Sticky keeps them reachable on a message taller than the chat.
 export const toolRoom = "[--tool:2.75rem] fine-only:[--tool:2rem] [--tools:var(--tool)]";
 export function Toolbar({ m, ctx, can, acts, left, menuOpen, onMenuOpen, title, onMoreEmoji, quoteOf }: { m: AnyMsg; ctx: Ctx; can: Can; acts: Acts; left?: boolean; menuOpen: boolean; onMenuOpen: (open: boolean) => void; title?: string; onMoreEmoji: () => void; quoteOf: () => ReplyQuote | null }) {
   const portal = usePortal();
@@ -84,37 +82,14 @@ export function Toolbar({ m, ctx, can, acts, left, menuOpen, onMenuOpen, title, 
   const mine = useReactionView(m, ctx).list.filter((r) => r.mine).map((r) => r.emoji);
   const bar = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const [side, setSide] = useState<"" | "above" | "below">(""); // "": beside the button
   // The words selected as "…" was pressed (the press may clear them), or as a key opened it.
   const pressed = useRef<ReplyQuote | null>(null);
   const [quote, setQuote] = useState<ReplyQuote | null>(null);
-  const pane = () => bar.current?.closest("[role=log]")?.parentElement || document.documentElement;
-  const place = () => {
-    const el = bar.current;
-    if (!el) return;
-    const at = el.getBoundingClientRect(), room = pane().getBoundingClientRect(), row = at.height * 6.5 + 8; // from the button's far edge: an open row makes the bar wider
-    const fits = left ? at.right - row >= room.left : at.left + row <= room.right;
-    setSide(fits ? "" : at.bottom + at.height + 8 <= room.bottom ? "below" : "above");
-  };
-  const show = () => {
-    if (!bar.current || open || !can.react) return;
-    place();
-    setOpen(true);
-  };
-  // An open row keeps its place in the chat when the chat gets narrower (a
-  // smaller window, an opened side panel): beside the button it would leave it.
-  const shown = open || menuOpen;
-  useEffect(() => {
-    if (!shown) return;
-    const sized = new ResizeObserver(place);
-    sized.observe(pane());
-    return () => sized.disconnect();
-  }, [shown, left]);
+  const show = () => { if (can.react) setOpen(true); };
   const hide = () => { if (bar.current && !toolsHeld(bar.current)) setOpen(false); };
   // Its menu or window has closed: with the mouse elsewhere the row goes as well.
   const closed = (open: boolean) => { if (!open && !bar.current?.matches(":hover")) hide(); };
   const btn = "grid size-11 fine-only:size-8 shrink-0 place-items-center rounded-[inherit] text-text-2 hover:bg-sunken hover:text-ink data-[popup-open]:bg-sunken data-[popup-open]:text-ink";
-  const pill = "flex w-max items-center rounded-[inherit] bg-surface stroke shadow-pop-sm" + (left ? " flex-row-reverse" : "");
   const answer = (quote?: ReplyQuote) => {
     flushSync(() => { onMenuOpen(false); setOpen(false); });
     if (quote) { store.setDraft(ctx.conv, { ...store.draft(ctx.conv), replyTo: m.id, quote }); window.getSelection()?.removeAllRanges(); } else acts.reply();
@@ -135,30 +110,27 @@ export function Toolbar({ m, ctx, can, acts, left, menuOpen, onMenuOpen, title, 
       </Menu.Positioner>
     </Menu.Portal>
   </Menu.Root>;
-  const row = can.react && (open || menuOpen) && <div className="flex items-center rounded-[inherit]">
-    {quickReactions().slice(0, 3).map(e => <button key={e} type="button" tabIndex={-1} aria-label={"React " + e} aria-pressed={mine.includes(e)} onClick={() => { react(e, mine.includes(e)); setOpen(false); }}
-      className={btn + (mine.includes(e) ? " [box-shadow:inset_0_0_0_1.5px_var(--an-agent-ink)]" : "")}><span className="text-[18px] leading-none">{e}</span></button>)}
-    <span aria-hidden="true" className="mx-1 h-4 w-px bg-hairline" />
-    {can.reply && <button type="button" aria-label="Reply" title="Reply" onClick={() => answer()} className={btn}><IconArrowBackUp size={18} /></button>}
-    {more}
-  </div>;
+  const row = can.react && (open || menuOpen);
   return (
-    <div className={"pointer-events-none absolute inset-y-0 -bottom-1 z-10 flex w-11 flex-col justify-end fine-only:w-8 " + (left ? "right-[calc(100%-8px)] items-end" : "left-[calc(100%-8px)] items-start")}>
-      <div ref={bar} data-part="message-tools" data-open={open || undefined}
-        onPointerEnter={e => { if (e.pointerType !== "touch") show(); }} onFocus={e => { if (e.target.matches(":focus-visible")) show(); }} onPointerLeave={hide}
-        onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget) && !e.currentTarget.matches(":hover")) hide(); }}
-        onKeyDown={e => {
-          if (e.key !== "Escape" || !open || !e.currentTarget.contains(e.target as Node)) return; // a menu's own keys pass through here too
-          e.preventDefault(); e.stopPropagation();
-          setOpen(false);
-          e.currentTarget.closest<HTMLElement>("[data-message-bubble]")?.focus();
-        }}
-        className="pointer-events-auto sticky bottom-2 rounded-full opacity-0 transition-opacity duration-150 group-hover/msg:opacity-100 group-has-[:focus-visible]/msg:opacity-100 has-[[data-popup-open]]:opacity-100 data-[open]:opacity-100">
-        <div className={pill}>
+    <div className={"pointer-events-none absolute top-0 -bottom-1 z-10 flex flex-col justify-end " + (left ? "-left-[38px] right-0 fine-only:-left-[26px]" : "left-0 -right-[38px] fine-only:-right-[26px]")}>
+      <div className={"sticky bottom-2 flex before:grow" + (left ? " flex-row-reverse" : "")}>
+        <div ref={bar} data-part="message-tools" style={row ? undefined : { borderRadius: "50%" }} data-open={open || undefined}
+          onPointerEnter={e => { if (e.pointerType !== "touch") show(); }} onFocus={e => { if (e.target.matches(":focus-visible")) show(); }} onPointerLeave={hide}
+          onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget) && !e.currentTarget.matches(":hover")) hide(); }}
+          onKeyDown={e => {
+            if (e.key !== "Escape" || !open || !e.currentTarget.contains(e.target as Node)) return; // a menu's own keys pass through here too
+            e.preventDefault(); e.stopPropagation();
+            setOpen(false);
+            e.currentTarget.closest<HTMLElement>("[data-message-bubble]")?.focus();
+          }}
+          className="pointer-events-auto flex shrink-0 items-center rounded-full bg-surface opacity-0 stroke shadow-pop-sm transition-opacity duration-150 group-hover/msg:opacity-100 group-has-[:focus-visible]/msg:opacity-100 has-[[data-popup-open]]:opacity-100 data-[open]:opacity-100">
+          {row && ["👍", "❤️", "😂"].map(e => <button key={e} type="button" tabIndex={-1} aria-label={"React " + e} aria-pressed={mine.includes(e)} onClick={() => { react(e, mine.includes(e)); setOpen(false); }}
+            className={btn + (mine.includes(e) ? " [box-shadow:inset_0_0_0_1.5px_var(--an-agent-ink)]" : "")}><span className="text-[18px] leading-none">{e}</span></button>)}
           {can.react ? <ReactPopover m={m} ctx={ctx} wide all onDone={() => setOpen(false)} onClosed={closed}
             trigger={<button type="button" aria-label="React" title="All emoji" className={btn}><IconMoodSmile size={18} /></button>} /> : more}
-          {/* One element wherever it is placed, so that an open menu stays open as it moves. */}
-          {row && <div className={"rounded-[inherit] " + (!side ? "contents" : "absolute " + (side === "above" ? "bottom-full pb-1.5 " : "top-full pt-1.5 ") + (left ? "left-0" : "right-0"))}><div className={side ? pill : "contents rounded-[inherit]"}>{row}</div></div>}
+          {row && <span aria-hidden="true" className="mx-1 h-4 w-px bg-hairline" />}
+          {row && can.reply && <button type="button" aria-label="Reply" title="Reply" onClick={() => answer()} className={btn}><IconArrowBackUp size={18} /></button>}
+          {row && more}
         </div>
       </div>
     </div>
@@ -366,10 +338,10 @@ export function Confirm({ open, onOpenChange, title, children, ok, onOk, danger 
     <Dialog.Root open={open} onOpenChange={onOpenChange} modal="trap-focus" disablePointerDismissal>
       <Dialog.Portal container={portal}>
         <Dialog.Backdrop className="fixed inset-0 z-40 bg-scrim/40" />
-        <Dialog.Popup {...modal} role="alertdialog" className="fixed left-1/2 top-1/2 z-50 w-[min(440px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 rounded-3xl bg-canvas p-5 text-ink outline-none stroke shadow-pop">
-          <Dialog.Title className="font-display text-[22px] font-extrabold leading-tight">{title}</Dialog.Title>
-          <Dialog.Description render={<div />} className="mt-2 space-y-2 text-[15px] text-text-2">{children}</Dialog.Description>
-          <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+        <Dialog.Popup {...modal} role="alertdialog" className="fixed left-1/2 top-1/2 z-50 flex max-h-[calc(100dvh-32px)] w-[min(440px,calc(100vw-32px))] flex-col -translate-x-1/2 -translate-y-1/2 rounded-3xl bg-canvas p-5 text-ink outline-none stroke shadow-pop">
+          <Dialog.Title className="shrink-0 font-display text-[22px] font-extrabold leading-tight">{title}</Dialog.Title>
+          <Dialog.Description render={<div />} className="mt-2 min-h-0 space-y-2 overflow-y-auto overscroll-contain text-[15px] text-text-2">{children}</Dialog.Description>
+          <div className="mt-5 flex shrink-0 flex-col-reverse gap-2 sm:flex-row sm:justify-end">
             <Dialog.Close render={<Button variant="outline">{cancel}</Button>} />
             <Button variant={danger ? "danger" : "act"} onClick={() => { onOpenChange(false); onOk(); }}>{ok}</Button>
           </div>
@@ -384,7 +356,7 @@ export function DeleteMessage({ open, onOpenChange, m, ctx }: { open: boolean; o
   return (
     <Confirm open={open} onOpenChange={onOpenChange} title="Delete this message?" ok="Delete"
       onOk={() => void store.run((a) => a.retract(controlRef(m, ctx)), "Message deleted")}>
-      <div className="line-clamp-4 rounded-xl bg-surface px-3 py-2 text-ink stroke">{shownText(m) ? <Markdown text={shownText(m)} interactiveLinks={false} /> : "(files only)"}</div>
+      <div className="max-h-32 overflow-hidden rounded-xl bg-surface px-3 py-2 text-ink stroke">{shownText(m) ? <Markdown text={shownText(m)} interactiveLinks={false} /> : "(files only)"}</div>
       <p>It’s removed here and on devices that can read deletions. Anyone who already read it, saved its files or gave it to an agent keeps what they have.</p>
       {isRequest(m) && <p>What was sent to the agent stays on record under Details.</p>}
     </Confirm>

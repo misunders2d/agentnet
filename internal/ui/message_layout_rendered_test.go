@@ -7,3 +7,8 @@ import "testing"
 func TestMessageLayoutRendered(t *testing.T) {
 	t.Log(browserCheck(t, "testdata/message_layout_rendered.cjs"))
 }
+
+// The same inline message controls on a mouse and a narrow touch screen.
+func TestMessageControlsRendered(t *testing.T) {
+	t.Log(browserCheck(t, "testdata/message_controls_rendered.cjs"))
+}

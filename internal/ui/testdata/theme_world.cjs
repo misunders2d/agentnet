@@ -73,6 +73,7 @@ function boot() {
     api: async (p, body) => {
       const url = new URL(p, location.origin); world.requests.push(url.pathname);
       if (url.pathname === '/api/overview') return structuredClone(overview);
+      if (world.onMessageChange && url.pathname.startsWith("/api/message/")) return world.onMessageChange(url.pathname, body);
       if (url.pathname === '/api/dm') return structuredClone(views[url.searchParams.get('id')]);
       if (url.pathname === '/api/topics') { const rows = views[url.searchParams.get('conv')]?.topics || []; return { topics: structuredClone(rows), matched: rows.length }; }
       if (url.pathname.startsWith('/api/typing/status')) return { send: false, scopes: [] };
