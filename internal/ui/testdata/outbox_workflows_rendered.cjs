@@ -67,7 +67,9 @@ function prepare({gone, files, offline, marked, titled, group, human, now, moved
       try {
         await context.route('**/*', r => new URL(r.request().url()).origin === origin ? r.continue() : r.abort());
         await page.addInitScript(([source, arg, key, theme]) => { localStorage.setItem(key, theme); window.prepare = () => Function('return ' + source)()(arg); },
-          [prepare.toString(), {gone, files, offline, marked, titled, group:ids.group, human:ids.human, now, moved:{recover:{recover:true, listed:true, browser:skin === "comic"}, invalid:{recover:true, listed:true}, conflict:{recover:true, listed:true, conflict:true}, stale:{recover:true, listed:true}, refused:{recover:true, listed:true}, moved:{message:inside, listed:true}, unlisted:{message:inside}}[name], unsure:name === 'unsure'}, (skin === 'comic' ? 'agentnet' : skin) + '.theme', theme]);
+          [prepare.toString(), {gone, files, offline, marked, titled, group:ids.group, human:ids.human, now, moved:recoveryFlows[name]
+            ? {recover:true, listed:true, browser:skin === 'comic', conflict:name === 'conflict'}
+            : {moved:{message:inside, listed:true}, unlisted:{message:inside}}[name], unsure:name === 'unsure'}, (skin === 'comic' ? 'agentnet' : skin) + '.theme', theme]);
         await page.goto(origin + '/?skin=' + skin); await page.waitForFunction(() => window.ready);
         const t = {page, width, wide:width >= 1024};
         t.outbox = page.getByRole('region', {name:'Outbox', exact:true});
@@ -250,7 +252,7 @@ function prepare({gone, files, offline, marked, titled, group, human, now, moved
     };
     const invalid = async t => {
       const {page} = t; await t.open('Drafts');
-      for (const bad of [{kind:'group'}, {topics:[]}, {agents:[]}, {messages:[]}]) {
+      for (const bad of [{kind:'group'}, {topics:[]}, {agents:[]}, {messages:[]}, {role:'visitor'}, {role:'human_guest'}]) {
         await page.evaluate(patch => { fixture.original ||= structuredClone(fixture.shown); Object.assign(fixture.shown,fixture.original,patch); }, bad);
         await earlier(t).click(); await page.getByRole('button',{name:'Open that chat',exact:true}).waitFor();
         assert.equal(await page.locator('form[data-conv]').count(),0);
@@ -262,6 +264,7 @@ function prepare({gone, files, offline, marked, titled, group, human, now, moved
       await earlier(t).getByText('Briar',{exact:true}).waitFor();
       await page.evaluate(() => {
         const write = Storage.prototype.setItem;
+        fixture.enable = () => { Storage.prototype.setItem = write; };
         Storage.prototype.setItem = function (key, text) {
           if (key.includes('.draft.v1.')) throw Error('Full');
           return write.call(this, key, text);
@@ -273,11 +276,78 @@ function prepare({gone, files, offline, marked, titled, group, human, now, moved
       await t.outbox.getByRole('button',{name:'Delete draft for Briar'}).click();
       await page.getByRole('alertdialog').getByRole('button',{name:'Delete draft'}).click();
       await earlier(t).waitFor();
+      await page.evaluate(({human,now}) => {
+        const writes = fixture.bag.comicDrafts.draftWrites;
+        if (writes.has(now) || writes.get(human) !== 'fixture-revision-' + human) throw Error('Failed write changed draft revisions');
+        fixture.enable();
+      }, {human:ids.human,now});
+      await earlier(t).click();
+      await page.locator('form[data-conv="' + now + '"]').getByText('restore.txt').waitFor();
       await page.evaluate(async ({human,now}) => {
         await fixture.unmount();
         const d = fixture.bag.comicDrafts.drafts;
-        if (d[now] || await d[human].files[0].file.text() !== 'exact original' || !d[human].text) throw Error('Lost draft after storage refusal');
+        if (d[human] || await d[now].files[0].file.text() !== 'exact original' || !d[now].text) throw Error('Lost draft after storage retry');
       }, {human:ids.human,now});
+    };
+    const partial = async t => {
+      const {page} = t; await t.open('Drafts');
+      await earlier(t).getByText('Briar',{exact:true}).waitFor();
+      await page.evaluate(({human,now}) => {
+        const write = Storage.prototype.setItem;
+        Storage.prototype.setItem = function (key, text) {
+          if (key.endsWith('.draft.v1.' + human)) throw Error('Cannot clear original');
+          return write.call(this, key, text);
+        };
+        const read = fixture.intercept;
+        fixture.intercept = p => {
+          if (p.startsWith('/api/dm?') && p.includes(now)) throw Error('Destination went offline');
+          return read(p);
+        };
+      }, {human:ids.human,now});
+      const form = page.locator('form[data-conv="' + now + '"]');
+      await t.feedback(earlier(t), form);
+      await page.getByText(/earlier copy could not be cleared/).waitFor();
+      assert.equal(await form.getByRole('textbox').inputValue(), 'Unsent order draft for Pi');
+      await t.open('Drafts');
+      assert.equal(await earlier(t).count(),2);
+      assert.equal(await earlier(t).filter({hasText:'Earlier chat'}).count(),1);
+      await page.evaluate(async ({human,now}) => {
+        await fixture.unmount();
+        const {drafts, draftWrites} = fixture.bag.comicDrafts;
+        for (const id of [human,now]) {
+          const draft = drafts[id], f = draft.files[0];
+          const key = Object.keys(localStorage).find(k => k.endsWith('.draft.v1.' + id));
+          const record = JSON.parse(localStorage.getItem(key));
+          if (record.__an_draft_revision !== draftWrites.get(id) || record.text !== draft.text ||
+              await f.file.text() !== 'exact original' || !!f.staged !== (id === human)) throw Error('Lost or changed draft');
+        }
+        if (fixture.stages || fixture.requests.some(r => r.body && /send|ask|followup/.test(r.path))) throw Error('Unexpected submission');
+      }, {human:ids.human,now});
+    };
+    const retry = async t => {
+      const {page} = t; await t.open('Drafts');
+      await earlier(t).getByText('Briar',{exact:true}).waitFor();
+      await page.evaluate(() => { fixture.intercept = p => p.startsWith('/api/dm?') ? new Promise((_, reject) => fixture.held.push(reject)) : undefined; });
+      await t.feedback(earlier(t), t.saved);
+      await page.evaluate(() => { fixture.moves(); fixture.held.shift()(Error('Offline')); });
+      await t.retry.waitFor(); assert.equal(await t.opening.getAttribute('aria-busy'),'false');
+      await t.feedback(t.retry, page.locator('form[data-conv="' + now + '"]').getByText('restore.txt'));
+    };
+    const labels = async t => {
+      const {page} = t; await t.open('Drafts');
+      await earlier(t).getByText('Briar',{exact:true}).waitFor();
+      const reads = () => page.evaluate(human => fixture.requests.filter(r => r.path.startsWith('/api/dm?') && r.path.includes(human)).length,ids.human);
+      const initial = await reads();
+      for (let n=0; n<3; n++) {
+        await page.evaluate(() => { fixture.overview.dms.reverse(); fixture.overview.dms.forEach(d => d.count++); fixture.push(); });
+        await settle(page);
+      }
+      assert.equal(await reads(),initial,'activity pushes must not reread full missing chats');
+      await page.evaluate(now => { fixture.overview.dms.find(d => d.id === now).peer = null; fixture.push(); },now);
+      await earlier(t).getByText('Saved conversation',{exact:true}).waitFor();
+      await earlier(t).click(); await t.opening.locator('header').waitFor();
+      await page.locator('section[aria-busy=false]').filter({has:t.saved}).waitFor();
+      assert.equal(await page.locator('form[data-conv]').count(),0);
     };
     const stale = async t => {
       const {page} = t; await t.open('Drafts');
@@ -347,7 +417,8 @@ function prepare({gone, files, offline, marked, titled, group, human, now, moved
       const sheet = page.getByRole('dialog', {name:'Schedule message', exact:true}); await sheet.waitFor(); await settle(page); await t.shot('review'); await page.keyboard.press('Escape'); await sheet.waitFor({state:'detached'}); await settle(page);
       assert.equal(await review.evaluate(e => e.getRootNode().activeElement === e), true, 'the cursor returns to Review save');
     };
-    const flows = {recover, conflict, stale, refused, invalid, unsure, moved, unlisted, held, rapid, failed, deleted, reminders, scheduled}, work = [];
+    const recoveryFlows = {recover, conflict, stale, refused, invalid, partial, retry, labels};
+    const flows = {...recoveryFlows, unsure, moved, unlisted, held, rapid, failed, deleted, reminders, scheduled}, work = [];
     for (const [skin, theme, width] of [['office', 'dark', 1280], ['comic', 'light', 390]]) for (const [name, body] of Object.entries(flows)) work.push(() => run(name, skin, theme, width, body));
     for (const [skin, theme, width] of [['office', 'light', 1280], ['comic', 'dark', 1280], ['office', 'dark', 390], ['comic', 'light', 320]]) work.push(() => run('narrow', skin, theme, width, narrow));
     await Promise.all(Array.from({length:4}, async () => { for (let next; (next = work.shift());) await next(); }));

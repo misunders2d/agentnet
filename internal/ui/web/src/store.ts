@@ -6,20 +6,19 @@
 // again with a new host when the person switches workspace, so nothing here
 // can act on another workspace by accident.
 import { pendingSends, sendID } from "./optimistic.mjs";
-import { savedSendDrafts, readPending, sameRealm, type SavedDraftOwner, type SavedSendDraft } from "./send-journal.mjs";
+import { savedSendDrafts, readPending, type SavedDraftOwner, type SavedSendDraft } from "./send-journal.mjs";
 import { savedStorage, savedReadOnly, readOnlyTitle } from "./saved-storage";
 import { useSyncExternalStore } from "react";
 import { api, errorText, type Api, type ReminderResult, type T } from "./api";
 import type { Host, HostEvent, OpenContext } from "./host";
-import { agentTargets, decode } from "./features/Composer.mentions";
-import { splitMedia } from "./features/media-text.mjs";
-import { currentCatalogAgents, scopeMatches, directChatKey, messageProof, messageTarget, latestReviewReport } from "./model";
+import { draftRecovery, draftOwner, loadDrafts, type DraftOpen } from "./draft-recovery";
+import { currentCatalogAgents, directChatKey, messageProof, messageTarget, latestReviewReport } from "./model";
 import { mainPreferences, personRoots } from "./person-topics.mjs";
 import { skin as brand } from "./skin/brand";
 import { share } from "./structural";
 import { scheduleSaves, type ScheduleSave } from "./schedule-saves";
 import { chatPreferences } from "./chat-preferences";
-import { mergedDraftDestination, MovedChat, checkMoved, deletedMessage, exactLanding, failedLanding, failedOpen, leaveUnloaded, nothingOpen, startLanding, viewRequests } from "./exact-landing";
+import { MovedChat, checkMoved, deletedMessage, exactLanding, failedLanding, failedOpen, leaveUnloaded, nothingOpen, startLanding, viewRequests } from "./exact-landing";
 import { clearScheduledDraft, type ScheduleAttempt } from "./features/Composer.schedule-model";
 import { replyText } from "./reply-quote.mjs";
 import { canRetireMessageChange, contentVersion, messageChangeKey, messageVersion, messageMatches, changeConfirmed, presentMessage, queuedRev, type MessageChange } from "./message-changes";
@@ -41,7 +40,6 @@ const groupVersion = (t: T.DMThread | T.DMSummary) => JSON.stringify([t.title, t
 
 export const topicChangeKey = (c: Pick<T.TopicChange, "conv" | "peer" | "id" | "root">) => JSON.stringify([c.conv || "", c.peer || "", c.root ? "root" : c.id || ""]);
 
-type DraftOpen = { draft: Draft; destination?: { id: string; person: string } };
 const draftsKey = (ws: string) => brand.storage + ".drafts." + ws;
 
 // unsentIn: what a reload would lose: a draft's text or files, or a send
@@ -182,7 +180,7 @@ export class Store {
       (id, conv) => this.releaseSendDraft(id, conv));
     this.state = {
       tab: "chats", overview: null, open: null, pending: null, views: {}, dm: null, thread: null, typing: null, invitations: [], attentionReplies: {}, reactionPending: {}, dismissPending: {}, messageChanges: {}, reminderChanges: {}, blockPending: {}, muteChanges: {},
-      conn: "loading", version: "", newVersion: "", unsent: false, drafts: this.loadDrafts(), scheduleSaves:{}, toasts: [], working: false, messageLanding: null, loadError: "", groupContextPending: "", invite: null, topicBusy: {}, topicPreviews: {}, panel: false, section: "", agentNames: {}, readVisit: null, contentRevision: 0,
+      conn: "loading", version: "", newVersion: "", unsent: false, drafts: loadDrafts(host, this.savedDrafts, this.draftWrites, () => { this.draftStorageError = true; }), scheduleSaves:{}, toasts: [], working: false, messageLanding: null, loadError: "", groupContextPending: "", invite: null, topicBusy: {}, topicPreviews: {}, panel: false, section: "", agentNames: {}, readVisit: null, contentRevision: 0,
     };
     const saved=host.workspaces?.state?.(host.workspace.id)?.comicDrafts as {handle?:string;open:Open;dm:T.DMThread|null;thread:T.Thread|null;tab:State['tab'];draftWrites?:Map<string,string>}|undefined;
     if(saved&&saved.handle===host.workspace.handle){
@@ -1717,13 +1715,8 @@ export class Store {
     if (o.focus || o.kind === "dm" && o.preview) o = { ...o, focusSeq: ++this.focusSeq };
     if (o.kind === "thread" && !o.peer) o = { ...o, peer: this.threadPeer(o.id) };
     const cur = this.state.open;
-    // An earlier chat may still be cached after the list has replaced its ID.
-    // Show the saved words, never that obsolete editor, during verification.
-    if (recover && o.kind === "dm" && this.state.views[o.id] && !this.state.overview?.dms?.some(d => d.id === o.id)) {
-      const views = { ...this.state.views };
-      delete views[o.id];
-      this.set({ views });
-    }
+    const views = recover && o.kind === "dm" && this.recoveryDrafts.bind(o, recover);
+    if (views) this.set({ views });
     const cached = this.state.views[o.id];
     const differentPending = this.state.pending && (this.state.pending.kind !== o.kind || this.state.pending.id !== o.id);
     if (!cur || cur.kind !== o.kind || cur.id !== o.id || differentPending) this.beginReadVisit(undefined, o);
@@ -1773,7 +1766,7 @@ export class Store {
       return;
     }
     const m = this.state.messageLanding;
-    if (m?.target.reminder !== o) return this.open({ ...o }, true);
+    if (m?.target.reminder !== o) return this.open({ ...o }, true, this.recoveryDrafts.retry(o));
     this.set({ messageLanding: { ...m, target: { ...m.target, reminder: { ...o } } } });
     await this.retryMessageLanding(false, true);
   }
@@ -1966,10 +1959,14 @@ export class Store {
     if (!current()) return;
     const o: NonNullable<Open> = kind === "dm" ? { kind, id: view.id, focus: id, focusSeq: ++this.focusSeq }
       : { kind, id: view.id, focus: id, focusSeq: ++this.focusSeq, peer: target.reminder?.kind === "thread" && !target.reminder.peer ? undefined : (view as T.Thread).peer };
+    this.enterVerified(o, view);
+  }
+
+  private enterVerified(o: NonNullable<Open>, view: View) {
     this.beginReadVisit(view);
-    this.set({ ...this.viewPatch(o, view, this.state.open?.id === o.id), open: o, pending: null, tab: "chats", messageLanding: null });
+    this.set({ ...this.viewPatch(o, view, this.state.open?.id === o.id), open: o, pending: null, failedOpen: null, tab: "chats", messageLanding: null });
     this.markOpenRead();
-    if (kind === "dm") void this.loadTyping();
+    if (o.kind === "dm") void this.loadTyping();
   }
 
   // openChannel opens the conversation a browser notification's channel
@@ -2001,7 +1998,6 @@ export class Store {
   // only remembered.
   private async loadOpen(o: Open = this.state.open, fresh = false, recover?: DraftOpen): Promise<boolean> {
     if (!o) return false;
-    const owner = recover && this.draftOwner();
     const visit = this.readAcknowledged;
     const wanted = () => this.alive && (this.state.open === o || this.state.pending === o);
     const { result: ahead, seq: fetchSeq } = this.views.read(this.api, o, fresh);
@@ -2049,19 +2045,13 @@ export class Store {
       const groupPending = o.kind === "dm" && e !== null && typeof e === "object" && "code" in e && e.code === "group_context_pending";
       if (this.views.latest(o.id) !== ahead) return false;
       if (!wanted()) return false;
-      if (recover && owner && e instanceof MovedChat && this.state.open === o &&
-          mergedDraftDestination(o.id, e.view, this.state.overview) && !e.view.frozen) {
-        try {
-          if (recover.destination && (recover.destination.id !== e.to || recover.destination.person !== e.view.peer.person))
-            throw Error("The destination changed. Check Drafts and try again.");
-          const known = this.state.views[e.to] as T.DMThread | undefined;
-          if (known && (known.peer.person !== e.view.peer.person || (known.seq || 0) > (e.view.seq || 0)))
-            throw Error("The destination changed. Check Drafts and try again.");
-          this.recoverMergedDraft(o.id, e.view, recover.draft, owner);
-          this.keep(e.to, e.view);
-          await this.open({ kind: "dm", id: e.to }, true);
+      if (recover && e instanceof MovedChat && this.get().open === o && this.state.tab === "chats") {
+        const restored = this.recoveryDrafts.restore(o, e.view);
+        if (!wanted() || this.get().open !== o) return false;
+        if (restored) {
+          this.enterVerified({ kind: "dm", id: e.to, unread: true }, e.view);
           return false;
-        } catch (error) { this.toast(errorText(error), "error"); }
+        }
       }
       const said = this.state.failedOpen === o; // later changes read it again: say it once
       this.set(failedOpen(this.state, o, e, groupPending));
@@ -2272,35 +2262,7 @@ export class Store {
   private namesBackoff = new Map<string, { fails: number; until: number; agents: Set<string> }>();
 
   // ---- drafts, kept per workspace and conversation; File objects stay in memory
-  private loadDrafts(): Record<string, Draft> {
-    const saved=this.host.workspaces?.state?.(this.host.workspace.id)?.comicDrafts as
-      {handle?:string;drafts:Record<string,Draft>;draftWrites?:Map<string,string>}|undefined;
-    try {
-      const persisted=this.savedDrafts.all();
-      return Object.fromEntries(Object.entries(persisted).map(([conv,value])=>{
-        this.draftWrites.set(conv,value.revision);
-        const memory=saved && saved.handle===this.host.workspace.handle && saved.draftWrites?.get(conv)===value.revision ? saved.drafts[conv] : undefined;
-        const draft=memory || value.draft;
-        return [conv,{...draft,files:memory?.files?.map(f=>f.preparing?{...f,preparing:false,mediaProgress:undefined,mediaNote:"Preparation was interrupted. The original file is kept."}:f)}];
-      }));
-    } catch {
-      this.draftStorageError=true;
-      return saved && saved.handle===this.host.workspace.handle ? {...saved.drafts} : {};
-    }
-  }
-
-  private draftOwner(): SavedDraftOwner | undefined {
-    const me=this.state.overview?.me,workspace=this.host.workspace,members=this.host.workspaces;
-    if(!me?.address || !me.fingerprint || (workspace.handle || "")!==this.draftHandle
-      || workspace.address && workspace.address!==me.address || workspace.state && workspace.state!=="enrolled")return;
-    if(members?.has && !members.has(workspace.id))return;
-    if(members?.list){
-      const current=members.list().find(w=>w.id===workspace.id);
-      if(!current || current.state!=="enrolled" || (current.handle || "")!==this.draftHandle
-        || current.address && current.address!==me.address || current.endpoint!==workspace.endpoint || !sameRealm(workspace.realm,current.realm))return;
-    }
-    return {workspace:this.host.workspace.id,handle:this.draftHandle,endpoint:this.host.workspace.endpoint || "",realm:this.host.workspace.realm || "",address:me.address,fingerprint:me.fingerprint};
-  }
+  private draftOwner() { return draftOwner(this.host, this.draftHandle, this.state.overview); }
   private draftStorageChanged = (event: StorageEvent) => {
     if(this.alive && this.savedDrafts.isStorageKey(event.key)){
       // Every older write is recorded (a reload trusts only the last one seen); the notice shows once.
@@ -2339,55 +2301,13 @@ export class Store {
 
   draft(conv: string): Draft { return this.state.drafts[conv] || { text: "" }; }
 
-  private checkDraft(conv: string, expected: Draft | undefined, owner = this.draftOwner()) {
-    if (!this.alive || !owner || savedReadOnly() || JSON.stringify(this.draftOwner()) !== JSON.stringify(owner))
-      throw Error("Drafts cannot be changed in this window.");
-    const saved = this.savedDrafts.read(conv, owner);
-    const revision = this.draftWrites.get(conv);
-    if (this.state.drafts[conv] !== expected || (revision === undefined
-        ? Object.keys(saved.draft).some(k => k !== "text") || saved.draft.text
-        : saved.revision !== revision))
-      throw Error("The draft changed. Check Drafts and try again.");
-  }
+  private recoveryDrafts = draftRecovery({
+    state: () => this.state, owner: () => this.alive ? this.draftOwner() : undefined,
+    saved: () => this.savedDrafts, writes: () => this.draftWrites,
+    save: (id, draft) => this.saveDraftNow(id, draft), warn: message => this.toast(message, "error"),
+  });
 
-  deleteDraft(conv: string, expected: Draft) {
-    try {
-      this.checkDraft(conv, expected);
-      this.saveDraftNow(conv, { text: "", topic: expected.topic });
-      for (const f of expected.files || []) if (f.url) URL.revokeObjectURL(f.url);
-    } catch (error) { this.toast(errorText(error), "error"); }
-  }
-
-  private recoverMergedDraft(from: string, view: T.DMThread, draft: Draft, owner: SavedDraftOwner) {
-    const to = view.id;
-    this.checkDraft(from, draft, owner);
-    const current = this.state.drafts[to];
-    this.checkDraft(to, current, owner);
-    if (current?.text || current?.files?.length || current?.replyTo || current?.agent || current?.newTopic)
-      throw Error("Both drafts were kept. Send or clear the current draft, then open the earlier one again.");
-    const topic = draft.newTopic ? "__new__" : draft.topic || "";
-    const { text, spans } = decode(splitMedia(draft.text).typed);
-    if ((draft.topic && !draft.newTopic && !view.topics?.some(t => t.id === topic)) ||
-        (draft.replyTo && !view.messages?.some(m => !m.deleted && (m.id === draft.replyTo || m.lid === draft.replyTo) && (m.topic || "") === topic)) ||
-        agentTargets(text, spans, draft.agent).some(pid => !view.agents?.some(a => a.pid === pid && a.can_ask && scopeMatches(a, topic))))
-      throw Error("The original topic, reply or agent is unavailable. Your earlier draft was kept.");
-    if (draft.files?.some(f => f.nativeReading || f.preparing))
-      throw Error("A file is still being prepared. Open this draft again when it finishes.");
-    // The single writing window saves the destination first. If clearing the
-    // source fails, both copies survive with independent attachment previews.
-    const files = draft.files?.map(f => ({ ...f, staged: undefined, url: f.url ? URL.createObjectURL(f.file) : undefined }));
-    const restored = { ...draft, files };
-    try { this.saveDraftNow(to, restored); }
-    catch (error) {
-      for (const f of files || []) if (f.url) URL.revokeObjectURL(f.url);
-      throw error;
-    }
-    this.checkDraft(to, restored, owner);
-    this.checkDraft(from, draft, owner);
-    try { this.saveDraftNow(from, { text: "" }); }
-    catch { throw Error("Your draft was restored, but the earlier copy could not be cleared. Both are in Drafts."); }
-    for (const f of draft.files || []) if (f.url) URL.revokeObjectURL(f.url);
-  }
+  deleteDraft = this.recoveryDrafts.remove;
 
   private captureQueuedSendDraft(conv: string, message: NonNullable<T.DMThread["messages"]>[number], prior?: PendingSendDraft): PendingSendDraft | undefined {
     const owner=this.draftOwner();if(!owner)throw Error("Current workspace identity is unavailable. The message was kept.");

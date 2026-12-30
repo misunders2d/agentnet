@@ -5,7 +5,7 @@ import type { T } from "../api";
 import { firstLine, historicalAgentName, personName, threadRow } from "../model";
 import { useStore, type Draft, type Open, type View } from "../store";
 import { decode } from "./Composer.mentions";
-import { mergedDraftDestination } from "../exact-landing";
+import { memberPerson, mergedDraftDestination } from "../draft-recovery";
 import { savedReadOnly } from "../saved-storage";
 import { Confirm } from "./Message.actions";
 import { Empty, SearchBox, rowIcon, rowMeta, rowText, rowTitle, searchInput } from "./Outbox.parts";
@@ -46,18 +46,23 @@ export function DraftsView() {
   const [merged, setMerged] = useState<Record<string, { id: string; person: string }>>({});
   const missing = Object.keys(drafts).filter(id => (drafts[id].text || drafts[id].files?.length) &&
     /^[a-f0-9]{64}$/.test(id) && !overview?.dms?.some(d => d.id === id)).join(",");
+  // Activity, timestamps and ordering change on every push. Only changes
+  // to the candidate member DMs can invalidate a lookup.
+  const recipients = useMemo(() => missing && JSON.stringify(overview?.dms?.filter(memberPerson)
+    .map(d => [d.id, memberPerson(d)]).sort()), [missing, overview?.dms]);
   useEffect(() => {
-    if (!missing) return;
+    setMerged({});
+    if (!missing || !recipients) return;
     let left = false;
     for (const id of missing.split(",")) {
       void store.api.dm(id).then(view => {
         if (left) return;
         const row = mergedDraftDestination(id, view, store.get().overview);
-        if (row) setMerged(old => ({ ...old, [id]: { id: row.id, person: row.peer.person! } }));
+        if (row) setMerged(old => ({ ...old, [id]: { id: row.id, person: memberPerson(row) } }));
       }).catch(() => { /* The original is still available to open, retry or delete. */ });
     }
     return () => { left = true; };
-  }, [store, missing, overview?.dms]);
+  }, [store, missing, recipients]);
   const rows = useMemo(() => Object.entries(drafts)
     .filter(([, draft]) => !!draft.text || !!draft.files?.length)
     .map(([id, draft]) => {
@@ -65,7 +70,7 @@ export function DraftsView() {
       const destination = draftDestination(id, draft, view, overview, names);
       const link = merged[id];
       const moved = link && !overview?.dms?.some(d => d.id === id) &&
-        overview?.dms?.find(d => d.id === link.id && (d.kind === undefined || d.kind === "dm") && d.peer.person === link.person);
+        overview?.dms?.find(d => d.id === link.id && memberPerson(d) === link.person);
       if (moved) {
         destination.title = personName(moved.peer);
         destination.scope = "Earlier chat · " + destination.scope;

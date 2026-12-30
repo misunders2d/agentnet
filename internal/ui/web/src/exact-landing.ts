@@ -42,17 +42,6 @@ export class MovedChat extends Error {
   }
 }
 
-/** DMPage resolves the old id through ContinuityConversation. ChatViewMark
- * lists that exact person's DM family. A redirect, label or device address
- * alone never justifies transferring unsent words to another conversation.
- * Browser DMs omit kind on both rows. Groups always have kind "group". */
-export function mergedDraftDestination(from: string, view: T.DMThread, overview: T.Overview | null) {
-  if (view.id === from || (view.kind !== undefined && view.kind !== "dm") || !view.peer.person ||
-      !view.scope?.includes("c:" + from) || !view.scope.includes("c:" + view.id) ||
-      overview?.dms?.some(d => d.id === from)) return;
-  return overview?.dms?.find(d => d.id === view.id && (d.kind === undefined || d.kind === "dm") && d.peer.person === view.peer.person && !d.frozen);
-}
-
 /** Read one conversation. The DMs of a person who recovered their account are
  *  one chat under one id, and a read of any other of them answers with that
  *  one. It is refused here, so it is never remembered, shown or written in as
@@ -60,6 +49,7 @@ export function mergedDraftDestination(from: string, view: T.DMThread, overview:
 async function readView(api: Api, o: Destination): Promise<View> {
   if (o.kind !== "dm") return api.thread(o.id);
   const view = await api.dm(o.id);
+  if (!view.peer && view.kind !== "group") throw Error("This chat’s recipient is unavailable. Try again.");
   if (view.id !== o.id) throw new MovedChat(view);
   return view;
 }

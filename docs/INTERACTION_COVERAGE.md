@@ -530,10 +530,20 @@ receive text and files. The destination is saved and checked before the
 earlier copy clears. No send or upload runs. File bytes have the ordinary
 draft lifetime in this window.
 
+Retry repeats the selected draft and workspace checks. The verified view
+opens directly, without a second navigation read. A failed source clear
+opens the restored copy and warns that both drafts remain. Only member DMs
+qualify. Activity-only overview updates reuse the lookup. A changed identity
+invalidates the label. `merged_drafts_store_check.cjs`, run by
+`TestConversationLinkStore`, checks absent peers, rejected roles, exact
+reply IDs and outgoing local IDs, agent authors and continuations, ordinary
+replies, quoted text, file-only drafts and superseded reads.
+
 `outbox_workflows_rendered.cjs` covers the earlier chat name, opening,
 unchanged file bytes, discarded staging handles, conflicting drafts,
-Delete draft, Keep it, storage refusal, changed person, wrong group,
-missing topic, agent or reply, and leaving during a held read. Synthetic
+Delete draft, Keep it, storage refusal and retry, failed source clear,
+changed person, missing peer, activity pushes, wrong group, missing topic,
+agent or reply, leaving during a held read and retrying a failed read. Synthetic
 Chromium runs used Office dark at 1280 px with native DM fields and Comic
 light at 390 px with omitted browser DM kind. They do not exercise a device
 or live account recovery.
