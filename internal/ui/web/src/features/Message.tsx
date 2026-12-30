@@ -40,7 +40,7 @@ import { MessageFiles, fileIndexes, hasFiles, picturesOnly } from "./Message.fil
 import { EmojiDialog, Reactions, ReactionTargets } from "./Message.reactions";
 import { ActionSheet, DeleteMessage, DetailsSheet, EditBox, MessageMenu, Toolbar, inside, toolRoom, toolsHeld, useTouchGestures, discardEditDraft, type Acts, type Can } from "./Message.actions";
 import {
-  adjacentMessage, agentLabel, agentOf, agentReplied, answerTo, ev, excerpt, historicalTargetLabel, isReply, isRequest, isThreadMsg, lower, problem, referenceParent, requestLabel, requestState, shownText, whoWrote, working,
+  adjacentMessage, agentLabel, agentOf, agentReplied, answerTo, dismissedApproval, ev, excerpt, historicalTargetLabel, isReply, isRequest, isThreadMsg, lower, problem, referenceParent, requestLabel, requestState, shownText, whoWrote, working,
   type AnyMsg, type Ctx, type Who,
 } from "./Message.model";
 import { RemindSheet, ReminderLine, ReminderChangeStatus } from "./Reminders";
@@ -624,7 +624,7 @@ function Under({ m, ctx, all, who, status, answer, left, onDetails, onJump, read
   const label = requestLabel(m, ctx); // which device and exact agent: Details
   const right = who.mine && !left;
   const rawDetail = isThreadMsg(m) ? m.detail : m.job_detail || m.detail;
-  const detail = localRunningDetail(rawDetail || "", working(m, all, ctx));
+  const detail = dismissedApproval(m) ? "" : localRunningDetail(rawDetail || "", working(m, all, ctx));
   const edit = m.edited && !m.deleted && editOutcome(m.edit_execution);
   if (label || edit || inlineResolve) {
     const st = requestState(m, all, ctx);

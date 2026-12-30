@@ -59,6 +59,12 @@ if(variant==='dismissed-approval'){
  fixture.overview.group_invitations=[];fixture.thread.guests=[];
  const host=fixture.thread.members[1],pid='dismissed-agent';
  fixture.thread.agents=[{pid,host,inviter:host,state:'dismissed',shared:[]}];
+ const detail='not run: the agent left the chat';
+ const incoming={dir:'in',kind:'question',from:host.address,at:'2026-10-05T10:01:00Z',pid,actions:[],can:[]};
+ fixture.thread.messages.push(
+  {...incoming,id:'local-job',lid:'local-job',body:'Dismissed on host',target:fixture.overview.me,state:'not_run',detail,job_detail:detail},
+  {...incoming,id:'observer',lid:'observer',body:'Dismissed for observer',target:host,exec:{state:'not_run',host:host.address,detail}},
+  {...incoming,id:'failed-job',lid:'failed-job',body:'Actual failure',target:fixture.overview.me,state:'failed',job_detail:'Real failure'});
  for(const stale of [false,true]){
   const id=stale?'stale-host':'live-host';
   fixture.thread.messages.push({id,lid:id,from:fixture.overview.me.address,dir:'out',kind:'question',body:'Dismissed '+id,at:'2026-10-05T10:01:00Z',pid,target:{address:host.address,fingerprint:host.fingerprint},exec:{state:'not_run',host:host.address,stale,detail:'not run: the agent left the chat'},actions:[],can:[]});
@@ -1008,12 +1014,15 @@ if(process.env.AGENTNET_REPLY_AGENT_TAG==='1'){
 if(process.env.AGENTNET_DISMISSED_APPROVAL==='1'){
  const {page,context}=await openCase('dismissed-approval');
  try {
-  for(const id of ['live-host','stale-host']){
+  for(const id of ['live-host','stale-host','local-job','observer']){
    const row=page.locator('[data-mid="'+id+'"]');await row.waitFor();
    const caption=row.getByText('Not run: the agent left the chat',{exact:true});
    assert(await caption.isVisible(),skin+' '+width+' '+id+' '+await row.innerText());
    assert.doesNotMatch(await row.innerText(),/Didn.t finish|Waiting for approval|Ask again/);
+   assert.match(await caption.getAttribute('class'),/text-muted/);
+   assert.equal((await row.innerText()).match(/not run: the agent left the chat/gi)?.length,1);
   }
+  assert.match(await page.locator('[data-mid="failed-job"]').innerText(),/Didn.t finish/);
   console.log('Dismissed approval visible, live and stale',skin,width);
  } finally {await context.close();}
  continue;

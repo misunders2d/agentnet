@@ -26,7 +26,7 @@ func ownPhoneAddedRemoved(t *testing.T, owner *Agent, at ...*Agent) (with, witho
 	}
 	prev := me.roster
 	with, phone = signedPhoneAddition(t, owner, prev, strings.Split(owner.Address, "/")[0]+"/old-phone")
-	without = protocol.PersonRoster{Person: prev.Person, Label: prev.Label, Seq: with.Seq + 1, Prev: with.Hash(), Devices: slices.Clone(prev.Devices), HumanKeys: prev.Humans(), By: owner.Self().Fingerprint()}
+	without = protocol.PersonRoster{Person: prev.Person, Label: prev.Label, Email: prev.Email, Seq: with.Seq + 1, Prev: with.Hash(), Devices: slices.Clone(prev.Devices), HumanKeys: prev.Humans(), By: owner.Self().Fingerprint()}
 	without.Sign(owner.id.Sign)
 	if _, err := without.VerifyNext(with); err != nil {
 		t.Fatal(err)
@@ -49,7 +49,7 @@ func signedPhoneAddition(t *testing.T, owner *Agent, prev protocol.PersonRoster,
 		t.Fatal(err)
 	}
 	phone = id.Public(address)
-	with = protocol.PersonRoster{Person: prev.Person, Label: prev.Label, Seq: prev.Seq + 1, Prev: prev.Hash(), Devices: append(slices.Clone(prev.Devices), phone),
+	with = protocol.PersonRoster{Person: prev.Person, Label: prev.Label, Email: prev.Email, Seq: prev.Seq + 1, Prev: prev.Hash(), Devices: append(slices.Clone(prev.Devices), phone),
 		HumanKeys: append(prev.Humans(), phone.Fingerprint()), By: owner.Self().Fingerprint()}
 	with.Join = ed25519.Sign(id.Sign, protocol.JoinBytes(with.Person, with.Seq, with.Prev, phone))
 	with.Sign(owner.id.Sign)
@@ -553,6 +553,82 @@ func TestGroupRetiredTaskKeyBeforeAcceptance(t *testing.T) {
 			}
 			if p = stateAt(t, w.bob, pid); !p.Claimable() || !slices.Equal(p.TaskKeys, []string{current}) {
 				t.Fatalf("after acceptance: %s held=%d keys=%v", p.State, p.Held, p.TaskKeys)
+			}
+		})
+	}
+}
+
+// The signed group slot still names the lost person. Only that slot and
+// its verified successor can supply inert device evidence for this epoch.
+func TestGroupRetiredTaskKeyAfterRecovery(t *testing.T) {
+	w := newMEL736OneWorld(t)
+	host, lost := w.admin, mel736OneJoin(t, w, "lost")
+	if _, err := host.CreatePerson(w.ctx, "Host"); err != nil {
+		t.Fatal(err)
+	}
+	stopHost := runAgent(t, host)
+	stop := runAgent(t, lost)
+	publishGroupFixtureCaps(t, lost, true)
+	publishGroupFixtureCaps(t, host, true)
+	packet, err := host.CreateGroup(w.ctx, "Recovery")
+	if err != nil {
+		t.Fatal(err)
+	}
+	packet = groupJoinWithHistory(t, host, lost, packet, nil)
+	stop()
+	old, _, _ := lost.Person()
+	me, _, _ := host.store.selfPerson(host.Address)
+	for _, remove := range []bool{true, false} {
+		if err := host.ChangeGoogleAccess(w.ctx, protocol.GoogleAccessChange{Email: old.Email, Remove: remove}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fresh := mel736OneJoin(t, w, "fresh")
+	current, _, _ := fresh.Person()
+	if _, err := host.refreshPerson(w.ctx, current.Person, false); err != nil {
+		t.Fatal(err)
+	}
+	stopHost()
+	_, _, phone := ownPhoneAddedRemoved(t, fresh, host)
+	member, _ := packet.State.Member(old.Person)
+	owner, _ := packet.State.Member(me.info.Person)
+	epoch, own := member.Admission.Hash(), owner.Admission.Hash()
+	conv := packet.State.Conv
+	m, err := membersIn(host.store.db, conv)
+	if err != nil || m.keyEpoch(fresh.Self().Fingerprint()) != epoch {
+		t.Fatalf("recovered admission missing: %v", err)
+	}
+	for _, tc := range []struct {
+		name, fp, admission string
+		valid               bool
+	}{
+		{"previous person", lost.Self().Fingerprint(), epoch, true},
+		{"current person", phone.Fingerprint(), epoch, true},
+		{"wrong admission", lost.Self().Fingerprint(), own, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pid := protocol.NewID()
+			invite := signedEvent(t, host, me.roster, conv, pid, protocol.EventInvite, "", func(e *protocol.ParticipationEvent) {
+				e.Author.GroupAdmission = own
+				e.Host = &protocol.ParticipationHost{Person: me.info.Person, Address: host.Address, Fingerprint: host.Self().Fingerprint()}
+				e.Audience = protocol.AudienceRoom
+				e.Group = &protocol.ParticipationGroup{Seq: packet.State.Seq, Hash: packet.State.Hash(), HostRole: "member", HostAdmission: own, TaskAdmissions: []string{own, tc.admission}}
+				e.TaskKeys = []string{host.Self().Fingerprint(), tc.fp}
+			})
+			events := []protocol.ParticipationEvent{invite}
+			if err := m.loadHosts(host.store.db, events); err != nil {
+				t.Fatal(err)
+			}
+			p := resolve(conv, pid, events, m)
+			witness := packet
+			witness.Proof = nil
+			witness.Memberships = events
+			history, err := groupHistoryMembers(host.store.db, packet.Root, HistoryItem{PID: pid, GroupHistory: &witness})
+			if err == nil && (history.memberKey(tc.fp) || history.keyEpoch(fresh.Self().Fingerprint()) != "") {
+				t.Fatal("retired task evidence changed historical membership")
+			}
+			if (p.State == PartInvited) != tc.valid || (err == nil) != tc.valid || tc.valid && !slices.Equal(p.TaskKeys, []string{host.Self().Fingerprint()}) {
+				t.Fatalf("state=%s keys=%v history=%v", p.State, p.TaskKeys, err)
 			}
 		})
 	}

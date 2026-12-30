@@ -79,7 +79,18 @@ func (a *Agent) projectDismissedApproval(conv string, m dmMembers, msg *ConvMess
 	// A verified dismissal ends this approval even if the host
 	// cannot send another status (notably in a closed group).
 	// Settle answers first. Never infer whether a run finished.
-	if msg.Dir == "out" && msg.PID != "" && e.State == stateAwaiting && e.Attempt == 0 {
+	if msg.PID != "" && e.State == stateAwaiting && e.Attempt == 0 {
+		// On the host an earlier published approval can outlive the job.
+		// Its actual outcome wins, even if the next status cannot be sent.
+		if msg.Target != nil && msg.Target.Address == a.Address && msg.Target.Fingerprint == a.Self().Fingerprint() && !msg.Replica && msg.Job != "" {
+			if state, detail, ok := statusOf(msg.Job); ok {
+				if msg.Job == stateNotRun && msg.JobAttempt == 0 && msg.JobDetail == dismissedApprovalDetail {
+					detail = dismissedApprovalDetail
+				}
+				e.State, e.Detail, e.Attempt, e.Stale = state, detail, msg.JobAttempt, false
+			}
+			return nil
+		}
 		p, seen := awaiting[msg.PID]
 		if !seen {
 			var err error

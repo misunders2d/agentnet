@@ -248,8 +248,13 @@ export function answerTo(m: AnyMsg, all: AnyMsg[], ctx?: Pick<Ctx, "overview">) 
 }
 
 export function dismissedApproval(m: AnyMsg): boolean {
-  return !isThreadMsg(m) && m.dir === "out" && !!m.pid && m.exec?.state === "not_run" &&
-    !m.exec.attempt && m.exec.detail === "not run: the agent left the chat";
+  if (isThreadMsg(m) || !isRequest(m) || !m.pid || m.excerpt_pid || m.exec?.attempt) return false;
+  const reason = "not run: the agent left the chat";
+  // Only the host has a local job. Its zero-attempt dismissal can be
+  // visible before any status was sent, or alongside the old approval.
+  if (m.dir === "in" && !m.replica && m.state === "not_run" && m.job_detail === reason &&
+      (!m.exec || m.exec.state === "awaiting")) return true;
+  return m.exec?.state === "not_run" && m.exec.detail === reason;
 }
 
 /** requestState: how far a question or task got, only as its executor or the
@@ -265,12 +270,10 @@ export function requestState(m: AnyMsg, all: AnyMsg[], ctx?: Pick<Ctx, "overview
   if (answer && !clarification) return { text: m.kind === "task" ? "Done" : "Answered", tone: "ok" };
   const snapshot = terminalStopLabel(m.stop,m.exec);
   if (snapshot) return {text:snapshot,tone:"muted"};
+  if (dismissedApproval(m)) return { text: "Not run: the agent left the chat", tone: "muted" };
   const e = m.exec;
   if (e && e.state) {
     if (e.state === "unavailable") return { text: "Host removed", tone: "muted" };
-    if (dismissedApproval(m)) {
-      return { text: "Not run: the agent left the chat", tone: "muted" };
-    }
     const w = requestWord(m, clarification, e.state);
     if (w) return { text: w + (e.stale ? " · last known" : ""), tone: tone(e.state) };
   }

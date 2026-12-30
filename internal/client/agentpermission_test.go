@@ -347,13 +347,18 @@ func TestDismissedAgentAwaitingQuestion(t *testing.T) {
 		t.Run(scope, func(t *testing.T) {
 			stub := installAgentStub(t)
 			var w *world
+			var viewers []*Agent
 			var conv, topic string
 			var at *string
 			if scope == "dm" {
 				w, conv, _, _ = agentWorld(t)
 			} else {
 				var packet GroupContext
-				w, _, packet, _ = groupTurnsFixture(t)
+				var carol *Agent
+				w, carol, packet, _ = groupTurnsFixture(t)
+				phone := linked(t, w.alice)
+				publishGroupFixtureCaps(t, phone, true)
+				viewers = []*Agent{phone, carol}
 				conv, topic = packet.State.Conv, protocol.NewID()
 				at = &topic
 			}
@@ -384,6 +389,12 @@ func TestDismissedAgentAwaitingQuestion(t *testing.T) {
 			}
 			answer := replyAt(t, w.alice, conv, done.ID)
 			pending := ask("second", answer.LID)
+			for _, viewer := range viewers {
+				eventually(t, "pending approval at "+viewer.Address, func() bool {
+					e := convExec(t, viewer, conv, pending.LID)
+					return e != nil && e.State == stateAwaiting
+				})
+			}
 			by := w.bob
 			if scope == "dm" {
 				by = w.alice
@@ -394,6 +405,12 @@ func TestDismissedAgentAwaitingQuestion(t *testing.T) {
 			eventually(t, "dismissal at host", func() bool { return pollState(t, w.bob, pid).State == PartDismissed })
 			eventually(t, "dismissal at asker", func() bool { return pollState(t, w.alice, pid).State == PartDismissed })
 			checkDismissedApproval(t, w.bob, conv, pending.ID)
+			for _, viewer := range append(viewers, w.bob) {
+				eventually(t, "dismissal at "+viewer.Address, func() bool { return pollState(t, viewer, pid).State == PartDismissed })
+				if e := convExec(t, viewer, conv, pending.LID); e == nil || e.State != stateNotRun || e.Attempt != 0 || e.Detail != dismissedApprovalDetail {
+					t.Errorf("dismissed approval at %s: %+v", viewer.Address, e)
+				}
+			}
 			if err := w.bob.Accept(pending.ID); err == nil {
 				t.Fatal("accepted after dismissal")
 			}
@@ -469,7 +486,7 @@ func TestDismissedApprovalRecovery(t *testing.T) {
 		attempts int
 		other    bool
 	}{
-		{stateAccepted, 0, false}, {stateRunning, 1, false}, {stateAnswered, 1, false}, {stateNotRun, 0, false},
+		{stateAccepted, 0, false}, {stateRunning, 1, false}, {stateAnswered, 1, false}, {stateNotRun, 0, false}, {stateJobFailed, 1, false},
 		{stateAwaiting, 1, false}, {stateAwaiting, 0, true}, {stateAwaiting, 0, false},
 	} {
 		id := protocol.NewID()
@@ -477,8 +494,8 @@ func TestDismissedApprovalRecovery(t *testing.T) {
 		if tc.other {
 			dest.AgentID = protocol.NewID()
 		}
-		if _, err := w.bob.store.db.Exec(`INSERT INTO inbox(id,lid,sender,ts,kind,body,received_at,state,verified_by,conv,pid,target,attempts,detail)
-			VALUES(?,?,?,1,'question','x',1,?,?,?,?,?,?,'original')`, id, id, w.alice.Address, tc.state, w.alice.Self().Fingerprint(), conv, pid, targetJSON(&dest), tc.attempts); err != nil {
+		if _, err := w.bob.store.db.Exec(`INSERT INTO inbox(id,lid,sender,ts,kind,body,received_at,received_ms,state,verified_by,conv,pid,target,attempts,detail)
+			VALUES(?,?,?,1,'question','x',1,1000,?,?,?,?,?,?,'original')`, id, id, w.alice.Address, tc.state, w.alice.Self().Fingerprint(), conv, pid, targetJSON(&dest), tc.attempts); err != nil {
 			t.Fatal(err)
 		}
 		for range 2 {
@@ -492,6 +509,11 @@ func TestDismissedApprovalRecovery(t *testing.T) {
 		}
 		if inboxCount(t, w.bob, `id=? AND state=? AND detail=? AND attempts=? AND status_due=?`, id, state, detail, tc.attempts, due) != 1 {
 			t.Fatalf("incorrect recovery for %+v", tc)
+		}
+		if due == 1 {
+			if e := convExec(t, w.bob, conv, id); e == nil || e.State != stateNotRun || e.Detail != dismissedApprovalDetail || e.Attempt != 0 {
+				t.Fatalf("unpublished local outcome: %+v", e)
+			}
 		}
 	}
 }
