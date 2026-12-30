@@ -1012,6 +1012,9 @@ func (a *Agent) startWorker(ctx context.Context) (func(), error) {
 	if err := a.reconcileSteeringAfterStop(); err != nil {
 		return nil, err
 	}
+	if err := inTx(a.store.db, closeDismissedApprovals); err != nil {
+		a.Logf("dismissed approvals: %v", err)
+	}
 	if err := a.reviewEndedSessionRequests(); err != nil {
 		a.Logf("requests for ended terminal sessions: %v", err)
 	}

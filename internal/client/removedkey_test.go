@@ -391,11 +391,12 @@ func TestAgentOtherMemberTaskKeyRetired(t *testing.T) {
 			var w *world
 			var conv string
 			var carol *Agent
+			var stops map[*Agent]func()
 			if scope == "dm" {
 				w, conv, _, _ = agentWorld(t)
 			} else {
 				var packet GroupContext
-				w, carol, packet, _ = groupTurnsFixture(t)
+				w, carol, packet, stops = groupTurnsFixture(t)
 				conv = packet.State.Conv
 			}
 			phone := linked(t, w.alice)
@@ -420,18 +421,31 @@ func TestAgentOtherMemberTaskKeyRetired(t *testing.T) {
 				}
 			}
 			refresh()
+			if carol != nil {
+				stops[carol]()
+			}
 			old := phone.Self().Fingerprint()
 			pid := bringOwn(t, w.bob, w.alice, conv, nil, append(slices.Clone(keys), old)...)
 			for _, a := range members {
+				if a == carol {
+					continue
+				}
 				eventually(t, "active invitation naming the phone", func() bool {
 					p := pollState(t, a, pid)
-					return p.Claimable() && slices.Contains(p.TaskKeys, old)
+					return p.Claimable() && slices.Contains(p.TaskKeys, old) && (carol == nil || a == w.bob || p.Scope != "")
 				})
 			}
 			if err := w.alice.RemoveDevice(tctx(t), phone.Address); err != nil {
 				t.Fatal(err)
 			}
 			refresh()
+			if carol != nil {
+				runAgent(t, carol)
+				eventually(t, "offline member catches up after retirement", func() bool {
+					p := pollState(t, carol, pid)
+					return p.Claimable() && p.Scope != "" && slices.Equal(p.TaskKeys, keys)
+				})
+			}
 			requests := map[*Agent]string{}
 			check := func(stage string) {
 				t.Helper()
@@ -475,6 +489,70 @@ func TestAgentOtherMemberTaskKeyRetired(t *testing.T) {
 				if ok, err := p.allows(w.bob.store.db, phone.Address, key); ok || err != nil {
 					t.Fatalf("retired or replacement key allowed: %v %v", ok, err)
 				}
+			}
+		})
+	}
+}
+
+// Neither the undecided host nor a reader of the original signed events
+// has a retained room-membership record to stand in for the invitation.
+func TestGroupRetiredTaskKeyBeforeAcceptance(t *testing.T) {
+	w, carol, packet, stops := groupTurnsFixture(t)
+	for _, stop := range stops {
+		stop()
+	}
+	conv := packet.State.Conv
+	with, _, old := ownPhoneAddedRemoved(t, w.alice, w.alice, w.bob, carol)
+	bob, _, err := w.bob.store.selfPerson(w.bob.Address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliceMember, _ := packet.State.Member(with.Person)
+	bobMember, _ := packet.State.Member(bob.info.Person)
+	aliceEpoch, bobEpoch := aliceMember.Admission.Hash(), bobMember.Admission.Hash()
+	current := w.alice.Self().Fingerprint()
+	_, unknown := signedPhoneAddition(t, w.alice, with, "admin/unknown")
+	for _, tc := range []struct{ name, fp, epoch string }{
+		{"retired", old.Fingerprint(), aliceEpoch},
+		{"wrong epoch", old.Fingerprint(), bobEpoch},
+		{"unknown", unknown.Fingerprint(), aliceEpoch},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pid := protocol.NewID()
+			invite := signedEvent(t, w.bob, bob.roster, conv, pid, protocol.EventInvite, "", func(e *protocol.ParticipationEvent) {
+				e.Author.GroupAdmission = bobEpoch
+				e.Host = &protocol.ParticipationHost{Person: bob.info.Person, Address: w.bob.Address, Fingerprint: w.bob.Self().Fingerprint()}
+				e.Audience = protocol.AudienceRoom
+				e.Group = &protocol.ParticipationGroup{Seq: packet.State.Seq, Hash: packet.State.Hash(), HostRole: "member", HostAdmission: bobEpoch, TaskAdmissions: []string{aliceEpoch, tc.epoch}}
+				e.TaskKeys = []string{current, tc.fp}
+			}, w.bob)
+			witness := packet
+			witness.Proof = nil
+			witness.Memberships = []protocol.ParticipationEvent{invite}
+			history, err := groupHistoryMembers(carol.store.db, packet.Root, HistoryItem{PID: pid, GroupHistory: &witness})
+			p := stateAt(t, w.bob, pid)
+			if tc.name != "retired" {
+				if err == nil || p.State == PartInvited || p.Claimable() {
+					t.Fatalf("bad epoch or key counted: %v %s", err, p.State)
+				}
+				return
+			}
+			if err != nil {
+				t.Errorf("inert witness: %v", err)
+			} else if history.device(old.Address, tc.fp) {
+				t.Fatal("witness restored retired device")
+			}
+			if p.State != PartInvited || p.Held != 0 || !slices.Equal(p.TaskKeys, []string{current}) {
+				t.Fatalf("before acceptance: %s held=%d keys=%v", p.State, p.Held, p.TaskKeys)
+			}
+			if ok, err := w.bob.selfConsent(tctx(t), pid); err != nil || ok {
+				t.Fatalf("automatic consent: %v %v", ok, err)
+			}
+			if _, err = w.bob.AcceptParticipation(tctx(t), pid); err != nil {
+				t.Fatal(err)
+			}
+			if p = stateAt(t, w.bob, pid); !p.Claimable() || !slices.Equal(p.TaskKeys, []string{current}) {
+				t.Fatalf("after acceptance: %s held=%d keys=%v", p.State, p.Held, p.TaskKeys)
 			}
 		})
 	}

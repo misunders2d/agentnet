@@ -1015,7 +1015,7 @@ const topicRequest = (k) => k === "question" || k === "task";
 // approval. Keep the signed host status intact, including any later result.
 function settleAgentApproval(m, exec, p) {
   if (exec?.state === "awaiting" && !exec.attempt && !m.excerpt_pid && p?.state === "dismissed" &&
-      p.dismissal && p.dismissalConv === m.conv && p.pid === m.pid && p.host?.address === m.target.address &&
+      (p.dismissal || p.parentDismissed) && p.dismissalConv === m.conv && p.pid === m.pid && p.host?.address === m.target.address &&
       p.host.fingerprint === m.target.fingerprint && (p.agent_id || "") === (m.target.agent_id || "")) {
     exec.state = "not_run";
     exec.detail = "not run: the agent left the chat";
@@ -6702,9 +6702,13 @@ export class Engine {
       return {...m,...(m.to?{from:this.address}:{}),exec,deleted:this.retractedInView(m,read)};
     });
     if (msgs.some(m => m.pid && m.exec?.state === "awaiting" && !m.exec.attempt)) {
-      const c = read.convs.find(c => c.id === conv);
+      const dm = read.convs.find(c => c.id === conv);
+      // Groups have a separate directory. A frozen view can lack current
+      // group proof. In that case keep the last known status unchanged.
+      const c = dm || await this.groupRecord(conv).catch(() => null);
       if (c) {
-        const parts = new Map((await this.participationsOf(c, read)).map(p => [p.pid, p]));
+        const resolved = this.participationsOf(c, read);
+        const parts = new Map((await (dm ? resolved : resolved.catch(() => []))).map(p => [p.pid, p]));
         for (const m of msgs) settleAgentApproval(m, m.exec, parts.get(m.pid));
       }
     }
@@ -8323,7 +8327,7 @@ export class Engine {
     h=await this.groupHistoryScope(c,h,checks);
     const p=h.group_history,g=await this.groupRead(checks,"kv","group/"+c.id);
     if(!p||!h.pid||wire.rootJSON(p.root)!==c.root||p.proof?.length||!p.memberships?.length||p.memberships.length>8*(wire.MaxHumanAudience+1))throw new Hold("invalid","Malformed historical group witness.");
-    this.historyTaskEpochs?.delete(p);
+    this.historyTaskKeys?.delete(p);
     wire.parseGroupContext(wire.groupContextJSON(p));
     const records=(g?.records||[]).map(wire.parseGroupCommit),authority=records[p.state.seq];
     if(!authority)throw new Hold("proof_pending","Original historical authority is missing.");
@@ -8336,7 +8340,7 @@ export class Engine {
     const resolve=(person,hash)=>rosters.get(hash)?.person===person?rosters.get(hash):null;
     for(const w of p.withdrawals||[])await wire.verifyGroupWithdrawal(w,p.state,resolve);
     await wire.verifyGroupCurrent(p.state,p.root,authority,resolve,seq=>records[seq],p.withdrawals||[]);
-    const pids=new Set([h.pid,...(h.human?.audience||[]).map(s=>s.pid)]),taskEpochs=new Map();let bound=false;
+    const pids=new Set([h.pid,...(h.human?.audience||[]).map(s=>s.pid)]),retired=new Set();let bound=false;
     for(const e of p.memberships)if(pids.has(e.pid)&&e.parent){for(const a of p.memberships)if(a.type==="accept"&&await wire.eventHash(a)===e.parent)pids.add(a.pid);}
     for(const e of p.memberships){
       if(e.conv!==c.id||!pids.has(e.pid)||e.type==="share")throw new Hold("invalid","Historical witness is outside the captured participation.");
@@ -8347,24 +8351,18 @@ export class Engine {
       await wire.verifyEvent(e,(await this.pubOf(pin)).sign_key);
       if(["invite","scope"].includes(e.type)&&!e.parent){
         const member=wire.groupMember(p.state,e.author.person);if(!member||await wire.groupAdmissionHash(member.admission)!==e.author.group_admission)throw new Hold("invalid","Historical inviter admission differs.");
-        // A removed unused task device can still be named by this exact
-        // signed roster. It gains no current device, author or host rights.
-        for(const [i,fp] of (e.task_keys||[]).entries())if(!person.devices.some(d=>d.fingerprint===fp)&&step.devices.some(d=>d.endsWith("|"+fp))&&e.group?.task_admissions?.[i]===e.author.group_admission){
-          if(taskEpochs.has(fp)&&taskEpochs.get(fp)!==e.author.group_admission)throw new Hold("invalid","Historical task admission conflicts.");
-          taskEpochs.set(fp,e.author.group_admission);
-        }
       }
       if(e.pid===h.pid&&["invite","scope"].includes(e.type)&&e.group?.seq===p.state.seq&&e.group.hash===await wire.groupStateHash(p.state))bound=true;
     }
-    const evidence=await Promise.all(p.memberships.map(async e=>({e,hash:await wire.eventHash(e)}))),members=await this.dmMembers(c,evidence,checks,p,taskEpochs),taskEpoch=fp=>members.epochs.get(fp)||taskEpochs.get(fp);
-    for(const {e} of evidence)if(["invite","scope"].includes(e.type)){
+    const evidence=await Promise.all(p.memberships.map(async e=>({e,hash:await wire.eventHash(e)}))),members=await this.dmMembers(c,evidence,checks,p,retired);
+    for(const {e,hash} of evidence)if(["invite","scope"].includes(e.type)){
       const scope=e.group,record=scope&&records[scope.seq],host=members.get(e.host?.person),author=wire.groupMember(p.state,e.author.person);
       const derived=e.parent&&this.guestAuthor(e,members);
-      if(!scope||!record||record.hash!==scope.hash||scope.seq>p.state.seq||!derived&&members.epochs.get(e.author.fingerprint)!==e.author.group_admission||(scope.host_role==="member"?!host||members.epochs.get(e.host.fingerprint)!==scope.host_admission:scope.host_role!=="visitor"||host||scope.host_admission)|| (e.task_keys||[]).length!==(scope.task_admissions||[]).length||(e.task_keys||[]).some((fp,i)=>!taskEpoch(fp)||taskEpoch(fp)!==scope.task_admissions[i])||!derived&&scope.host_role==="visitor"&&e.role!=="human"&&(!author?.admin||!record.admins.includes(e.author.person)))throw new Hold("invalid","Historical invite epochs differ from signed original state.");
+      if(!scope||!record||record.hash!==scope.hash||scope.seq>p.state.seq||!derived&&members.epochs.get(e.author.fingerprint)!==e.author.group_admission||(scope.host_role==="member"?!host||members.epochs.get(e.host.fingerprint)!==scope.host_admission:scope.host_role!=="visitor"||host||scope.host_admission)|| (e.task_keys||[]).length!==(scope.task_admissions||[]).length||(e.task_keys||[]).some((fp,i)=>!retired.has(hash+"/"+fp) && (!members.epochs.has(fp) || members.epochs.get(fp)!==scope.task_admissions[i]))||!derived&&scope.host_role==="visitor"&&e.role!=="human"&&(!author?.admin||!record.admins.includes(e.author.person)))throw new Hold("invalid","Historical invite epochs differ from signed original state.");
     }
     if(!bound)throw new Hold("invalid","Historical state is not bound to this participation.");
     // Only this verified in-memory packet can supply task-only fallback.
-    (this.historyTaskEpochs ||= new WeakMap()).set(p,taskEpochs);
+    (this.historyTaskKeys ||= new WeakMap()).set(p,retired);
     return p;
   }
 
@@ -14669,20 +14667,25 @@ export class Engine {
     return out;
   }
 
-  async dmMembers(c, events = null, checks = [], currentPacket=null, historyTaskEpochs=null, view=null) {
+  async dmMembers(c, events = null, checks = [], currentPacket=null, historyTaskKeys=null, view=null) {
     const group = c.kind === "group" || JSON.parse(c.root).kind === "group";
     const packet = group ? currentPacket || await this.groupCurrentState(c.id, checks) : null;
     const root = group ? packet.root : wire.parseRoot(c.root);
     const out = new Map();
-    if (group) { out.group=packet;out.epochs=new Map();out.groupInvites=new Set();out.roomEvents=new Set();out.roomAuthors=new Map();out.historyTaskEpochs=historyTaskEpochs||this.historyTaskEpochs?.get(currentPacket); }
+    if (group) { out.group=packet;out.epochs=new Map();out.groupInvites=new Set();out.roomEvents=new Set();out.roomAuthors=new Map();out.retiredTaskKeys=historyTaskKeys||this.historyTaskKeys?.get(currentPacket)||new Set(); }
     const aliases=group?await this.logicalPersons():null;
+    const admissions = group ? new Map() : null;
     for (const member of group ? await this.logicalGroupMembers(packet) : root.members) {
       let p = group ? await this.groupRead(checks, member.person === this.me?.person ? "kv" : "persons", member.person === this.me?.person ? "person" : member.person) : member.person === this.me?.person ? this.me : await this.store.get("persons", member.person);
       if (p && p.state !== "conflict" && p.hashes.includes(group ? member.roster : wire.rootMember(root, p.person))) {
         if(group){const id=aliases.get(p.person)||p.person;if(id!==p.person)p=await this.groupRead(checks,id===this.me?.person?"kv":"persons",id===this.me?.person?"person":id);}
         if(!p||!["pinned","self"].includes(p.state))continue;
         out.set(p.person,p);
-        if (group) { const epoch=await wire.groupAdmissionHash(member.admission);for(const d of p.devices)out.epochs.set(d.fingerprint,epoch); }
+        if (group) {
+          const epoch = await wire.groupAdmissionHash(member.admission);
+          admissions.set(epoch, member.person);
+          for (const d of p.devices) out.epochs.set(d.fingerprint, epoch);
+        }
       }
     }
     events ||= await this.convEvents(c.id, checks, undefined, view);
@@ -14693,6 +14696,25 @@ export class Engine {
       if (!h || out.has(h.person)) continue;
       const p = group ? await this.groupRead(checks, h.person === this.me?.person ? "kv" : "persons", h.person === this.me?.person ? "person" : h.person) : h.person === this.me?.person ? this.me : await this.store.get("persons", h.person);
       if (p && ["self", "pinned"].includes(p.state) && p.devices.some((d) => d.address === h.address && d.fingerprint === h.fingerprint)) out.hosts.set(h.person, p);
+    }
+    // Original task-only evidence belongs to this invite. A pinned
+    // historical device never becomes a current member or gets a grant.
+    // A supplied historical packet must pass groupHistoryWitness first.
+    if (group && (historyTaskKeys || !currentPacket?.memberships?.length)) {
+      for (const {e,hash} of events) {
+        if (e.type !== "invite" || !e.task_keys?.length) continue;
+        const step = out.get(e.author.person)?.steps?.find(s => s.hash === e.author.roster);
+        if (!step) continue;
+        for (const [i,fp] of e.task_keys.entries()) {
+          if (out.epochs.has(fp)) continue;
+          const owner = out.get(admissions.get(e.group?.task_admissions?.[i]));
+          if (!owner) continue;
+          const listed = owner.person === e.author.person
+            ? step.devices.some(d => d.endsWith("|" + fp))
+            : owner.known?.some(d => d.fingerprint === fp);
+          if (listed) out.retiredTaskKeys.add(hash + "/" + fp);
+        }
+      }
     }
     if(group) for(const {e,hash} of events) {
       const kept=await this.groupRead(checks,"kv","room-event/"+c.id+"/"+hash);
@@ -14737,7 +14759,10 @@ export class Engine {
         if(e.type!=="invite"&&e.type!=="scope"&&e.type!=="share" || !scope || !record || record.hash!==scope.hash || scope.seq>packet.state.seq || !derived && !out.roomEvents.has(hash) && (!author || out.epochs.get(e.author.fingerprint)!==e.author.group_admission))continue; // a room scope carries its invite's binding
         const host=out.get(e.host.person), isMember=!!host;
         if(scope.host_role==="member" ? !isMember || out.epochs.get(e.host.fingerprint)!==scope.host_admission : scope.host_role!=="visitor" || isMember || scope.host_admission)continue;
-        if(!out.roomEvents.has(hash) && (e.task_keys || []).some((fp,i)=>{const epoch=out.epochs.get(fp)||out.historyTaskEpochs?.get(fp);return !epoch||epoch!==scope.task_admissions?.[i];}))continue;
+        if (!out.roomEvents.has(hash) && (e.task_keys || []).some((fp,i) => {
+          const epoch = out.epochs.get(fp);
+          return epoch ? epoch !== scope.task_admissions?.[i] : !out.retiredTaskKeys?.has(hash + "/" + fp);
+        })) continue;
         if(!derived && scope.host_role==="visitor" && e.role!=="human" && ["invite","scope"].includes(e.type) && (!wire.groupMember(packet.state,e.author.person)?.admin || !record.admins.includes(e.author.person)))continue;
         out.groupInvites.add(hash);
       }
@@ -14893,11 +14918,12 @@ export class Engine {
     const at = (p, address, fp) => (p && p.devices.some((d) => d.address === address && d.fingerprint === fp) ? { ...p, address, fingerprint: fp } : null);
     const author = (a) => { const p = m.get(a.person); return p && p.hashes.includes(a.roster) && (m.group ? m.epochs.get(a.fingerprint)===a.group_admission : !a.group_admission) ? at(p, a.address, a.fingerprint) : null; };
     const host = (h) => (h ? at(m.get(h.person) || m.hosts?.get(h.person), h.address, h.fingerprint) : null);
-    const memberKey = (fp) => [...m.values()].some((p) => p.devices.some((d) => d.fingerprint === fp)) || !!m.historyTaskEpochs?.has(fp);
+    const memberKey = (fp) => [...m.values()].some((p) => p.devices.some((d) => d.fingerprint === fp));
     // Match loadDepartedTaskKeys: the inviter's exact step, or a
     // verified former device of the other pinned DM member. Never a grant.
     const departed = (x, fp) => {
-      if (m.group || memberKey(fp)) return false;
+      if (memberKey(fp)) return false;
+      if (m.group) return m.retiredTaskKeys?.has(x.hash + "/" + fp);
       const step = m.get(x.e.author.person)?.steps?.find(s => s.hash === x.e.author.roster);
       return !!step && (step.devices.some(d => d.endsWith("|" + fp)) ||
         [...m.values()].some(p => p.person !== x.e.author.person && p.known?.some(d => d.fingerprint === fp)));
@@ -14937,7 +14963,7 @@ export class Engine {
     if (invites.size === 1) {
       [[info.invite, inv]] = [...invites];
       if (!info.scope) for (const s of scopes) if (wire.projectsHash(s.e, inv.e, info.invite) && (!info.scope || s.hash < info.scope)) info.scope = s.hash;
-      Object.assign(info, { parent:inv.e.parent||"", role: inv.e.role || "", ...(inv.e.topic!=null?{topic:inv.e.topic}:{}), host: host(inv.e.host), inviter: eventAuthor(inv.e)||priorAuthor(inv), grant: [...(inv.e.grant || [])], snapshots:[...(inv.e.snapshots||[])], taskKeys: inv.e.host.person !== inv.e.author.person ? [] /* only the agent's own person says who may use it */ : m.group && m.roomEvents?.has(inv.hash) ? (inv.e.task_keys||[]).filter((fp,i)=>m.epochs.get(fp)===inv.e.group.task_admissions?.[i]) : (inv.e.task_keys || []).filter((fp) => !departed(inv, fp)), audience: inv.e.audience || "", until: inv.e.until || 0,
+      Object.assign(info, { parent:inv.e.parent||"", role: inv.e.role || "", ...(inv.e.topic!=null?{topic:inv.e.topic}:{}), host: host(inv.e.host), inviter: eventAuthor(inv.e)||priorAuthor(inv), grant: [...(inv.e.grant || [])], snapshots:[...(inv.e.snapshots||[])], taskKeys: inv.e.host.person !== inv.e.author.person ? [] /* only the agent's own person says who may use it */ : m.group ? (inv.e.task_keys||[]).filter((fp,i)=>m.epochs.get(fp)===inv.e.group.task_admissions?.[i]) : (inv.e.task_keys || []).filter((fp) => !departed(inv, fp)), audience: inv.e.audience || "", until: inv.e.until || 0,
         external: m.group ? inv.e.group.host_role === "visitor" : !m.has(inv.e.host.person),
         ...(m.group ? {group:inv.e.group} : {}),
         ...(inv.e.host.agent_id ? { agent_id: inv.e.host.agent_id } : {}), note: inv.e.note, invited: inv.e.ts, state: "invited",
@@ -14975,7 +15001,14 @@ export class Engine {
     }
     // A room's end time, by this device's clock (ROOM_V1 §2.2): past it, it counts as ended; it orders nothing.
     if (info.until > 0 && ["invited", "active"].includes(info.state) && Math.floor(this.now() / 1000) > info.until) info.state = "dismissed";
-    if(info.parent && m.guestParents.get(info.parent)?.state!=="active" && ["invited","active"].includes(info.state))info.state="dismissed";
+    if (info.parent && ["invited","active"].includes(info.state)) {
+      const parent = m.guestParents.get(info.parent);
+      if (parent?.state !== "active") info.state = "dismissed";
+      if (parent?.state === "dismissed" && parent.dismissal) {
+        info.parentDismissed = true;
+        info.dismissalConv = parent.dismissalConv;
+      }
+    }
     return info;
   }
 

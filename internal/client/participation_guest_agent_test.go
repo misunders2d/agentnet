@@ -255,6 +255,21 @@ func testTopicGuestInvitesOwnAgent(t *testing.T, w *world, guest *Agent, conv st
 	if _, err = w.alice.AskAgent(tctx(t), child.PID, envelope.KindQuestion, "PRIVATE_MAIN"); err == nil {
 		t.Fatal("derived helper expanded into Main")
 	}
+	if err := host.Unapprove(w.alice.Address); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := w.alice.AskAgentInTopic(tctx(t), child.PID, envelope.KindQuestion, "AWAIT_PARENT_END", topic, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, host, pending.ID, stateAwaiting)
+	// Only a group can carry a status from this outside host.
+	if m.group != nil {
+		eventually(t, "guest approval visible", func() bool {
+			_, e, err := w.alice.convReply(conv, pending.LID)
+			return err == nil && e != nil && e.State == stateAwaiting
+		})
+	}
 	if _, err = w.alice.DismissParticipation(tctx(t), p.PID); err != nil {
 		t.Fatal(err)
 	}
@@ -262,6 +277,15 @@ func testTopicGuestInvitesOwnAgent(t *testing.T, w *world, guest *Agent, conv st
 		x, e := host.Participation(child.PID)
 		return e == nil && !x.Claimable() && x.State == PartDismissed
 	})
+	checkDismissedApproval(t, host, conv, pending.ID)
+	if stub.runs() != 1 || host.Accept(pending.ID) == nil {
+		t.Fatal("guest child ran or remained actionable after parent dismissal")
+	}
+	if m.group != nil {
+		if _, e, err := w.alice.convReply(conv, pending.LID); err != nil || e == nil || e.State != stateNotRun || e.Detail != "not run: the agent left the chat" {
+			t.Fatalf("parent dismissal: %+v runs=%d err=%v", e, stub.runs(), err)
+		}
+	}
 	if _, err = w.alice.AskAgentInTopic(tctx(t), child.PID, envelope.KindQuestion, "AFTER_PARENT_END", topic, nil); err == nil {
 		t.Fatal("ended parent still grants request authority")
 	}

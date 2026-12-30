@@ -424,3 +424,59 @@ console.log('PASS C: all 8 negative browser membership proof cases fail closed')
  assert.equal(await archiveBrowser.store.get('pins',outsideOld.address),undefined,'removed outside device stays unpinned after archive import');
  console.log('PASS D: browser history-archive import admits group with revoked historical signers and progresses past group');
 }
+
+// MEL-963. Bob named Alice's desk and old phone. Alice's fresh browser
+// first sees the original invitation after the old key disappeared.
+{
+ const e=aliceBrowser, chat=await e.groupRecord(conv), pid=wire.newID(), author=memberAccept.author;
+ const invite=await wire.signEvent(bob.keys,{...memberInvite,pid,author,task_keys:[aliceDesk.fp,aliceOld.fp],
+  group:{...memberInvite.group,task_admissions:[aliceAdmHash,aliceAdmHash]}});
+ const accepted=await wire.signEvent(bob.keys,{...memberAccept,pid,prev:await wire.eventHash(invite)});
+ const evidence=async events=>Promise.all(events.map(async e=>({e,hash:await wire.eventHash(e)})));
+ const events=await evidence([invite,accepted]);
+ const m=await e.dmMembers(chat,events);
+ assert.equal(m.roomEvents.size,0);
+ assert.equal(e.resolveAgent(pid,events.slice(0,1),m).state,'invited');
+ const active=e.resolveAgent(pid,events,m);
+ assert.equal(active.state,'active');
+ assert.deepEqual(active.taskKeys,[aliceDesk.fp]);
+ const witness=inv=>e.groupHistoryWitness(chat,{pid,group_history:{root:groupRoot,state:groupState,memberships:[inv]}});
+ const past=await witness(invite);
+ const historical=await e.dmMembers(chat,events.slice(0,1),[],past);
+ assert.deepEqual(e.resolveAgent(pid,events.slice(0,1),historical).taskKeys,[aliceDesk.fp]);
+ assert(!historical.epochs.has(aliceOld.fp));
+ for(const [key,epoch] of [[aliceOld.fp,bobAdmHash],[outsideOld.fp,aliceAdmHash]]){
+  const wrong=await wire.signEvent(bob.keys,{...invite,task_keys:[key],group:{...invite.group,task_admissions:[epoch]}});
+  const records=await evidence([wrong]);
+  assert(!e.resolveAgent(pid,records,await e.dmMembers(chat,records)).invite);
+  await assert.rejects(witness(wrong),/epochs differ/);
+ }
+
+ // MEL-964. Read signed events from the group ledger, without a DM root.
+ // Model the asker's own copy and a synchronized copy of the same person's turn.
+ const end=await wire.signEvent(bob.keys,{conv,pid,type:'dismiss',author,prev:await wire.eventHash(accepted),ts:ts+9});
+ const topic=wire.newID(),requests=[],statuses=[];
+ for(const selected of ['',topic])for(const replica of [false,true]){
+  const id=wire.newID(),lid=wire.newID(),sender=replica?aliceDesk:e;
+  requests.push({id,lid,conv,pid,kind:'question',topic:selected,body:'Waiting for approval',at:ts*1000,state:'delivered',
+   target:{address:bob.address,fingerprint:bob.fp},...(replica?{from:sender.address,fp:sender.fp,own:true,replica:true}:{to:bob.address})});
+  statuses.push({id:wire.newID(),lid:wire.newID(),conv,control:true,sub:wire.SubStatus,from:bob.address,fp:bob.fp,
+   ref:{id:lid,fingerprint:sender.fp},body:JSON.stringify({state:'awaiting',n:1,at:ts})});
+ }
+ const install=async events=>e.store.write([{s:'kv',k:'room-memberships/'+conv,v:events.map(wire.eventJSON)}]);
+ const pending=async unavailable=>{
+  const read=await e.readView(conv);
+  assert(!read.convs.some(c=>c.id===conv));
+  read.inbox.push(...statuses);
+  if(unavailable)read.parts.set(conv,Promise.reject(Error('Group proof pending')));
+  const {main_topic,topics}=await e.chatTopicSummaries(conv,requests,read);
+  return [main_topic,topics.find(t=>t.id===topic)].map(t=>(t.pending_ids||[]).sort());
+ };
+ await install([invite,accepted]);
+ const before=['',topic].map(id=>requests.filter(r=>r.topic===id).map(r=>r.id).sort());
+ assert.deepEqual(await pending(),before);
+ await install([invite,accepted,end]);
+ assert.deepEqual(await pending(true),before);
+ assert.deepEqual(await pending(),[[],[]]);
+ console.log('PASS E: retired task device, exact signed admissions, Main and topic approvals');
+}

@@ -247,6 +247,11 @@ export function answerTo(m: AnyMsg, all: AnyMsg[], ctx?: Pick<Ctx, "overview">) 
   return clarification;
 }
 
+export function dismissedApproval(m: AnyMsg): boolean {
+  return !isThreadMsg(m) && m.dir === "out" && !!m.pid && m.exec?.state === "not_run" &&
+    !m.exec.attempt && m.exec.detail === "not run: the agent left the chat";
+}
+
 /** requestState: how far a question or task got, only as its executor or the
  *  conversation proves it: an answer here, the executor's word, the local job. */
 export function requestState(m: AnyMsg, all: AnyMsg[], ctx?: Pick<Ctx, "overview">): { text: string; tone: "ok" | "work" | "wait" | "bad" | "muted" } {
@@ -263,7 +268,7 @@ export function requestState(m: AnyMsg, all: AnyMsg[], ctx?: Pick<Ctx, "overview
   const e = m.exec;
   if (e && e.state) {
     if (e.state === "unavailable") return { text: "Host removed", tone: "muted" };
-    if (!isThreadMsg(m) && m.dir === "out" && m.pid && e.state === "not_run" && e.detail === "not run: the agent left the chat") {
+    if (dismissedApproval(m)) {
       return { text: "Not run: the agent left the chat", tone: "muted" };
     }
     const w = requestWord(m, clarification, e.state);

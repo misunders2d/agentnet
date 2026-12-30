@@ -454,17 +454,28 @@ MEL-963 and MEL-964 reuse the exact message lookup in TDLib `03220f6b`
 and local reconciliation in Telegram Web A `f67a408` recorded below.
 AgentNet also checks signed membership and the exact agent invitation.
 
-- `TestAgentOtherMemberTaskKeyRetired` checks DM and group questions after
-  removal. A signed replacement roster tests sender and host permissions
-  after rekeying. The test Hub reserves revoked addresses, so this second
-  check excludes transport. `TestBrowserNamedAgentEngine` checks that the
-  other DM member keeps only their current named key.
-- `TestDismissedAgentAwaitingQuestion` checks a DM and a group topic reply.
-  An unanswered approval closes on the asker's device when the signed
-  dismissal arrives. The completed answer stays. The pending job cannot run.
-  `TestBrowserRequestCompletionExactReply` and `TestAnswerIndexMatchesTheScan`
-  cover the browser's pending list and the Office and Comic caption.
-  These are client and model tests. Rendered skins remain unverified.
+- `TestAgentOtherMemberTaskKeyRetired` checks DM and group questions,
+  including an offline group member catching up after removal. Rekeying
+  uses a signed replacement roster without transport because the test Hub
+  reserves revoked addresses. `TestGroupRetiredTaskKeyBeforeAcceptance` and
+  `TestBrowserRoomMembershipHistorical` check the invitation before room
+  consent is recorded, the remaining grant, and inert history. A former
+  device needs its pinned person and exact signed group admission. An
+  unknown device or mismatched admission still holds the invitation.
+- `TestDismissedAgentAwaitingQuestion` and `TestDismissedApprovalRecovery`
+  check the host job, review, alerts, topic pending IDs and recovery. The
+  DM host reports the exact reason. A dismissed group host cannot publish
+  another status, so the asker settles the old approval from the signed
+  dismissal. Accepted, started and terminal outcomes remain unchanged.
+  `TestTopicGuestInvitesOwnAgent` and `TestBrowserGuestOwnAgent` exercise
+  signed human parent ends. An outside DM host cannot send a status.
+- `TestBrowserRoomMembershipHistorical` checks Main and named topics for
+  sent and replicated questions, including missing group proof.
+  `TestBrowserRequestCompletionExactReply` checks later signed statuses.
+  `AGENTNET_DISMISSED_APPROVAL=1 AGENTNET_TEST_SKINS=office,comic` in
+  `group_guest_controls_rendered.cjs` verified “Not run: the agent left the
+  chat” on live and stale host rows at 1280 and 390 CSS pixels in headless
+  Chromium, using temporary builds and synthetic data. No device run.
 
 ## Late turns, ended helpers and chat order, December 21, 2026
 

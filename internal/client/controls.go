@@ -1421,9 +1421,8 @@ func (a *Agent) decorateConvIn(conv string, msgs []ConvMessage, scoped bool) err
 						}
 						awaiting[msg.PID] = p
 					}
-					if p.State == PartDismissed && p.Dismissal != "" && p.Host.Address == msg.Target.Address &&
-						p.Host.Fingerprint == msg.Target.Fingerprint && p.AgentID == msg.Target.AgentID {
-						e.State, e.Detail = stateNotRun, "not run: the agent left the chat"
+					if p.dismissedTarget(msg.Target) {
+						e.State, e.Detail = stateNotRun, dismissedApprovalDetail
 					}
 				}
 				msg.Exec = &e
