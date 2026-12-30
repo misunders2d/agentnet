@@ -44,6 +44,151 @@ symlink conflicts. `TestBrowserEngineInvites` and
 No installer ran. Native Windows/macOS, vendor sign-in, shell handoff,
 external skins and full responsiveness gates remain unverified here.
 
+## Android background connection, December 30, 2026 (MEL-971)
+
+Settings → Notifications → Connection reuses the December 21 Telegram Web A
+`f67a408` flow below. A tap names the opening settings page immediately,
+disables that shortcut until the reply and offers manual steps on refusal.
+Android chooses this app and channel. The App info and Background connection
+shortcuts are independent of the channel's badge setting. Returning refreshes
+the saved switch, background restriction, battery optimization exemption and
+notification choices. Reading them never changes them.
+
+Checked against [Android background restrictions](https://developer.android.com/reference/android/app/ActivityManager#isBackgroundRestricted()),
+[Doze](https://developer.android.com/training/monitoring-device-state/doze-standby),
+[notification permission](https://developer.android.com/develop/ui/compose/notifications/notification-permission)
+and [system settings intents](https://developer.android.com/reference/android/provider/Settings).
+An optimized battery setting alone does not establish a block. Hiding a
+notification does not establish that the service stopped.
+
+Chromium, freshly built Comic, 320 and 390 px. `TestAndroidComicRendered`
+checks restricted, allowed, missing status, permission and category changes
+on return, no-dot access and unavailable App info. `TestNotificationChangesRendered`
+checks pending, duplicate, stale, Stop and refused changes. In `notifychoices`,
+64 shortcut and switch actions at normal and 10× history, normal and held
+callbacks, gave local feedback within 31 ms. Simulated results took up to
+1,139 ms. A refusal initially appeared below the fold at 320 px. The error
+now sits next to the switch.
+
+**Locked delivery before the lifecycle correction.** Android 16 emulator an14test, a unique debug fixture,
+AC at 100%, idle state ACTIVE. A disposable local TLS Hub and peer sent
+signed, encrypted messages to the real Android app over a reversed port.
+After Home and verified Swipe lock, copied the fixture SQLite database
+and WAL, checked SQLite integrity and matched inbox IDs and bodies to the
+sender before unlock or reopen. Checked the service and active OS notification
+records separately. No inference about a visible banner.
+
+* At v0.11.47, background and locked sends reached storage in their send
+  second. Removing the route and closing relay sockets left the next send
+  in custody and absent on the phone. It arrived on reconnect while still
+  locked, three seconds after sending.
+* With the new settings, hiding just Background connection left the service
+  foreground and a matching chat notification. Blocking just Chat activity
+  left the service foreground with no matching chat notification. In both
+  five-second locked checks the message was stored in its send second.
+  Both category choices were restored.
+* With Allow background usage off, the panel warned on return and Android
+  demoted the service. The first locked send still arrived. By 69 seconds
+  the service was gone. A send during disconnection and another after route
+  restoration stayed absent through unlock. Both appeared in the second
+  the app reopened, 38 and 20 seconds after sending, respectively.
+* Restoring Allow background usage via App info cleared the warning on
+  return. Battery optimization stayed on.
+  Over 87 seconds locked, the foreground service stayed up. The first
+  message was present by 5.6 seconds. At 66 seconds the same disconnect
+  left the next message in custody and absent from SQLite. Sent at
+  17:33:31.910 UTC, route restored at 17:33:35.413, phone receipt timestamp
+  17:33:35 (device clock, whole seconds). The locked snapshot confirmed
+  storage by 13.0 seconds after send and 9.5 seconds after restoration.
+  A further send at 81 seconds was present by 87.4 seconds.
+
+These checks cover a local relay interruption. Physical phones, mobile
+network handover, prolonged idle, Doze and manufacturer-specific power
+management remain unverified. Those measurements precede the corrective
+changes below.
+
+**Corrective changes.** The existing [first consent rule](revival/NOTIFY.md)
+and [user-started service](plans/NATIVE_ANDROID.md#lifecycle-and-security)
+still apply. A saved Off or notification Stop wins. AgentNet requires app
+notification permission for a new opt-in. The Chat activity category only
+gates alerts. Android itself [requires a foreground notification](https://developer.android.com/develop/ui/compose/notifications/notification-permission)
+even though it does not require a notification grant to launch the service.
+[Launch and promotion](https://developer.android.com/develop/background-work/services/fgs/launch)
+can fail separately. The connection switch shows the saved choice. The
+service line follows callbacks through the Android bridge, with no timer.
+An active service can still be demoted or lose its network. The notification
+Stop action turns the switch off. Android’s [Active apps Stop](https://developer.android.com/develop/background-work/services/fgs/handle-user-stopping)
+kills the process without callbacks. On reopening, Android starts with a fresh
+service observation and AgentNet uses the saved choice. Sources checked
+December 30, 2026.
+
+Five lifecycle JVM tests and the Node bridge test passed. Android test
+sources compiled. Fresh Comic passed at 320 and 390 px in Chromium,
+including connection opt-in with Chat activity blocked, a later service
+failure and foreground Stop signals. The source notification fixture
+showed the pending switch within 30 ms with the callback held. Chromium
+`notifychoices` ran 72 synthetic connection, retry and shortcut actions at
+390 and 1440 px, 1× and 10× history with normal and held replies. Local
+feedback took at most 3.4 ms, with final results visible by 1,120 ms.
+These tests simulate Android callbacks. Device checks on this correction
+are pending.
+
+**Repeat the checks**
+
+* With the debug core AAR built, run
+  `./gradlew --max-workers=1 :app:testDebugUnitTest --tests '*ConnectionLifecycleTest' :app:compileDebugAndroidTestKotlin`
+  in `mobile/android`. The unit tests inject refused launches and promotions,
+  delayed starts, Stop and restart. Compiling instrumentation is only a build
+  check. Run `node internal/ui/static/android_host_test.mjs` from the root.
+  With freshly built Comic, web dependencies and the Chromium environment
+  from [TESTING.md](TESTING.md), run
+  `go test -p 1 -count=1 ./internal/ui -run '^Test(AndroidComicRendered|NotificationChangesRendered)$'`.
+  For the latency run, set both `AGENTNET_LATENCY_SUITES` and
+  `AGENTNET_LATENCY_WRITE_SUITES` to `notifychoices`, then run
+  `TestUIResponsivenessRendered` at `AGENTNET_LATENCY_HISTORY_SCALE` 1 and
+  10 with default viewport and with `AGENTNET_LATENCY_VIEWPORTS=390x844`
+  and `AGENTNET_LATENCY_HOST_PLATFORM=android` together.
+* Use only a fresh emulator fixture with a unique `-PagentnetFixtureRun`
+  suffix and a fresh local directory for each Hub and peer. Start
+  `agentnet hub serve --data "$hub" --listen "127.0.0.1:$port" --public-url "https://127.0.0.1:$port"`
+  and reverse that unused TCP port to the same emulator port. Keep the
+  default pinned TLS. Use the bootstrap invite to join the synthetic
+  sender with `agentnet --home "$peer" join --agent sender`, supplying
+  the code privately. Create the sender person and use
+  `agentnet --home "$peer" admin invite --raw phone` to enroll the fixture
+  through the app. Keep invites and homes private. Verify the two people
+  and a control DM. The offline presentation fixture cannot test delivery.
+* Allow app notifications and background usage. Turn the connection off,
+  block only Chat activity in Android, then turn the connection on. Verify
+  service start and the unchanged category. Return from the shade after
+  tapping the notification’s Stop while Connection is visible. Verify Off
+  without navigating or reloading. Re-enable, then repeat locked sends
+  separately with each category blocked, restoring each choice afterwards.
+  Check the app-wide denial case separately with the switch initially off.
+* Record Android version, power, idle state, restriction and service
+  foreground flag. Press Home, lock and verify keyguard. Use
+  `agentnet --home "$peer" dm send "$dm" "$marker"` with a different
+  synthetic marker each time. Record send time and the sender’s outbox
+  envelope ID for the fixture recipient. Before unlocking or opening,
+  snapshot only the fixture’s `no_backup/agentnet/agent.db` and its
+  `-wal` if present into a new private directory using debug `run-as`.
+  Copy during a quiet interval, retry if either file changed during the
+  copy, and require `PRAGMA integrity_check` to return `ok`. Compare
+  `SELECT id,body,received_at FROM inbox WHERE id=?` with the exact
+  sender ID and marker. Record capture time separately from the device
+  timestamp. Record service and notification observations separately.
+* Repeat with Allow background usage first off and then on, leaving
+  optimization unchanged. Check the warning after each return. For each
+  run keep the screen locked at least 87 seconds. Check an early send,
+  then around 66 seconds remove only that reverse route and close existing
+  connections by restarting the disposable Hub on its same data and port.
+  Send again with the Hub up, verify custody and absence on the device,
+  restore the route and timestamp restoration. Snapshot again while locked,
+  send another marker around 81 seconds and snapshot before unlock, after
+  unlock and after reopen. Report absence at each checkpoint and separate
+  elapsed times from send and restoration. Restore original emulator
+  settings and remove only the disposable fixture, route and private files.
+
 ## Retrying an invitation lookup and closing audio, December 29, 2026
 
 In Bring someone in, Try again replaces the previous error with the pending
