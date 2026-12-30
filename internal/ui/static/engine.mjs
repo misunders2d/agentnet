@@ -14713,9 +14713,26 @@ export class Engine {
           if (out.epochs.has(fp)) continue;
           const owner = admissions.get(e.group?.task_admissions?.[i]);
           if (!owner) continue;
-          const listed = owner.current.person === e.author.person
-            ? step.devices.some(d => d.endsWith("|" + fp))
-            : [owner.current, owner.original].some(p => p.known?.some(d => d.fingerprint === fp));
+          let listed;
+          if (owner.current.person === e.author.person) {
+            listed = step.devices.some(d => d.endsWith("|" + fp));
+          } else {
+            const knows = p => p.known?.some(d => d.fingerprint === fp);
+            listed = knows(owner.current) || knows(owner.original);
+            // An intervening recovery can also explain this admission's
+            // retired keys. Never add those identities to out or its epochs.
+            if (!listed && owner.original.person !== owner.current.person) {
+              if (!owner.intermediate) {
+                owner.intermediate = [];
+                for (const [id, successor] of aliases) {
+                  if (successor !== owner.current.person || id === successor || id === owner.original.person) continue;
+                  const prior = await this.groupRead(checks, "persons", id);
+                  if (prior?.person === id && prior.state === "pinned") owner.intermediate.push(prior);
+                }
+              }
+              listed = owner.intermediate.some(knows);
+            }
+          }
           if (listed) out.retiredTaskKeys.add(hash + "/" + fp);
         }
       }

@@ -15,10 +15,11 @@ func (m *dmMembers) loadDepartedTaskKeys(q dbq, events []protocol.ParticipationE
 	m.departedTaskKeys = map[string]map[string]bool{}
 	steps := map[string]*protocol.PersonRoster{}
 	// A history witness carries its own admissions and withdrawals. Resolve
-	// recovery only for retired-key evidence, never for a host, sender or
+	// recovery only for task-key evidence, never for a host, sender or
 	// recipient check against that witness.
 	admissions := m.continuityAdmissions
-	if m.group != nil && m.historyEvents != nil && admissions == nil {
+	historical := m.group != nil && m.historyEvents != nil && admissions == nil
+	if historical {
 		aliases, err := logicalPersons(q)
 		if err != nil {
 			return err
@@ -38,7 +39,8 @@ func (m *dmMembers) loadDepartedTaskKeys(q dbq, events []protocol.ParticipationE
 			continue
 		}
 		for i, fp := range ev.TaskKeys {
-			if m.memberKey(fp) {
+			current := m.memberKey(fp)
+			if current && (!historical || m.keyEpoch(fp) != "") {
 				continue
 			}
 			step, read := steps[ev.Author.Person+"/"+ev.Author.Roster]
@@ -57,16 +59,16 @@ func (m *dmMembers) loadDepartedTaskKeys(q dbq, events []protocol.ParticipationE
 			if step == nil {
 				continue
 			}
-			// Only the original owner of this exact signed admission and
-			// its verified successor can supply a retired non-author key.
+			// Only verified aliases of the exact signed admission can
+			// explain a non-author key.
 			if m.group != nil && (ev.Group == nil || i >= len(ev.Group.TaskAdmissions)) {
 				continue
 			}
 			_, listed := step.Device(fp)
 			if listed {
-				listed = m.group == nil || ev.Author.GroupAdmission == ev.Group.TaskAdmissions[i]
+				listed = !current && (m.group == nil || ev.Author.GroupAdmission == ev.Group.TaskAdmissions[i])
 			} else {
-				for person := range m.persons {
+				for person, memberRow := range m.persons {
 					if person == ev.Author.Person {
 						continue
 					}
@@ -83,10 +85,26 @@ func (m *dmMembers) loadDepartedTaskKeys(q dbq, events []protocol.ParticipationE
 						}
 						original = admission.Person
 					}
+					if current {
+						// A live successor has no epoch in the signed snapshot.
+						// Count its key only as inert invite evidence.
+						_, listed = memberRow.roster.Device(fp)
+						listed = listed && original != person
+						break
+					}
 					if chainKeyIn(q, person, fp) || original != person && chainKeyIn(q, original, fp) {
 						listed = true
 						break
 					}
+					if original == person {
+						continue
+					}
+					var err error
+					listed, err = intermediateTaskKeyIn(q, original, person, fp)
+					if err != nil {
+						return err
+					}
+					break
 				}
 			}
 			if listed {
@@ -98,4 +116,19 @@ func (m *dmMembers) loadDepartedTaskKeys(q dbq, events []protocol.ParticipationE
 		}
 	}
 	return nil
+}
+
+// After both endpoints miss, check the pinned chains of other verified
+// predecessors of this same person. Email alone is never evidence.
+func intermediateTaskKeyIn(q dbq, original, person, fp string) (bool, error) {
+	aliases, err := logicalPersons(q)
+	if err != nil || aliases[original] != person {
+		return false, err
+	}
+	for id, successor := range aliases {
+		if successor == person && id != original && id != person && chainKeyIn(q, id, fp) {
+			return true, nil
+		}
+	}
+	return false, nil
 }

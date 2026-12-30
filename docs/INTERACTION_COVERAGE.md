@@ -725,9 +725,11 @@ AgentNet also checks signed membership and the exact agent invitation.
   device needs its pinned person and exact signed group admission. An
   unknown device or mismatched admission still holds the invitation.
   `TestGroupRetiredTaskKeyAfterRecovery` and the browser history check
-  exercise a group admission under a former person ID. Keys from that
-  person and the verified successor can explain the old invitation.
-  Neither retired key can exercise a grant.
+  exercise a group admission through two successive account recoveries.
+  A key from the intervening account can explain the original invitation
+  only with the matching signed admission. Retired keys cannot exercise
+  a grant. Go also checks a current successor’s key against a historical
+  invitation without assigning it a historical membership.
 - `TestDismissedAgentAwaitingQuestion` and `TestDismissedApprovalRecovery`
   check the host job, review, alerts, topic pending IDs and recovery. The
   DM host reports the exact reason. A dismissed group host cannot publish
