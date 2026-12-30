@@ -76,6 +76,7 @@ func TestBrowserEngineInvites(t *testing.T) {
 		t.Fatalf("get-app: %v", app)
 	}
 	admin.refuses("folders in a browser", admin.call(map[string]any{"op": "api", "path": "/api/folders"}), "AgentNet app")
+	admin.refuses("folder creation in a browser", admin.call(map[string]any{"op": "api", "path": "/api/folders", "body": map[string]string{"path": "/fixture", "name": "work"}}), "AgentNet app")
 	admin.ok(map[string]any{"op": "person", "label": "Eve"})
 	admin.ok(map[string]any{"op": "start"})
 	var link map[string]any

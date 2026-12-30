@@ -1,5 +1,45 @@
 # Next-release interaction coverage and responsiveness
 
+## Connecting local agents and creating folders, December 30, 2026
+
+MEL-961 and MEL-962 reuse Telegram Desktop
+[`5ff61571` download path selection](https://github.com/telegramdesktop/tdesktop/blob/5ff615713d2178b8458e201778d23d7abe78db9b/Telegram/SourceFiles/boxes/download_path_box.cpp#L85-L140)
+and [Check now](https://github.com/telegramdesktop/tdesktop/blob/5ff615713d2178b8458e201778d23d7abe78db9b/Telegram/SourceFiles/settings/sections/settings_advanced.cpp#L1081-L1210).
+The directory dialog returns a choice, Cancel leaves the setting alone and
+Save commits it. A manual recheck reports progress, success or failure.
+AgentNet browses the daemon's filesystem instead of opening an OS dialog.
+A new directory survives canceling setup. The program check only rereads
+local detection and the catalog. Only the person can follow an external
+link to the CLI instructions. Verified the pages for
+[Antigravity](https://antigravity.google/docs/getting-started/?app=antigravity&tab=cli),
+[Claude](https://code.claude.com/docs/en/setup),
+[Codex](https://learn.chatgpt.com/docs/codex/cli#install-codex),
+[OMP](https://github.com/can1357/oh-my-pi#install) and
+[Pi](https://pi.dev/download) for Windows, macOS and Linux on December 30.
+
+| Control | Immediate result | Confirmation or recovery |
+|---|---|---|
+| Install for the displayed computer | External vendor link for missing CLI only | No setup write. The host's OS wins even on a different viewer OS. |
+| Check installed programs / Check again | Checking state, retains edits | Repeated GETs, missing becomes selectable when found on daemon PATH. Error allows retry. |
+| New folder / Discard name | Show focused name field / return to list | No filesystem write. Use is disabled while naming. |
+| Create folder / Enter | Show pending name once, keep navigation available | Enter returned child on success. Conflict keeps input editable. Up, Home, Close or other navigation supersede a late response. |
+| Use / Cancel | Select displayed folder or return unchanged | Neither saves the agent. |
+
+Linux Chromium, synthetic host, freshly built skins, using
+`assistant_setup_default_rendered.cjs` (the runner for
+`TestComicDefaultAgentSetupRendered`). Comic 1280 and Office 390 passed
+default, New agent and Connect link checks, a Windows host fixture,
+recheck, discard, conflict, held create, duplicate Enter, Up before late
+success, nested creation and explicit Use. Held creation feedback was 8 ms
+at both widths. Also exercised the standalone host setup link and recheck.
+`TestAgentInstallGuidance` covers all 15 mappings and rediscovery with an
+inert file. `TestAgentFolderCreation` covers local guards, demo refusal,
+invalid names, missing and read-only parents, duplicate file, directory and
+symlink conflicts. `TestBrowserEngineInvites` and
+`TestPhoneProviderRejectsLocalExecution` cover browser and phone refusals.
+No installer ran. Native Windows/macOS, vendor sign-in, shell handoff,
+external skins and full responsiveness gates remain unverified here.
+
 ## Retrying an invitation lookup and closing audio, December 29, 2026
 
 In Bring someone in, Try again replaces the previous error with the pending

@@ -282,7 +282,7 @@ type GetAppPlatform struct {
 
 // Folders is implemented where the page runs on the computer whose folders
 // it lists (the daemon, never a browser): the folder picker of Connect an
-// agent. Read-only.
+// agent. Creation is a separate, optional capability.
 type Folders interface {
 	Folders(path string) (FoldersView, error)
 }
@@ -291,6 +291,7 @@ type Folders interface {
 // MaxFolders), with its parent and the person's home; Roots are the
 // drives on Windows.
 type FoldersView struct {
+	CanCreate bool         `json:"can_create,omitempty"`
 	Path      string       `json:"path"`
 	Parent    string       `json:"parent,omitempty"`
 	Home      string       `json:"home"`
@@ -688,11 +689,12 @@ type ResponderView struct {
 
 // HarnessView is one supported harness as seen from the daemon.
 type HarnessView struct {
-	Name         string `json:"name"`
-	Found        bool   `json:"found"`
-	Path         string `json:"path,omitempty"`
-	TestedLive   string `json:"tested_live,omitempty"`
-	QuestionMode string `json:"question_mode,omitempty"`
+	Install      *HarnessInstall `json:"install,omitempty"`
+	Name         string          `json:"name"`
+	Found        bool            `json:"found"`
+	Path         string          `json:"path,omitempty"`
+	TestedLive   string          `json:"tested_live,omitempty"`
+	QuestionMode string          `json:"question_mode,omitempty"`
 }
 
 // ResponderChange is what the page may change: manual handling, or the

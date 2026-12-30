@@ -26,7 +26,8 @@ export async function mountAssistantSetup({ root, api, isCurrent = () => true, i
  const selectable = h => nativeSetup(h) || managed(h.id);
  const choose = async () => {
   if (busy) return; busy = true; error.textContent = ''; draw();
-  try { [view, catalog] = await Promise.all([call(), agentAPI()]); configs.clear(); chosen = new Set((view.harnesses || []).filter(h => selectable(h) && (h.configured || records(h.id).length)).map(h => h.id)); busy = false; stage = 'choose'; draw(true); } catch (e) { fail(e); }
+  try { [view, catalog] = await Promise.all([call(), agentAPI()]); if (stage !== 'choose') configs.clear();
+   chosen = new Set((view.harnesses || []).filter(h => selectable(h) && (stage === 'choose' ? chosen.has(h.id) : h.configured || records(h.id).length)).map(h => h.id)); busy = false; stage = 'choose'; draw(true); } catch (e) { fail(e); }
  };
  const checkAll = () => {
   const eligible = (view.harnesses || []).filter(selectable);
@@ -92,6 +93,10 @@ export async function mountAssistantSetup({ root, api, isCurrent = () => true, i
     const agentOnly = !nativeSetup(h) && managed(h.id);
     title.append(node('span', agentOnly ? 'Agent available' : statuses[h.state] || 'Unknown', 'setup-status ' + (h.state === 'connected' ? 'connected' : h.state === 'detected' ? '' : 'attention')));
     body.append(title, node('p', h.state === 'needs_setup' ? 'Its connection is out of date or still points to your previous AgentNet. Choose this program and reconnect it here.' : h.note)); row.append(input, body); list.append(row);
+    if (!h.detected && h.install && !managed(h.id)) {
+     const link = node('a', 'Install ' + h.label + ' for ' + h.install.os, 'setup-button');
+     link.href = h.install.url; link.target = '_blank'; link.rel = 'noopener noreferrer'; list.append(link);
+    }
     if (chosen.has(h.id)) {
      const config = node('div', '', 'setup-assistant-config');
      if (!managed(h.id)) config.append(node('p', h.id === 'omp' ? 'OMP supports native hooks and CLI replies only here. Managed conversation assistants are unavailable; setup will not create one.' : 'No managed responder is available for this tool. Existing assistant settings are unchanged.', 'setup-note'));
@@ -107,6 +112,10 @@ export async function mountAssistantSetup({ root, api, isCurrent = () => true, i
     }
    }
    card.append(list, node('p', selected().length + ' selected', 'setup-count'));
+   if (view.harnesses?.some(h => !h.detected && h.install)) {
+    const refresh = button(busy ? 'Checking tools…' : 'Check installed programs', choose);
+    refresh.disabled = busy; card.append(refresh);
+   }
    card.append(node('p', 'Review both native integration and named conversation-assistant configuration. Setup grants no conversation history or task permissions; native sessions are not conversation executors.', 'setup-note'));
    const actions = node('div', '', 'setup-actions'); const cancel = button('Back to settings', close); cancel.disabled = busy; const next = button(busy ? 'Reading changes…' : 'Review changes', reviewSelection, true); next.disabled = busy || !selected().length; actions.append(cancel, next); card.append(actions);
   } else if (stage === 'review' || stage === 'saved') {

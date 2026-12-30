@@ -90,7 +90,7 @@ export function agentStatus(h: T.AssistantSetupHarness, c: T.AgentCatalogView | 
   if (selected) return { word: "Needs attention", tone: "danger" as const, sentence: selected.responder?.problem || h.label + " cannot start on this computer." };
   if (pick?.id) return { word: "Needs attention", tone: "danger" as const, sentence: "The saved " + h.label + " setup is unavailable. Check again." };
   if (canHaveAgent(c,h.id)) return { word: "Needs setup", tone: "act" as const, sentence: "Choose a name and working folder for its agent." };
-  if (!h.detected) return { word: "Not found", tone: "muted" as const, sentence: "Not installed on this computer." };
+  if (!h.detected) return { word: "Not found", tone: "muted" as const, sentence: "Not found on AgentNet’s PATH. After installing the CLI, choose Check again." };
   if (!h.supported || !canHaveAgent(c, h.id)) return { word: "Unavailable", tone: "muted" as const, sentence: "An AgentNet agent cannot run with this tool here yet." };
   return { word: "Needs setup", tone: "act" as const, sentence: "Choose a name and working folder for its agent." };
 }

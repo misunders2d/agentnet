@@ -5,12 +5,14 @@ import { useEffect, useRef, useState } from "react";
 import type { T } from "../api";
 import { Button } from "../ui/Button";
 import { Sheet } from "../ui/Sheet";
+import { InstallOptions } from "./AgentInstall";
+import { harnessName } from "./DefaultAgent";
 import { FolderField } from "./AssistantSetup.folders";
 
 export interface AgentSetup { label: string; harness: string; dir: string }
 
-export function AgentSheet({ open, onOpenChange, harnesses, agent, onSave }: {
-  open: boolean; onOpenChange: (v: boolean) => void; harnesses: T.HarnessView[]; agent?: T.CatalogAgent; onSave: (s: AgentSetup) => Promise<boolean>;
+export function AgentSheet({ open, onOpenChange, harnesses, agent, onSave, refresh }: {
+  refresh: () => Promise<void>; open: boolean; onOpenChange: (v: boolean) => void; harnesses: T.HarnessView[]; agent?: T.CatalogAgent; onSave: (s: AgentSetup) => Promise<boolean>;
 }) {
   const [label, setLabel] = useState("");
   const [harness, setHarness] = useState("");
@@ -25,7 +27,7 @@ export function AgentSheet({ open, onOpenChange, harnesses, agent, onSave }: {
     return () => { session.current++; };
   }, [open]);
   const absolute = dir.trim().startsWith("/") || /^[A-Za-z]:\\/.test(dir.trim());
-  const ready = (!!agent || !!label.trim()) && !!harness && absolute;
+  const ready = (!!agent || !!label.trim()) && harnesses.some(h => h.found && h.name === harness) && absolute;
   const save = async () => {
     if (busy || !ready) return;
     const opened = session.current;
@@ -54,16 +56,17 @@ export function AgentSheet({ open, onOpenChange, harnesses, agent, onSave }: {
       </>}
       <fieldset disabled={busy} className={agent ? "" : "mt-5"}>
         <legend className="text-[14px] font-bold">Program</legend>
-        {!found.length && <p className="pt-1 text-[14px] text-danger">No supported program was found on this computer.</p>}
+        {!found.length && <p className="pt-1 text-[14px] text-danger">No installed program is available for this setup.</p>}
         <div className="mt-1.5 flex flex-col gap-2">
-          {harnesses.map((h) => (
-            <label key={h.name} className={"flex min-h-12 items-center gap-3 rounded-2xl px-3.5 stroke " + (h.found ? "cursor-pointer bg-surface has-[:checked]:bg-agent" : "bg-sunken opacity-60")}>
-              <input type="radio" name="agent-harness" value={h.name} checked={harness === h.name} disabled={!h.found} onChange={() => setHarness(h.name)} className="size-5 accent-[var(--an-agent-ink)]" />
-              <span className="flex-1 font-semibold capitalize">{h.name}</span>
-              <span className="text-[14px] text-muted">{h.found ? "Installed here" : "Not installed here"}</span>
+          {found.map((h) => (
+            <label key={h.name} className="flex min-h-12 cursor-pointer items-center gap-3 rounded-2xl bg-surface px-3.5 stroke has-[:checked]:bg-agent">
+              <input type="radio" name="agent-harness" value={h.name} checked={harness === h.name} onChange={() => setHarness(h.name)} className="size-5 accent-[var(--an-agent-ink)]" />
+              <span className="flex-1 font-semibold capitalize">{harnessName(h.name)}</span>
+              <span className="text-[14px] text-muted">Installed here</span>
             </label>
           ))}
         </div>
+        <InstallOptions harnesses={harnesses} refresh={refresh} label={harnessName} />
       </fieldset>
       <div className="mt-5">
         <FolderField label="Works in" value={dir} onChange={setDir} disabled={busy}

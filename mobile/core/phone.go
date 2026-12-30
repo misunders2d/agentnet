@@ -38,6 +38,9 @@ func (p *phoneProvider) SetResponder(ui.ResponderChange) (string, error) {
 func (p *phoneProvider) ChangeAgent(context.Context, ui.AgentCatalogChange) (ui.AgentCatalogChangeResult, error) {
 	return ui.AgentCatalogChangeResult{}, phoneUnsupported()
 }
+func (p *phoneProvider) CreateFolder(string, string) (ui.FolderView, error) {
+	return ui.FolderView{}, phoneUnsupported()
+}
 func (p *phoneProvider) Folders(string) (ui.FoldersView, error) {
 	return ui.FoldersView{}, phoneUnsupported()
 }

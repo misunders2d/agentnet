@@ -22,6 +22,12 @@ const tools = [tool('claude', 'Claude Code'), tool('codex', 'Codex'), tool('pi',
 const boot = `
 const seed=${JSON.stringify({ overview, responder, catalog, tools, local, ids })};
 window.fixture={...structuredClone(seed),requests:[]};
+const picker=new URLSearchParams(location.search).get('picker');
+if(picker){
+ fixture.catalog.harnesses.push({name:'omp',found:true},{name:'agy',found:false,install:{os:'Windows',url:'https://antigravity.google/docs/getting-started/?app=antigravity&tab=cli'}});
+ fixture.responder.harnesses=fixture.catalog.harnesses;
+ fixture.tools.push({id:'agy',label:'Antigravity',detected:false,supported:false,state:'unsupported',install:fixture.catalog.harnesses.at(-1).install});
+}
 const host={version:1,platform:'daemon',workspace:{id:'default',name:'Default agent fixture',endpoint:location.origin,address:seed.local,realm:'',state:'enrolled'},workspaces:null,skins:[],onSkinsChange(){return()=>{};},onOpen(){},listen(){return()=>{};},api:async(p,body)=>{
 fixture.requests.push({path:p,body:structuredClone(body)});
 if(p.startsWith('/api/overview'))return structuredClone(fixture.overview);
@@ -43,10 +49,19 @@ throw Error('fixture: no agent change expected');}
 if(p.startsWith('/api/agents'))return structuredClone(fixture.catalog);
 if(p==='/api/assistant-setup'&&fixture.gate)await fixture.gate;
 if(p==='/api/assistant-setup')return {local:true,harnesses:structuredClone(fixture.tools),...(body?{review_id:'rev-1',note:''}:{})};
+if(picker && p.startsWith('/api/folders')){
+ if(body) {
+  if(body.name==='Exists')throw Error('That name already exists here.');
+  if(fixture.hold)await new Promise(resolve=>fixture.release=resolve);
+  return {name:body.name,path:body.path+'/'+body.name};
+ }
+ const path=new URL(p,location.origin).searchParams.get('path')||'/work';
+ return {path,home:'/work',parent:path.slice(0,path.lastIndexOf('/'))||'/',dirs:[],can_create:true};
+}
 if(p==='/api/folders')return {path:'/home/sergey/explicit-repair',parent:'/home/sergey',home:'/home/sergey',roots:['/'],dirs:[],truncated:false};
 if(p==='/api/groups/invitations')return [];if(p.startsWith('/api/typing/status'))return {send:false,scopes:[]};if(p.includes('/topics'))return {topics:[],placements:[]};if(p==='/api/permissions')return {questions:[],tasks:[]};return {};
 }};
-const base='/assets/skins/comic/',manifest=await(await fetch(base+'skin.json')).json();
+const base=picker==='office'?'/assets/skins/office/':'/assets/skins/comic/',manifest=await(await fetch(base+'skin.json')).json();
 if(manifest.document){const css=new CSSStyleSheet();css.replaceSync(await(await fetch(base+manifest.document)).text());document.adoptedStyleSheets=[css];}
 const shadow=document.querySelector('#skin').attachShadow({mode:'open'}),css=new CSSStyleSheet();css.replaceSync(await(await fetch(base+manifest.style)).text());shadow.adoptedStyleSheets=[css];
 const skinRoot=document.createElement('div');skinRoot.className='skin-root';shadow.append(skinRoot);const module=await import(base+manifest.entry);await module.mount(skinRoot,host);window.ready=true;
@@ -56,7 +71,8 @@ const server = http.createServer((req, res) => {
   if (u.pathname === '/') { res.setHeader('Content-Type', 'text/html'); res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}#skin{height:100dvh}</style><div id="skin"></div><script type="module" src="/boot.mjs"></script>'); return; }
   if (u.pathname === '/boot.mjs') { res.setHeader('Content-Type', 'text/javascript'); res.end(boot); return; }
   if (u.pathname.startsWith('/assets/')) {
-    const file = path.resolve(root, '.' + u.pathname.slice(7));
+    let file = path.resolve(root, '.' + u.pathname.slice(7));
+    if (u.pathname.startsWith('/assets/skins/office/') && !fs.existsSync(file)) file = path.resolve(root, '.' + u.pathname.slice(7).replace('/skins/office/', '/skins/comic/'));
     if (file.startsWith(root + path.sep) && fs.existsSync(file) && fs.statSync(file).isFile()) {
       res.setHeader('Content-Type', file.endsWith('.mjs') ? 'text/javascript' : file.endsWith('.css') ? 'text/css' : file.endsWith('.json') ? 'application/json' : file.endsWith('.woff2') ? 'font/woff2' : 'application/octet-stream');
       res.end(fs.readFileSync(file)); return;
@@ -253,6 +269,104 @@ const server = http.createServer((req, res) => {
       assert.equal(await exact.getByRole('button',{name:/Chat/}).count(),0,'management contains no active chat target');
       await shot('saved-setup-manager');
       assert.deepEqual(errors, []);
+    }
+    // Same picker on a narrow Office and wide Comic view. Synthetic Windows
+    // host on Linux, no external requests and no real filesystem.
+    for (const [skin,width] of [['comic',1280],['office',390]]) {
+      const page = await browser.newPage({viewport:{width,height:850}});
+      page.setDefaultTimeout(10000);
+      await page.context().route('**/*', r => new URL(r.request().url()).origin===origin ? r.continue() : r.abort());
+      await page.goto(origin+'?picker='+skin);
+      const button = (name, scope=page) => scope.getByRole('button',{name,exact:true});
+      const link = page.getByRole('link',{name:'Install Antigravity for Windows',exact:true});
+      const snap = async name => {
+        const file=path.join(evidence,skin+'-picker-'+name+'.png');
+        await page.screenshot({path:file}); shots.push(file);
+        assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      };
+      await button('Agents',page.getByRole('navigation',{name:'Main'})).click();
+      await button('Change default setting').click();
+      await link.waitFor();
+      assert.equal(await link.getAttribute('target'),'_blank');
+      assert.match(await link.getAttribute('rel'),/noreferrer/);
+      await button('Cancel').click();
+      await button('New agent').click();
+      const sheet=page.getByRole('dialog',{name:'New agent',exact:true});
+      await link.waitFor();
+      await sheet.getByLabel('Name',{exact:true}).fill('My agent');
+      await button('Check installed programs',sheet).click();
+      assert.equal(await sheet.getByLabel('Name',{exact:true}).inputValue(),'My agent');
+      await button('Cancel',sheet).click();
+      await button('Connect an agent').click();
+      const agy=page.getByRole('checkbox',{name:'Set up Antigravity'});
+      assert(await agy.isDisabled());
+      assert.equal(await link.getAttribute('href'),'https://antigravity.google/docs/getting-started/?app=antigravity&tab=cli');
+      await link.scrollIntoViewIfNeeded(); await snap('install');
+      await page.getByRole('checkbox',{name:'Set up Pi',exact:true}).uncheck();
+      await page.evaluate(()=>{
+        fixture.catalog.harnesses.at(-1).found=true;
+        fixture.tools.at(-1).detected=true;
+      });
+      await button('Check again').click();
+      await link.waitFor({state:'detached'});
+      assert(await agy.isEnabled());
+      assert.equal(await page.getByRole('checkbox',{name:'Set up Pi',exact:true}).isChecked(),false);
+      await agy.check();
+      await button('Choose folder: Where Antigravity works').click();
+      const picker=page.getByRole('dialog',{name:'Choose a folder',exact:true});
+      const input=picker.getByLabel('Folder name');
+      const writes=()=>page.evaluate(()=>fixture.requests.filter(r=>r.path==='/api/folders'&&r.body).map(r=>r.body));
+      await button('New folder').click();
+      assert(await button('Create folder').isDisabled());
+      await button('Discard name').click();
+      assert.deepEqual(await writes(),[]);
+      await button('New folder').click();
+      await input.fill('Exists'); await button('Create folder').click();
+      await picker.getByRole('alert').filter({hasText:'already exists'}).waitFor();
+      assert.equal(await input.inputValue(),'Exists');
+      await snap('conflict');
+      await input.fill('Outer'); await input.press('Enter');
+      await picker.getByText('/work/Outer',{exact:true}).waitFor();
+      await button('New folder').click(); await input.fill('Late');
+      await page.evaluate(()=>fixture.hold=true);
+      const start=Date.now();
+      await input.press('Enter'); await picker.getByRole('status').filter({hasText:'Creating'}).waitFor();
+      const feedbackMs=Date.now()-start;
+      assert(feedbackMs<1100); timings.push({width,name:'Create folder',feedbackMs});
+      await page.keyboard.press('Enter');
+      await button('Up').click();
+      await picker.getByText('/work',{exact:true}).waitFor();
+      await page.evaluate(()=>{fixture.hold=false;fixture.release();});
+      await button('New folder').click(); await input.fill('Project'); await button('Create folder').click();
+      await picker.getByText('/work/Project',{exact:true}).waitFor();
+      await button('New folder').click(); await input.fill('Nested'); await button('Create folder').click();
+      await picker.getByText('/work/Project/Nested',{exact:true}).waitFor();
+      await snap('nested');
+      await button('Use “Nested”').click();
+      await picker.waitFor({state:'hidden'});
+      await page.getByRole('region',{name:'Set up your agents'}).getByText('/work/Project/Nested',{exact:true}).waitFor();
+      assert.deepEqual(await writes(),[{path:'/work',name:'Exists'},{path:'/work',name:'Outer'},{path:'/work/Outer',name:'Late'},{path:'/work',name:'Project'},{path:'/work/Project',name:'Nested'}]);
+      assert.deepEqual(await page.evaluate(()=>fixture.requests.filter(r=>r.body&&['/api/agents','/api/assistant-setup','/api/responder'].includes(r.path))),[]);
+      // The host also serves a standalone setup module for native integrations.
+      if (skin==='comic') {
+        await page.evaluate(async()=>{
+          const {mountAssistantSetup}=await import('/assets/assistant-setup.mjs');
+          const root=document.createElement('div'); document.body.replaceChildren(root);
+          fixture.tools.at(-1).detected=false;
+          fixture.catalog.harnesses.at(-1).found=false;
+          await mountAssistantSetup({root,api:async(route,body)=>{
+            if(body)throw Error('Unexpected setup write');
+            return route==='/api/agents'?fixture.catalog:{local:true,harnesses:fixture.tools};
+          }});
+        });
+        await button('Use AgentNet inside your tools').click();
+        await link.waitFor();
+        await page.evaluate(()=>fixture.catalog.harnesses.at(-1).found=true);
+        await button('Check installed programs').click();
+        await link.waitFor({state:'detached'});
+        assert(await page.getByRole('checkbox',{name:'Connect Antigravity'}).isEnabled());
+      }
+      await page.close();
     }
     console.log(JSON.stringify({ ok: true, timings, shots }));
   } finally { if (browser) await browser.close(); server.close(); }
