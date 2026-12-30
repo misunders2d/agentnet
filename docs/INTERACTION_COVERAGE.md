@@ -9893,5 +9893,15 @@ Desktop reuses the home’s saved loopback port when available
 (`cmd/agentnet/app.go`, `appRunner.listen`). Android remembers and requires
 its port (`AgentNetApp.kt`, `mobile/core/app.go`). A different origin or
 browser profile cannot open the earlier store. Clearing site data removes it.
-The renderer test simulates Android host settings. Native app restarts and
-the release responsiveness matrix remain separate checks.
+The renderer test simulates Android host settings. A separate Android 16
+emulator check on `0538625e` used Comic in the app WebView and a synthetic
+person DM on a loopback relay. Two touch-created stashes survived process
+termination and removal of the source file. Both texts, the reply target
+and all 1,250,021 file bytes were recovered. The three existing outbox
+records were unchanged. This check did not cover a physical phone, other
+skins or the release responsiveness matrix.
+
+The offline device-history fixture rejected a stash on that build. Its
+plain thread names the local device as the original host. The host key
+matches the local pin and differs from the peer pin. This case needs
+separate coverage from the writable person DM.
