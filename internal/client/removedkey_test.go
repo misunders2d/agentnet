@@ -25,15 +25,7 @@ func ownPhoneAddedRemoved(t *testing.T, owner *Agent, at ...*Agent) (with, witho
 		t.Fatal(err)
 	}
 	prev := me.roster
-	id, err := identity.Generate()
-	if err != nil {
-		t.Fatal(err)
-	}
-	phone = id.Public(strings.Split(owner.Address, "/")[0] + "/old-phone")
-	with = protocol.PersonRoster{Person: prev.Person, Label: prev.Label, Seq: prev.Seq + 1, Prev: prev.Hash(), Devices: append(slices.Clone(prev.Devices), phone),
-		HumanKeys: append(prev.Humans(), phone.Fingerprint()), By: owner.Self().Fingerprint()}
-	with.Join = ed25519.Sign(id.Sign, protocol.JoinBytes(with.Person, with.Seq, with.Prev, phone))
-	with.Sign(owner.id.Sign)
+	with, phone = signedPhoneAddition(t, owner, prev, strings.Split(owner.Address, "/")[0]+"/old-phone")
 	without = protocol.PersonRoster{Person: prev.Person, Label: prev.Label, Seq: with.Seq + 1, Prev: with.Hash(), Devices: slices.Clone(prev.Devices), HumanKeys: prev.Humans(), By: owner.Self().Fingerprint()}
 	without.Sign(owner.id.Sign)
 	if _, err := without.VerifyNext(with); err != nil {
@@ -48,6 +40,20 @@ func ownPhoneAddedRemoved(t *testing.T, owner *Agent, at ...*Agent) (with, witho
 		}
 	}
 	return with, without, phone
+}
+
+func signedPhoneAddition(t *testing.T, owner *Agent, prev protocol.PersonRoster, address string) (with protocol.PersonRoster, phone identity.Public) {
+	t.Helper()
+	id, err := identity.Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	phone = id.Public(address)
+	with = protocol.PersonRoster{Person: prev.Person, Label: prev.Label, Seq: prev.Seq + 1, Prev: prev.Hash(), Devices: append(slices.Clone(prev.Devices), phone),
+		HumanKeys: append(prev.Humans(), phone.Fingerprint()), By: owner.Self().Fingerprint()}
+	with.Join = ed25519.Sign(id.Sign, protocol.JoinBytes(with.Person, with.Seq, with.Prev, phone))
+	with.Sign(owner.id.Sign)
+	return with, phone
 }
 
 // signedEvent stores at each of at an event of conv signed by by's device
@@ -375,4 +381,101 @@ func TestGroupControlOfRemovedDeviceMessage(t *testing.T) {
 		return err == nil && got.Text == "fixed on the desk" &&
 			newPhone.store.db.QueryRow(`SELECT replica FROM inbox WHERE ref_id=? AND sub=?`, edited, envelope.SubRevision).Scan(&replica) == nil && replica == 1
 	})
+}
+
+// MEL-963: the owner named another member's two keys. Retiring one must
+// neither block the other nor transfer the old permission to a new phone.
+func TestAgentOtherMemberTaskKeyRetired(t *testing.T) {
+	for _, scope := range []string{"dm", "group"} {
+		t.Run(scope, func(t *testing.T) {
+			var w *world
+			var conv string
+			var carol *Agent
+			if scope == "dm" {
+				w, conv, _, _ = agentWorld(t)
+			} else {
+				var packet GroupContext
+				w, carol, packet, _ = groupTurnsFixture(t)
+				conv = packet.State.Conv
+			}
+			phone := linked(t, w.alice)
+			me, _, err := w.alice.store.selfPerson(w.alice.Address)
+			if err != nil {
+				t.Fatal(err)
+			}
+			members := []*Agent{w.alice, w.bob}
+			askers := []*Agent{w.alice}
+			keys := []string{w.alice.Self().Fingerprint()}
+			if carol != nil {
+				members = append(members, carol)
+				askers = append(askers, carol)
+				keys = append(keys, carol.Self().Fingerprint())
+			}
+			refresh := func() {
+				t.Helper()
+				for _, a := range members[1:] {
+					if _, err := a.refreshPerson(tctx(t), me.info.Person, false); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			refresh()
+			old := phone.Self().Fingerprint()
+			pid := bringOwn(t, w.bob, w.alice, conv, nil, append(slices.Clone(keys), old)...)
+			for _, a := range members {
+				eventually(t, "active invitation naming the phone", func() bool {
+					p := pollState(t, a, pid)
+					return p.Claimable() && slices.Contains(p.TaskKeys, old)
+				})
+			}
+			if err := w.alice.RemoveDevice(tctx(t), phone.Address); err != nil {
+				t.Fatal(err)
+			}
+			refresh()
+			requests := map[*Agent]string{}
+			check := func(stage string) {
+				t.Helper()
+				for _, a := range members {
+					p := stateAt(t, a, pid)
+					if !p.Claimable() || !slices.Equal(p.TaskKeys, keys) {
+						t.Fatalf("%s at %s: state %s held %d keys %v want %v", stage, a.Address, p.State, p.Held, p.TaskKeys, keys)
+					}
+				}
+				for _, a := range askers {
+					// The replacement is a signed roster fixture only. Recheck the
+					// same unclaimed question, without routing to a synthetic phone.
+					id := requests[a]
+					if id == "" {
+						id = askOf(t, a, pid, envelope.KindQuestion, "")
+						eventually(t, "remaining member's request", func() bool { return jobState(t, w.bob, id) != "" })
+						requests[a] = id
+					} else if _, err := a.askable(pid, envelope.KindQuestion); err != nil {
+						t.Fatal(err)
+					}
+					if v, err := standingVerdict(w.bob.store.db, id); err != nil || v != verdictRun {
+						t.Fatalf("%s %s verdict %d: %v", stage, a.Address, v, err)
+					}
+				}
+			}
+			check("removed")
+			current, _, err := w.alice.store.selfPerson(w.alice.Address)
+			if err != nil {
+				t.Fatal(err)
+			}
+			next, replacement := signedPhoneAddition(t, w.alice, current.roster, phone.Address)
+			raw, _ := json.Marshal(next)
+			for _, a := range members {
+				if _, err := a.store.pinChain(next.Person, [][]byte{raw}, a.Self(), false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			check("rekeyed")
+			p := stateAt(t, w.bob, pid)
+			for _, key := range []string{old, replacement.Fingerprint()} {
+				if ok, err := p.allows(w.bob.store.db, phone.Address, key); ok || err != nil {
+					t.Fatalf("retired or replacement key allowed: %v %v", ok, err)
+				}
+			}
+		})
+	}
 }

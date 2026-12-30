@@ -1011,6 +1011,16 @@ const topicUndelivered = new Set(["failed", "expired", "quarantined", "not_deliv
 const replyCloses = (r) => (r.kind === "answer" || r.kind === "result") && r.status !== "needs_human";
 const topicExecutionClosed = new Set(["done", "answered", "failed", "timeout", "cancelled", "stopped", "declined", "resolved", "not_run", "proposal", "unavailable"]);
 const topicRequest = (k) => k === "question" || k === "task";
+// Only a verified dismissal of this exact participation ends a pending
+// approval. Keep the signed host status intact, including any later result.
+function settleAgentApproval(m, exec, p) {
+  if (exec?.state === "awaiting" && !exec.attempt && !m.excerpt_pid && p?.state === "dismissed" &&
+      p.dismissal && p.dismissalConv === m.conv && p.pid === m.pid && p.host?.address === m.target.address &&
+      p.host.fingerprint === m.target.fingerprint && (p.agent_id || "") === (m.target.agent_id || "")) {
+    exec.state = "not_run";
+    exec.detail = "not run: the agent left the chat";
+  }
+}
 // topicOpen: one message keeps its topic pending (client topicOpen).
 const topicOpen = (r, replied) => !r.deleted && (r.notice ? r.state === "needs_human"
   : r.in || r.localJob ? !r.selected && (topicOpenIn.has(r.state) || r.state === "interrupted" && topicRequest(r.kind)) // interrupted: waits for the person (client reviewStates)
@@ -6691,6 +6701,13 @@ export class Engine {
       const exec=!m.excerpt_pid&&topicRequest(m.kind)&&m.target&&fp?this.execOn(controls.filter(c=>c.ref?.id===m.lid&&c.ref.fingerprint===fp&&c.from===m.target.address),m.target.address,false):undefined;
       return {...m,...(m.to?{from:this.address}:{}),exec,deleted:this.retractedInView(m,read)};
     });
+    if (msgs.some(m => m.pid && m.exec?.state === "awaiting" && !m.exec.attempt)) {
+      const c = read.convs.find(c => c.id === conv);
+      if (c) {
+        const parts = new Map((await this.participationsOf(c, read)).map(p => [p.pid, p]));
+        for (const m of msgs) settleAgentApproval(m, m.exec, parts.get(m.pid));
+      }
+    }
     assigned ||= chatTopicAssignments(msgs);
     const ids=[...new Set(assigned.values())].filter(id=>wire.validID(id)),scope=await mainTopicScope(conv);
     const selected=await this.store.getMany("kv",[...ids.map(id=>"topic/"+conv+"/"+id),"topic/"+scope+"/"+MAIN_TOPIC_KEY,...ids.map(id=>this.sharedTopicTitleKey(conv,id))]);
@@ -7001,6 +7018,7 @@ export class Engine {
       const {here,out,event,fp,targetPerson,named,view,attachments}=basis(m),ev=m.sub==="event"?this.eventFields(m.body,members,humanHosts):null;
       view.can=view.deleted||event||m.excerpt_pid||frozen||role!=="member"?[]:["react",...(targetPerson===this.me.person?["edit","delete"]:[])];
       const exec=m.target&&["question","task"].includes(m.kind)?this.execOn(named.filter(x=>x.sub===wire.SubStatus&&x.from===m.target.address),m.target.address,answered.has((m.pid||"")+"/lid/"+m.lid)||answered.has((m.pid||"")+"/id/"+m.id)):null;
+      if (out) settleAgentApproval(m, exec, parts.get(m.pid));
       return {id:m.id,lid:m.lid,dir:out?"out":"in",from:here?this.address:m.from,kind:m.kind,status:m.status||"",actions:m.status===wire.StatusProposal?await this.proposalActions(m):[],proposal:m.kind==="task"?await this.proposalProvenance(m,read):undefined,body:event?"":m.body,event,...(ev&&ev.type?{event_type:ev.type,event_by:ev.by}:{}),pid:m.pid||"",...(m.human?.author_pid?{agent_author_pid:m.human.author_pid}:{}),...(m.target?{target:m.target,to:m.target.address}:{}),...(m.agent_id?{agent_id:m.agent_id}:{}),...(m.excerpt_pid?{excerpt_pid:m.excerpt_pid}:{}),reply_to:shownReply(m.reply_to),quote:shownReply(m.quote),sent_at:sentAt(m),delivery:m.delivery||"",at:iso(m.at),send_group:m.send_group_conflict?"":m.send_group||"",send_group_author:here?this.fp:m.fp||m.claimed_key||"",origin:m.origin||"",verified_agent:verifiedAgent(m,parts.get(m.human&&wire.agentAuthor(m.human)?m.human.author_pid:m.pid),here?this.address:m.from,fp),job_detail:this.needsYouText(m,privateReports),state:m.state||"",...this.cancellationView(m),state_text:event?"":here?this.outStateText(m,m.state==="not_delivered"&&m.lagging?words(m.lagging):"the group"):"",detail:m.detail||"",...this.attentionFields(m,read,out),replica:!!m.replica,synced_from:m.history?m.synced_from:"",claimed_key:m.claimed_key||"",via:m.own&&!m.history?m.from:"",copies:here?this.shownCopies(m.copies,read.persons):undefined,group_ref:groupRefs&&!frozen&&role==="member"&&m.kind==="message"&&!m.sub&&!m.pid&&!m.excerpt_pid?{lid:m.lid,author:m.claimed_key||m.fp||this.fp,hash:await wire.groupHistoryContentHash(conv,m)}:undefined,...view,...(exec?{exec,stop:await this.stopOf(m,fp,exec),...(this.continuationOf(m,fp,exec)?{continuation:await this.handledOf(this.continuationOf(m,fp,exec)),actions:["continue"]}:{})}:{}),attachments:attachments.length?await this.formatAttachments(attachments,here,true):[] };
     }))};
   }
@@ -13228,6 +13246,7 @@ export class Engine {
     const execView = async (m, here) => {
       if (!m.target || (m.kind !== "question" && m.kind !== "task")) return {};
       const e = this.execOn(this.controlsNaming(read, familyIDs, here ? this.fp : m.fp, m.lid).filter((x) => x.sub === wire.SubStatus && x.from === m.target.address), m.target.address, answered.has(m.id));
+      if (here || m.own) settleAgentApproval(m, e, parts.get(m.pid));
       const continuation=await this.handledOf(this.continuationOf(m,here?this.fp:m.fp,e));
       return e ? { exec: e, stop:await this.stopOf(m,here?this.fp:m.fp,e), ...(continuation?{continuation,actions:["continue"]}:{}) } : {};
     };
@@ -14875,11 +14894,14 @@ export class Engine {
     const author = (a) => { const p = m.get(a.person); return p && p.hashes.includes(a.roster) && (m.group ? m.epochs.get(a.fingerprint)===a.group_admission : !a.group_admission) ? at(p, a.address, a.fingerprint) : null; };
     const host = (h) => (h ? at(m.get(h.person) || m.hosts?.get(h.person), h.address, h.fingerprint) : null);
     const memberKey = (fp) => [...m.values()].some((p) => p.devices.some((d) => d.fingerprint === fp)) || !!m.historyTaskEpochs?.has(fp);
-    // A DM invite's task key that is no member's now but a device of the
-    // very roster step its author signed it under: an own device removed
-    // since (participation.go loadDepartedTaskKeys). The invite still
-    // counts; that key asks nothing. Any other unknown key holds it.
-    const departed = (x, fp) => !m.group && !memberKey(fp) && !!m.get(x.e.author.person)?.steps?.find((s) => s.hash === x.e.author.roster)?.devices.some((d) => d.endsWith("|" + fp));
+    // Match loadDepartedTaskKeys: the inviter's exact step, or a
+    // verified former device of the other pinned DM member. Never a grant.
+    const departed = (x, fp) => {
+      if (m.group || memberKey(fp)) return false;
+      const step = m.get(x.e.author.person)?.steps?.find(s => s.hash === x.e.author.roster);
+      return !!step && (step.devices.some(d => d.endsWith("|" + fp)) ||
+        [...m.values()].some(p => p.person !== x.e.author.person && p.known?.some(d => d.fingerprint === fp)));
+    };
     const priorAuthor=x=>m.roomEvents?.has(x.hash)?at(m.roomAuthors?.get(x.e.author.person),x.e.author.address,x.e.author.fingerprint):null;
     const eventAuthor=e=>e.parent?this.guestAuthor(e,m):author(e.author);
     const invites = new Map(), decisions = [], dismisses = [], scopes = [], shares = [];
@@ -14948,7 +14970,7 @@ export class Engine {
       if (!author(x.e.author) && !priorAuthor(x) && !((info.role === "human" || info.member && info.external) && x.e.author.person === h.person && x.e.author.address === h.address && x.e.author.fingerprint === h.fingerprint)) { info.held++; continue; }
       if(m.group && info.member && info.external && !priorAuthor(x) && ![info.host.person,info.inviter.person].includes(x.e.author.person) && !wire.groupMember(m.group.state,x.e.author.person)?.admin) {info.held++;continue;}
       if (!known.has(x.e.prev)) { info.held++; continue; }
-      if (info.state !== "dismissed" || x.hash < info.dismissal) { info.dismissal = x.hash; info.dismissalEvent = wire.eventJSON(x.e); }
+      if (info.state !== "dismissed" || x.hash < info.dismissal) { info.dismissal = x.hash; info.dismissalConv = x.e.conv; info.dismissalEvent = wire.eventJSON(x.e); }
       info.state = "dismissed";
     }
     // A room's end time, by this device's clock (ROOM_V1 §2.2): past it, it counts as ended; it orders nothing.
@@ -15048,6 +15070,7 @@ export class Engine {
       const here = !m.fp && !m.excerpt_pid, fp = here ? this.fp : m.fp;
       const answered = msgs.some((r) => r.fp && r.reply_to === m.id && replyCloses(r));
       const e = this.execOn(ctls.filter((x) => x.sub === wire.SubStatus && x.ref && x.ref.id === m.lid && x.ref.fingerprint === fp && x.from === m.target.address), m.target.address, answered);
+      settleAgentApproval(m, e, info);
       if (!e || !["awaiting", "needs_human", "interrupted", "running"].includes(e.state)) continue; // client.PageReview's states
       if (e.state === "awaiting" && this.retractedInView(m,read)) continue;
       // A decision waits there only while its host's word is current: a

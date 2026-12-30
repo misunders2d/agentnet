@@ -116,6 +116,19 @@ if(process.env.AGENTNET_COMPLETION_PROJECTION){
  const {writeFile}=await import('node:fs/promises');
  await writeFile(process.env.AGENTNET_COMPLETION_PROJECTION,JSON.stringify({overview:ctx.overview,thread:projected,first:first.id,second:second.id,answer:answer.id}));
 }
+// MEL-964: the signed approval status stays stored after the exact
+// participation ends. Neither the bubble nor the topic remains pending.
+const status = await wire.seal({v:3,id:wire.newID(),from:laptop.address,to:phone.address,ts:now,kind:'message',conv,lid:wire.newID(),replica:true,sub:wire.SubStatus,body:JSON.stringify({state:'awaiting',n:1,at:now}),ref:{id:second.lid,fingerprint:phone.fp}},laptop.keys,phone.pub);
+await receive(status);
+const secondNow = async () => (await phone.dm(conv)).messages.find(m=>m.lid===second.lid);
+assert.equal((await secondNow()).exec?.state,'awaiting');
+assert.ok((await phone.chatTopicSummaries(conv)).main_topic?.pending_ids?.includes(second.id));
+const leave = await wire.signEvent(host.keys,{conv,pid:pid2,type:'dismiss',prev:await wire.eventHash(acc2),ts:now,author:host.author()});
+await receive(await from(host,{sub:'event',pid:pid2,body:wire.eventJSON(leave)}));
+const ended = await secondNow();
+assert.equal(ended.exec?.state,'not_run');
+assert.equal(presentation.requestState(ended,[ended]).text,'Not run: the agent left the chat');
+assert.ok(!(await phone.chatTopicSummaries(conv)).main_topic?.pending_ids?.includes(second.id));
 for(const d of devices)await d.close();
 console.log('Signed exact reply completion and native DTO parity PASS');
 

@@ -263,6 +263,9 @@ export function requestState(m: AnyMsg, all: AnyMsg[], ctx?: Pick<Ctx, "overview
   const e = m.exec;
   if (e && e.state) {
     if (e.state === "unavailable") return { text: "Host removed", tone: "muted" };
+    if (!isThreadMsg(m) && m.dir === "out" && m.pid && e.state === "not_run" && e.detail === "not run: the agent left the chat") {
+      return { text: "Not run: the agent left the chat", tone: "muted" };
+    }
     const w = requestWord(m, clarification, e.state);
     if (w) return { text: w + (e.stale ? " · last known" : ""), tone: tone(e.state) };
   }

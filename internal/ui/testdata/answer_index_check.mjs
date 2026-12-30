@@ -90,3 +90,10 @@ for (const [dir, expected] of [['out', 'Needs you'], ['in', 'Needs a person']]) 
 }
 const localHost = {...request, dir: 'in', state: 'needs_human'};
 assert.equal(requestState(localHost, [localHost, clarification], ctx).text, 'Needs a person');
+
+// MEL-964: display only the known dismissal reason. An answer still wins.
+const dismissed = {...request, dir: 'out', exec: {state: 'not_run', stale: true, detail: 'not run: the agent left the chat'}};
+assert.deepEqual(requestState(dismissed, [dismissed], ctx), {text: 'Not run: the agent left the chat', tone: 'muted'});
+assert.equal(requestState(dismissed, [dismissed, {...clarification, status: 'done'}], ctx).text, 'Answered');
+const other = {...dismissed, exec: {state: 'not_run', detail: 'private detail'}};
+assert.equal(requestState(other, [other], ctx).text, 'Not run');

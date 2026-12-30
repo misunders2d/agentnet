@@ -339,3 +339,61 @@ func TestRunForItsOwnPersonThroughTheirServer(t *testing.T) {
 		t.Fatal("an unapproved person reached the owner's other agents through the owner's server")
 	}
 }
+
+// MEL-964: the status can outlive the agent. Dismissal must retire only
+// the unanswered approval, even if no later status can reach the asker.
+func TestDismissedAgentAwaitingQuestion(t *testing.T) {
+	for _, scope := range []string{"dm", "group topic reply"} {
+		t.Run(scope, func(t *testing.T) {
+			stub := installAgentStub(t)
+			var w *world
+			var conv, topic string
+			var at *string
+			if scope == "dm" {
+				w, conv, _, _ = agentWorld(t)
+			} else {
+				var packet GroupContext
+				w, _, packet, _ = groupTurnsFixture(t)
+				conv, topic = packet.State.Conv, protocol.NewID()
+				at = &topic
+			}
+			setResponder(t, w.bob, "agentstub", stub.dir, time.Minute)
+			pid := bringOwn(t, w.bob, w.alice, conv, at)
+			ask := func(body, reply string) ConvSent {
+				t.Helper()
+				q, err := w.alice.askAgentInTopic(tctx(t), pid, envelope.KindQuestion, body, topic, reply, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				waitState(t, w.bob, q.ID, stateAwaiting)
+				eventually(t, "asker sees waiting for approval", func() bool {
+					_, e, err := w.alice.convReply(conv, q.LID)
+					return err == nil && e != nil && e.State == stateAwaiting
+				})
+				return q
+			}
+			done := ask("first", "")
+			if err := w.bob.Accept(done.ID); err != nil {
+				t.Fatal(err)
+			}
+			answer := replyAt(t, w.alice, conv, done.ID)
+			pending := ask("second", answer.LID)
+			if _, err := w.bob.DismissParticipation(tctx(t), pid); err != nil {
+				t.Fatal(err)
+			}
+			eventually(t, "dismissal at asker", func() bool { return pollState(t, w.alice, pid).State == PartDismissed })
+			if err := w.bob.Accept(pending.ID); err == nil {
+				t.Fatal("accepted after dismissal")
+			}
+			if v, err := standingVerdict(w.bob.store.db, pending.ID); err != nil || v != verdictStop || stub.runs() != 1 {
+				t.Fatalf("verdict %d runs %d: %v", v, stub.runs(), err)
+			}
+			if reply, e, err := w.alice.convReply(conv, pending.LID); err != nil || reply != nil || e == nil || e.State != "not_run" || e.Detail != "not run: the agent left the chat" {
+				t.Fatalf("after dismissal: %+v %+v %v", reply, e, err)
+			}
+			if reply, _, err := w.alice.convReply(conv, done.LID); err != nil || reply == nil || reply.Body != answer.Body {
+				t.Fatalf("lost completed answer: %+v %v", reply, err)
+			}
+		})
+	}
+}

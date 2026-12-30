@@ -448,6 +448,24 @@ packs. No Telegram account, bot or Telegram media is bundled.
   GIF and WebP pixels. Installed mobile clients and live cross-device
   delivery of online picks remain unverified.
 
+## Retired devices and dismissed agents, December 30, 2026
+
+MEL-963 and MEL-964 reuse the exact message lookup in TDLib `03220f6b`
+and local reconciliation in Telegram Web A `f67a408` recorded below.
+AgentNet also checks signed membership and the exact agent invitation.
+
+- `TestAgentOtherMemberTaskKeyRetired` checks DM and group questions after
+  removal. A signed replacement roster tests sender and host permissions
+  after rekeying. The test Hub reserves revoked addresses, so this second
+  check excludes transport. `TestBrowserNamedAgentEngine` checks that the
+  other DM member keeps only their current named key.
+- `TestDismissedAgentAwaitingQuestion` checks a DM and a group topic reply.
+  An unanswered approval closes on the asker's device when the signed
+  dismissal arrives. The completed answer stays. The pending job cannot run.
+  `TestBrowserRequestCompletionExactReply` and `TestAnswerIndexMatchesTheScan`
+  cover the browser's pending list and the Office and Comic caption.
+  These are client and model tests. Rendered skins remain unverified.
+
 ## Late turns, ended helpers and chat order, December 21, 2026
 
 MEL-952. A browser device asks the relay for recent messages first, so a
