@@ -55,9 +55,9 @@ const calls=[],host={workspace:{id:'default',handle:'a'.repeat(32)},platform:'da
   const retry=new Store({...host,workspaces:undefined,api:async(path,body)=>{
    assert.equal(path,'/api/dm?id='+conv+'&group_refs=0');assert.equal(body,undefined);
    if(++attempts===1)return new Promise(resolve=>{release=resolve;});
-   if(kind==='topic')return{id:conv,topics:[],messages:[message]};
-   if(kind==='unread')return{id:conv,topics:[{id:topic}],messages:[{...message,claimed_key:'different'}]};
-   return{id:conv,topics:[{id:topic}],messages:[{...message,body:'Latest'}]};
+   if(kind==='topic')return{id:conv,peer:{person:'bob',address:'bob/desk'},topics:[],messages:[message]};
+   if(kind==='unread')return{id:conv,peer:{person:'bob',address:'bob/desk'},topics:[{id:topic}],messages:[{...message,claimed_key:'different'}]};
+   return{id:conv,peer:{person:'bob',address:'bob/desk'},topics:[{id:topic}],messages:[{...message,body:'Latest'}]};
   }});
   retry.setDraft(conv,draft);
   const opening=kind==='topic'?retry.openLinkTarget(conv,'topic',{topic})
@@ -68,7 +68,7 @@ const calls=[],host={workspace:{id:'default',handle:'a'.repeat(32)},platform:'da
   const target=retry.get().open;
   await Promise.all([retry.retryOpen(target),retry.retryOpen(target)]);
   assert.equal(attempts,2);
-  release({id:conv,topics:[{id:topic}],messages:[{...message,body:'Old'}]});
+  release({id:conv,peer:{person:'bob',address:'bob/desk'},topics:[{id:topic}],messages:[{...message,body:'Old'}]});
   await opening;
   await retry.retryOpen(target); // obsolete control
   assert.equal(attempts,2);

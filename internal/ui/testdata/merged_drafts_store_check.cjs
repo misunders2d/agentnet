@@ -15,7 +15,7 @@ module.exports = async function checkMergedDrafts(Store, host, records) {
   const view = {...summary, scope:['c:'+from,'c:'+to], topics:[{id:topic}], agents:[agent], messages:[message]};
   const o = {kind:'dm',id:from}, destination = {id:to,person:peer.person};
   let count = 0;
-  async function check(name, {patch, listed, cached, draft = original, success = false} = {}) {
+  async function check(name, {patch, listed, cached, draft = original, selected = destination, success = false} = {}) {
     records.clear();
     const calls = [], s = new Store({...host,workspaces:undefined,api:async(path,body) => {
       calls.push({path,body});
@@ -24,7 +24,7 @@ module.exports = async function checkMergedDrafts(Store, host, records) {
     }});
     s.state = {...s.state,overview:{me,dms:[{...summary,...listed}]},views:cached || {}};
     s.setDraft(from,draft);
-    await s.open(o,true,{draft,destination});
+    await s.open(o,true,{draft,destination:selected});
     assert.equal(s.get().pending,null,name);
     assert.equal(s.get().open.id,success ? to : from,name);
     if (success) {
@@ -32,13 +32,14 @@ module.exports = async function checkMergedDrafts(Store, host, records) {
       assert.deepEqual(moved,{...draft,files:[{file,key:'file',staged:undefined,url:undefined}]},name);
       assert.equal(s.get().drafts[from],undefined,name);
       assert.equal(moved.files[0].file,file,name);
+      assert.equal(s.get().views[to].peer.person,peer.person,name);
     } else {
       assert.equal(s.get().failedOpen,s.get().open,name);
       assert.equal(s.draft(from),draft,name);
       assert.equal(s.get().drafts[to],undefined,name);
     }
     assert.equal(calls.filter(c => c.path.startsWith('/api/dm?')).length,1,name);
-    assert(!calls.some(c => c.body && /ask|send|followup/.test(c.path)),name);
+    assert(!calls.some(c => /ask|send|followup|stage|upload/.test(c.path)),name);
     s.stop();
     count++;
   }
@@ -50,6 +51,32 @@ module.exports = async function checkMergedDrafts(Store, host, records) {
   await check('same key with absent peer',{patch:{id:from,peer:undefined}});
   await check('different cached person',{cached:{[from]:{...view,id:from,peer:{person:'else'}}}});
   await check('newer destination',{cached:{[to]:{...view,seq:2}}});
+  // Before recovery the earliest root belongs to the former person.
+  // Another recovery can leave a former person on the second root too.
+  for (const key of [from,to]) {
+    const old = {...view,id:key,scope:['c:'+key],seq:1,peer:{person:'former'}};
+    const cached = {[key]:old}, patch = {seq:2};
+    await check('verified recovery with stale '+key[0],{cached,patch,success:true});
+    await check('unlabelled recovery '+key[0],{cached,patch,selected:null});
+    await check('changed recipient '+key[0],{cached,patch,selected:{...destination,person:'former'}});
+    await check('changed root '+key[0],{cached,patch,selected:{...destination,id:from}});
+    await check('newer cached recipient '+key[0],{cached,patch:{seq:0}});
+    await check('same revision '+key[0],{cached,patch:{seq:1}});
+    await check('unknown earlier scope '+key[0],{cached:{[key]:{...old,scope:undefined}},patch});
+    await check('conflicting merged recipient '+key[0],{cached:{[key]:{...old,scope:view.scope}},patch});
+    await check('unrelated cached root '+key[0],{cached:{[key]:{...old,scope:[...old.scope,'c:unrelated']}},patch});
+    for (const change of [{peer:null},{frozen:'removed'},{role:'visitor'},{kind:'group'}])
+      await check('invalid earlier view '+key[0]+JSON.stringify(change),{cached:{[key]:{...old,...change}},patch});
+    await check('missing original root '+key[0],{cached,patch:{...patch,scope:['c:'+to]}});
+  }
+  const prior = 'c:'+'7'.repeat(64);
+  await check('second recovery retains both earlier families',{
+    cached:{
+      [to]:{...view,peer:{person:'first'},seq:1,scope:['c:'+to]},
+      [from]:{...view,id:from,peer:{person:'second'},seq:2,scope:['c:'+from,prior]},
+    },
+    patch:{seq:3,scope:[...view.scope,prior]},success:true,
+  });
   for (const row of [author,request]) {
     const messages = [row];
     await check('exact implicit '+row.kind,{patch:{messages},success:true});

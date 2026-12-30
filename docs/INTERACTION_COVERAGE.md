@@ -130,8 +130,34 @@ showed the pending switch within 30 ms with the callback held. Chromium
 `notifychoices` ran 72 synthetic connection, retry and shortcut actions at
 390 and 1440 px, 1× and 10× history with normal and held replies. Local
 feedback took at most 3.4 ms, with final results visible by 1,120 ms.
-These tests simulate Android callbacks. Device checks on this correction
-are pending.
+These tests simulate Android callbacks.
+
+**Corrected Android 16 emulator check.** On December 30, a disposable debug
+build of `2b7635f2` with fresh Comic and core ran on API 36, AC power at
+100%, battery optimization enabled. The ten synthetic DMs eventually
+matched sender envelope IDs and bodies in integrity-checked SQLite/WAL
+snapshots. Times below are host bounds to the matching snapshot.
+
+* Denying app permission kept the service off. With permission granted
+  and Chat activity muted, enabling the switch started the service. A
+  locked message was present within 4.4 seconds. Notification Stop removed
+  the service, saved Off and updated the open panel. Enabling alerts did
+  not undo Stop. With just Background connection notifications hidden,
+  the service stayed foreground and a locked DM arrived within 4.3 seconds.
+* Restricting background usage displayed a warning on return. The service
+  lost foreground status by four seconds and disappeared by 72 seconds.
+  During 88.7 seconds locked, an early message arrived. Two later messages
+  remained in custody and absent through unlock, then appeared within
+  2.9 seconds of reopening.
+* Allowing background usage cleared the warning. In 88.8 seconds locked,
+  the service stayed foreground. After 68 seconds the fixture interrupted
+  its local relay route. A message initially absent in storage arrived
+  within 7.3 seconds of restoring that route, 9.6 seconds after send.
+  A later message also arrived before unlock.
+* With forced deep idle confirmed and the screen locked, a DM was present
+  within 10.4 seconds. The test used a reversed local port. It does not
+  establish real network delivery in natural Doze, during a network
+  handover or on a physical phone. The emulator settings were restored.
 
 **Repeat the checks**
 
