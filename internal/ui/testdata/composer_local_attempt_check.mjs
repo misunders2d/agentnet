@@ -23,7 +23,11 @@ registerHooks({load(url,context,next){
  return next(specifier,context);
 }});
 const {Store}=await import(new URL('web/src/store.ts',root));
-const {currentComposerFollowup,composerReplyFollowup}=await import(new URL('web/src/features/Composer.followup.ts',root));
+const {currentComposerFollowup,composerReplyFollowup,dmReplyParent}=await import(new URL('web/src/features/Composer.followup.ts',root));
+const incoming={id:'other',lid:'parent',dir:'in'},outgoing={id:'stored',lid:'parent',dir:'out'},exact={id:'parent',dir:'in'};
+assert.equal(dmReplyParent({messages:[incoming,outgoing,exact]},'parent'),exact);
+assert.equal(dmReplyParent({messages:[incoming,outgoing]},'parent'),outgoing);
+assert.equal(dmReplyParent({messages:[incoming]},'parent'),undefined);
 const saved=new Map();globalThis.localStorage={getItem:k=>saved.get(k)||null,setItem:(k,v)=>saved.set(k,v),removeItem:k=>saved.delete(k),get length(){return saved.size;},key:i=>[...saved.keys()][i]??null};
 const events=new Map();globalThis.window={addEventListener(type,fn){if(!events.has(type))events.set(type,new Set());events.get(type).add(fn);},removeEventListener(type,fn){events.get(type)?.delete(fn);}};
 const fixture=JSON.parse(await new Promise(resolve=>{let raw='';process.stdin.setEncoding('utf8');process.stdin.on('data',s=>raw+=s);process.stdin.on('end',()=>resolve(raw));}));
@@ -86,7 +90,7 @@ if(clarify){
  assert.ok(start>=0&&end>start,'actual Reply effect');
  const named=structuredClone(dm),selected=named.messages.find(m=>m.id===original.id);selected.topic='7'.repeat(32);
  draft={...draft,newTopic:true,topic:'6'.repeat(32)};
- const replyEffect={conv:dm.id,draft,dm:named,thread:null,latest:()=>draft,focusField:()=>{},useRef:()=>({current:{conv:dm.id,replyTo:undefined}}),useEffect:f=>f(),store:{setDraft:(_id,d)=>draft=d}};
+ const replyEffect={dmReplyParent,conv:dm.id,draft,dm:named,thread:null,latest:()=>draft,focusField:()=>{},useRef:()=>({current:{conv:dm.id,replyTo:undefined}}),useEffect:f=>f(),store:{setDraft:(_id,d)=>draft=d}};
  runTag(stripTypeScriptTypes(source.slice(start,end)),replyEffect);
  assert.equal(draft.newTopic,false);assert.equal(draft.topic,selected.topic);assert.equal(draft.agent,fixture.pid);assert.equal(draft.files.length,1);
  console.log('actual tag then Reply cancels New topic, restores exact named topic and retains draft/files PASS');

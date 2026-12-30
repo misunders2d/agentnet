@@ -62,13 +62,19 @@ export type NotificationSound = T.NotificationSound & { source: "system" | "chim
 const q = (path: string, params: Record<string, string>) =>
   path + "?" + Object.entries(params).map(([k, v]) => k + "=" + encodeURIComponent(v)).join("&");
 
+// A browser missing its peer record can omit the view (personView(undefined)).
+// Use the native empty display shape. It carries no recipient identity.
+const withPeer = <D extends T.DMThread | T.DMSummary>(d: D): D =>
+  d.peer ? d : {...d, peer:{address:"", label:"", state:""}};
+
 export function api(host: Host) {
   const get = <R>(path: string) => host.api<R>(path);
   const post = <R>(path: string, body: unknown) => host.api<R>(path, body);
   return {
     host,
     // topics=1: archived topics are counted, not listed (they are paged through topics below).
-    overview: () => get<T.Overview>("/api/overview?topics=1"),
+    overview: () => get<T.Overview>("/api/overview?topics=1").then(o =>
+      o.dms?.some(d => !d.peer) ? {...o, dms:o.dms.map(withPeer)} : o),
     unread: (p: { after?: string; limit?: number } = {}) => get<T.UnreadPage>(q("/api/unread", Object.fromEntries(Object.entries(p).filter(([,v])=>v!==undefined&&v!=="").map(([k,v])=>[k,String(v)])))),
     schedules: (conv = "", all = false) => get<T.ScheduledSend[]>(q("/api/schedules", { conv, all: all ? "1" : "0" })),
     schedule: (id: string) => get<T.ScheduledSend>(q("/api/schedules", { id })),
@@ -78,7 +84,7 @@ export function api(host: Host) {
     cancelSchedule: (id: string, rev: number) => post<T.ScheduledSend>("/api/schedule/cancel", { id, rev }),
     sendScheduleNow: (id: string, rev: number) => post<T.ScheduledSend>("/api/schedule/send_now", { id, rev }),
     // group_ref (an invite's exact history) costs a group selection: read only where it is used.
-    dm: (id: string, opts?: { groupRefs?: boolean }) => get<T.DMThread>(q("/api/dm", { id, group_refs: opts?.groupRefs ? "1" : "0" })),
+    dm: (id: string, opts?: { groupRefs?: boolean }) => get<T.DMThread>(q("/api/dm", { id, group_refs: opts?.groupRefs ? "1" : "0" })).then(withPeer),
     setConversationResources: (change: T.ConversationResourcesChange) => post<T.ConversationResources>("/api/dm/resources", change),
     // One older history page from the Hub (MEL-646): answers the chat's page state at once.
     olderHistory: (id: string) => post<{ history_older: string }>("/api/dm/history/older", { id }),

@@ -77,8 +77,20 @@ if (q.has('stash')) {
   host.workspace.realm=q.get('realm')||'';
   host.workspace.id=q.get('workspace')||'default';
   if(q.has('device')) overview.me.fingerprint='other-key';
+  if(q.has('owner')) me.person='other-person';
+  if(q.has('linked')) peer.devices.push({address:'vitalii/phone',fingerprint:'another-key'});
+  if(q.has('absent')) thread.peer=overview.dms[0].peer=null;
+  if(q.has('frozen')) thread.frozen='Identity check pending.';
+  if(q.has('conflict')) peer.state='conflict';
+  if(q.has('joined')) thread.members.push(person('New member','new/phone','new-key'));
+  if(q.has('collision')) Object.assign(messages[0],{lid:messages.at(-1).id,topic:topicID});
+  if(q.has('incomingOnly')) messages.at(-1).id=hex(401);
+  if(q.has('browserDM')) delete thread.kind;
   if(q.has('peer')) peer.fingerprint=peer.devices[0].fingerprint='rotated-key';
   if(kind!=='agent') thread.agents=[{pid:hex(31),agent_id:agentID,invited:at,state:'active',can_ask:true,host:{...peer,fingerprint:q.get('hostkey')||peer.fingerprint},inviter:me,shared:[],tasks_from:[]}];
+  if(q.has('agentChanged')) thread.agents[0].agent_id=hex(54);
+  if(q.has('unavailable')) thread.agents=[];
+  if(q.has('helper')) thread.agents.push({...thread.agents[0],pid:hex(40),agent_id:hex(41)});
   window.fixture.host=host;
   if(q.has('seed')){
     const replyTo=messages.at(-1).id;

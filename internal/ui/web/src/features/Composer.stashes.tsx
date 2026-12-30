@@ -9,7 +9,7 @@ import type { Draft, Store, StagedFile } from "../store";
 import { Button } from "../ui/Button";
 import { Sheet } from "../ui/Sheet";
 import { draftFiles, releaseFiles } from "./Composer.files";
-import { replyAgentAuthor, replyFollowupAgent } from "./Composer.followup";
+import { dmReplyParent, replyAgentAuthor, replyFollowupAgent } from "./Composer.followup";
 import { agentTargets, decode } from "./Composer.mentions";
 import { toolButton } from "./Composer.parts";
 import { mediaWords, splitMedia } from "./media-text.mjs";
@@ -17,57 +17,75 @@ import { maskSpoilers } from "../linkText";
 
 type Snapshot = {
   draft: Omit<Draft, "files">;
-  reply: string;
+  recipients: string;
   attachments: {name: string; index: number; original?: number; mediaMode?: StagedFile["mediaMode"]; mediaNote?: string}[];
 };
 const occupied = (d?: Draft) => !!(d?.text || d?.files?.length || d?.replyTo || d?.agent || d?.quote || d?.newTopic || d?.mediaMode);
-const unavailable = "The chat, reply or recipients changed. Check the original destination.";
+const unavailable = "The reply or recipients changed or are unavailable. Check the original chat.";
 
-// The live mount must still own this workspace. Only its transient handle
-// rotates on restart. Bind recipients to IDs and keys, never their labels.
+// The same owner can still list and delete snapshots after the audience
+// changes. draftOwner validates the current mount, whose handle rotates.
 function destination(store: Store, conv: string) {
-  const { open, dm, thread, groupContextPending, drafts, overview } = store.get();
-  const owner = store.draftOwner(), topic = drafts[conv]?.topic || "";
-  if (!store.isActive() || savedReadOnly() || !owner?.workspace || open?.id !== conv || !overview ||
-      groupContextPending === conv || dm?.frozen || dm?.audience_pending) return "";
-  const key = ["comic", owner.workspace, owner.endpoint, owner.realm, owner.address, owner.fingerprint,
-    overview.person?.person || "", open.kind, conv, topic];
-  if (thread?.id === conv) {
-    const host = threadAgentKey(thread);
-    if (!thread.key.pinned || thread.key.pending || !host.pinned || host.pending ||
-        thread.topic?.agent_key && thread.topic.agent_key !== host.pinned) return "";
-    return JSON.stringify([...key, thread.peer, thread.key.pinned, threadAgentHost(thread), host.pinned, threadAgentID(thread)]);
+  const {open, drafts, overview} = store.get();
+  const owner = store.draftOwner();
+  if (!store.isActive() || savedReadOnly() || !owner?.workspace || open?.id !== conv || !overview) return "";
+  return JSON.stringify(["comic", owner.workspace, owner.endpoint, owner.realm, owner.address, owner.fingerprint,
+    overview.person?.person || "", open.kind, conv, drafts[conv]?.topic || ""]);
+}
+
+// Native PersonInfo and the browser's personView can describe different
+// devices of one person. Compare only the exact device the target names.
+function device(p: T.PersonView | undefined, overview: T.Overview) {
+  if (!p?.address || !["self", "pinned"].includes(p.state)) throw Error(unavailable);
+  const fingerprint = p.fingerprint || p.devices?.find(d => d.address === p.address)?.fingerprint;
+  if (!fingerprint) throw Error(unavailable);
+  const known = p.person && (overview.person?.person === p.person ? overview.person :
+    overview.people?.find(k => k.person === p.person));
+  if (known) {
+    const fp = known.devices?.find(d => d.address === p.address)?.fingerprint ||
+      (known.address === p.address ? known.fingerprint : undefined);
+    if (!["self", "pinned"].includes(known.state) || fp !== fingerprint) throw Error(unavailable);
   }
-  if (dm?.id !== conv) return "";
-  const people = dm.kind === "group" || dm.role === "human_guest" || dm.role === "visitor" ? dm.members : [dm.peer];
-  if (!people?.length) return "";
-  const identity = (p: T.PersonView) => JSON.stringify([p.person, p.address, p.fingerprint,
-    p.devices?.map(d => [d.address, d.fingerprint]).sort()]);
-  const knownPeople = new Map(overview.people?.map(p => [p.person, p]));
-  const members = people.map(p => {
-    if (!p.person || !p.address || !p.fingerprint || !["self","pinned"].includes(p.state)) return "";
-    const known = knownPeople.get(p.person);
-    if (known && (known.state !== "pinned" || identity(known) !== identity(p))) return "";
-    return identity(p);
-  });
-  if (members.includes("")) return "";
+  return [p.person, p.address, fingerprint];
+}
+
+function audience(dm: T.DMThread, overview: T.Overview, topic: string, spans: ReturnType<typeof decode>["spans"]) {
+  const group = dm.kind === "group";
+  const people = group || dm.role === "human_guest" || dm.role === "visitor" ? dm.members : [dm.peer];
+  if (!people?.length) throw Error(unavailable);
+  // A group is addressed by membership, not any one member's device.
+  // A frozen member cannot hold up an ordinary draft to the group.
+  const members = group ? people.map(p => p?.person).sort() : people.map(p => device(p, overview)).sort();
   const guests = (dm.guests || []).filter(g => g.state === "active" && scopeMatches(g, topic));
-  const agents = (dm.agents || []).filter(a => a.state === "active" && scopeMatches(a, topic));
-  return JSON.stringify([...key, dm.kind, dm.role, members.sort(),
-    guests.map(g => [g.pid, identity(g.host)]).sort(),
-    agents.map(a => [a.pid, a.agent_id, a.host.address, a.host.fingerprint]).sort()]);
+  for (const span of spans) for (const ref of span.refs || [span]) {
+    if (ref.kind === "person") {
+      const p = people.find(p => p?.person === ref.id);
+      if (!p || !["self", "pinned"].includes(p.state)) throw Error(unavailable);
+    }
+    if (ref.kind === "guest" && !guests.some(g => g.pid === ref.id)) throw Error(unavailable);
+  }
+  return [group, dm.role || "member", members, guests.map(g => [g.pid, g.host?.person, g.host?.address, g.host?.fingerprint]).sort()];
 }
 
 // Reply can implicitly target a helper or a pending manual answer. Do not
 // reinterpret that choice if sync changed the reply while the stash waited.
 function binding(store: Store, conv: string, d: Draft) {
-  const {dm, thread, overview, agentNames} = store.get();
+  const {dm, thread, overview, agentNames, groupContextPending} = store.get();
+  if (!overview || groupContextPending === conv || dm?.frozen || dm?.audience_pending) throw Error(unavailable);
   const topic = d.newTopic ? "__new__" : d.topic || "";
   const {text, spans} = decode(splitMedia(d.text).typed);
   const targets = agentTargets(text, spans, d.agent);
+  let recipients;
+  if (thread?.id === conv) {
+    const host = threadAgentKey(thread);
+    if (!thread.key.pinned || thread.key.pending || !host.pinned || host.pending ||
+        thread.topic?.agent_key && thread.topic.agent_key !== host.pinned) throw Error(unavailable);
+    recipients = [thread.peer, thread.key.pinned, threadAgentHost(thread), host.pinned, threadAgentID(thread)];
+  } else if (dm?.id === conv) recipients = audience(dm, overview, topic, spans);
+  else throw Error(unavailable);
   let parent;
   if (d.replyTo) {
-    const m = dm?.messages?.find(m => m.id === d.replyTo || m.lid === d.replyTo);
+    const m = dmReplyParent(dm, d.replyTo);
     const direct = thread?.messages?.find(m => m.id === d.replyTo);
     if (m && !m.deleted && (m.topic || "") === topic) {
       const ctx = {conv, dm, thread, overview, names:agentNames, canReply:true};
@@ -75,16 +93,17 @@ function binding(store: Store, conv: string, d: Draft) {
       const tag = !d.plainReply && !follow && replyAgentAuthor(dm || undefined, topic, d.replyTo);
       if (tag) targets.push(tag);
       else if (follow) targets.push(follow);
-      parent = [m.from, m.claimed_key, m.pid, m.kind, follow, tag];
+      parent = [m.dir, m.from, m.claimed_key, m.pid, m.kind, follow, tag];
     } else if (direct && !direct.deleted) {
       parent = [direct.from, direct.from_key, direct.kind, !!direct.actions?.includes("reply")];
     } else throw Error(unavailable);
   }
-  for (const pid of targets) {
+  const agents = targets.map(pid => {
     const agent = dm?.agents?.find(a => a.pid === pid && a.can_ask && a.state === "active" && scopeMatches(a, topic));
-    if (!agent?.host.address || !agent.host.fingerprint || !["self", "pinned"].includes(agent.host.state)) throw Error(unavailable);
-  }
-  return JSON.stringify([parent, targets]);
+    if (!agent) throw Error(unavailable);
+    return [pid, agent.agent_id, device(agent.host, overview)];
+  });
+  return JSON.stringify([recipients, parent, agents]);
 }
 
 function capture(store: Store, conv: string, d: Draft) {
@@ -95,7 +114,7 @@ function capture(store: Store, conv: string, d: Draft) {
     return {name:f.name, index:copies.push(f.file) - 1, mediaNote:f.mediaNote, mediaMode:f.mediaMode,
       original:f.original && f.original !== f.file ? copies.push(f.original) - 1 : undefined};
   });
-  return {data:{draft, attachments, reply:binding(store, conv, d)}, copies};
+  return {data:{draft, attachments, recipients:binding(store, conv, d)}, copies};
 }
 
 function unpack(data: Snapshot, copies: File[]): Draft {
@@ -107,8 +126,8 @@ function unpack(data: Snapshot, copies: File[]): Draft {
   return {...data.draft, files};
 }
 
-export function Stashes({conv, draft, field, sending, restored}: {
-  conv: string; draft: Draft; field: RefObject<HTMLTextAreaElement | null>; sending: boolean; restored: (d: Draft) => void;
+export function Stashes({conv, draft, field, sending, restored, manageOnly = false}: {
+  conv: string; draft: Draft; field: RefObject<HTMLTextAreaElement | null>; sending: boolean; manageOnly?: boolean; restored: (d: Draft) => void;
 }) {
   const store = useApp();
   const [shown, show] = useState("");
@@ -130,7 +149,7 @@ export function Stashes({conv, draft, field, sending, restored}: {
   useEffect(() => { if (shown && !open) { show(""); setRows([]); } }, [shown, open]);
   const close = () => { visit.current++; show(""); setConfirm(""); setError(""); setRows([]); };
   async function run(action: "list" | "save" | "restore" | "delete", id = "") {
-    if (lock.current || sending) return;
+    if (lock.current || sending || manageOnly && (action === "save" || action === "restore")) return;
     const scope = destination(store, conv);
     if (!scope || shown && scope !== shown) { store.toast(unavailable, "error"); return; }
     const start = visit.current;
@@ -148,7 +167,7 @@ export function Stashes({conv, draft, field, sending, restored}: {
         await shelf.add(data, copies);
         if (!current()) throw Error(unavailable);
         if (before === store.get().drafts[conv]) {
-          if (binding(store, conv, before) !== data.reply) throw Error(unavailable);
+          if (binding(store, conv, before) !== data.recipients) throw Error(unavailable);
           store.saveDraftNow(conv, {text:"", topic:before.topic});
           releaseFiles(before.files || []);
           if (!shown) setNotice("Message stashed on this device.");
@@ -158,7 +177,7 @@ export function Stashes({conv, draft, field, sending, restored}: {
         const {data, files} = await shelf.read(id);
         if (start !== visit.current) return;
         if (!current() || (data.draft.topic || "") !== (before?.topic || "") ||
-            binding(store, conv, data.draft) !== data.reply) throw Error(unavailable);
+            binding(store, conv, data.draft) !== data.recipients) throw Error(unavailable);
         if (occupied(before) || before !== store.get().drafts[conv]) throw Error("Stash the current draft first.");
         const next = unpack(data, files);
         try { store.saveDraftNow(conv, next); } catch (e) { releaseFiles(next.files || []); throw e; }
@@ -196,7 +215,8 @@ export function Stashes({conv, draft, field, sending, restored}: {
     {(busy || notice) && !open && <span role="status" className="absolute inset-x-3 bottom-full z-10 mx-auto w-fit rounded-xl bg-surface px-3 py-2 stroke">{busy || notice}</span>}
     <Sheet open={open} onOpenChange={value => { if (!value) close(); }} title="Stashed messages"
       description="On this device, in this chat or topic. Restoring keeps a copy until you delete it." finalFocus={field}>
-      {occupied(draft) && <Button variant="act" disabled={!!busy} onClick={() => void run("save")}>
+      {manageOnly && <p className="py-2 text-text-2">Restore is unavailable while writing is paused.</p>}
+      {!manageOnly && occupied(draft) && <Button variant="act" disabled={!!busy} onClick={() => void run("save")}>
         {rows.length ? "Stash current draft first" : "Stash current draft"}
       </Button>}
       {busy && <p role="status" className="py-2">{busy}</p>}
@@ -207,7 +227,7 @@ export function Stashes({conv, draft, field, sending, restored}: {
         <p className="my-1 line-clamp-3 whitespace-pre-wrap [overflow-wrap:anywhere]">{maskSpoilers(plain(mediaWords(data.draft.text)))}</p>
         {data.attachments.map((a,i) => <p key={i} className="truncate text-sm text-text-2">{a.name}</p>)}
         <div className="mt-2 flex flex-wrap gap-2">
-          <Button size="sm" disabled={!!busy || occupied(draft)} onClick={() => void run("restore", id)}>Restore</Button>
+          <Button size="sm" disabled={!!busy || manageOnly || occupied(draft)} onClick={() => void run("restore", id)}>Restore</Button>
           {confirm === id ? <>
             <Button size="sm" variant="danger" onClick={() => void run("delete", id)}>Confirm delete</Button>
             <Button size="sm" variant="ghost" onClick={() => setConfirm("")}>Cancel</Button>

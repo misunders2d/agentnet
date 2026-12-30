@@ -40,7 +40,7 @@ async function open(kind, args = {}) {
   field = page.locator("form[data-conv] textarea");
   trigger = page.getByRole("button",{name:"Stashed messages",exact:true});
   list = page.getByRole("dialog",{name:"Stashed messages"});
-  if ("readonly" in args) return;
+  if ("readonly" in args || "frozen" in args) return;
   await field.waitFor();
 }
 async function holdStorage() {
@@ -57,6 +57,13 @@ async function stash(text) {
   await field.press("Control+s");
   await value("");
 }
+async function blockedRestore() {
+  await button("Restore").last().tap();
+  await list.getByRole("alert").filter({hasText:/recipients changed or are unavailable/}).waitFor();
+  assert.equal(await field.inputValue(), "");
+  assert.equal(await page.getByRole("list", {name:"Files to send"}).count(),0);
+  assert.equal(await button("Delete").last().isEnabled(), true);
+}
 async function empty() {
   await trigger.tap();
   await list.getByText("No stashed messages here.").waitFor();
@@ -69,7 +76,7 @@ async function empty() {
     await new Promise(resolve => server.listen(0,"127.0.0.1",resolve));
     origin = "http://127.0.0.1:" + server.address().port;
     await launch(false);
-    await open("dm",{seed:1});
+    await open("dm",{seed:1,collision:1});
     const seed = await page.evaluate(() => fixture.seed);
     const visible = "@Pi @Vitalii hold this";
     await value(visible);
@@ -91,13 +98,24 @@ async function empty() {
     fs.unlinkSync(source);
 
     await launch(true);
-    for (const params of [{device:1},{peer:1},{realm:"other"},{workspace:"other"},{hostkey:"changed"}]) {
+    for (const params of [{device:1},{owner:1},{realm:"other"},{workspace:"other"}]) {
       await open("dm",params); await empty();
     }
+    // Same owner sees the file but cannot restore a changed or missing
+    // recipient, or mistake another sender's logical ID for the stored parent.
+    for (const params of [{peer:1},{hostkey:"changed"},{agentChanged:1},{unavailable:1},{incomingOnly:1},{absent:1}]) {
+      await open("dm",params);
+      await trigger.tap(); await list.getByText("photo.png").waitFor();
+      await blockedRestore();
+    }
+    await open("dm",{frozen:1});
+    await trigger.tap(); await list.getByText("photo.png").waitFor();
+    assert.equal(await button("Restore").last().isDisabled(),true);
+    assert.equal(await button("Delete").last().isEnabled(),true);
     await open("dm",{readonly:1});
     await page.getByText("Drafts are read-only in this window",{exact:true}).first().waitFor();
     assert.equal(await trigger.count(),0);
-    await open("dm",{platform:"android"});
+    await open("dm",{platform:"android",linked:1,helper:1,browserDM:1});
     await field.fill("occupied");
     await trigger.tap();
     await list.getByText("second").waitFor();
@@ -165,9 +183,16 @@ async function empty() {
     assert.equal(await button("Restore").count(),3);
     await noSend();
 
-    await open("topic",{skin:"comic"});
+    await open("topic",{skin:"comic",conflict:1});
     await empty();
     await stash("group main");
+    await open("topic",{skin:"comic",joined:1});
+    await trigger.tap(); await list.getByText("group main").waitFor();
+    await blockedRestore();
+    await button("Delete").tap(); await button("Confirm delete").tap();
+    await list.getByText("No stashed messages here.").waitFor();
+    await open("topic",{skin:"comic"});
+    await empty(); await stash("new group main");
     await page.getByRole("button",{name:/Topic 1/}).first().tap();
     await page.locator("[data-mid]").filter({hasText:"Retained message 9"}).first().waitFor();
     await empty(); await stash("topic stash");

@@ -9412,6 +9412,15 @@ restored bytes, mentions, quote, reply, active draft conflict, cancellation,
 deletion, blocked and aborted transactions, identity changes, read-only
 mode, DM, group, topic and agent thread separation.
 
+The storage key identifies the workspace, local owner and device, chat
+and topic. Recipient checks run separately on restore. A new linked device
+or unrelated helper leaves the list intact. A changed audience, missing
+reply or replaced agent blocks restoration while keeping the entry and its
+files available to the same owner for deletion. One frozen member cannot
+prevent an ordinary group stash. A reply matches its stored ID first, then
+only an outgoing logical ID. The rendered check covers these changes and
+`TestComposerOwnGroupCurrentAttempt` checks both ID paths.
+
 Stashes stay in the web view's IndexedDB. The browser uses its site origin.
 Desktop reuses the home’s saved loopback port when available
 (`cmd/agentnet/app.go`, `appRunner.listen`). Android remembers and requires

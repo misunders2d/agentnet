@@ -31,7 +31,7 @@ import { coarse, useFieldFocus } from "./Composer.focus";
 import { usePortal } from "../owned";
 import { TrustNotice } from "./Trust";
 import { AgentModelReport } from "./AgentModelReport";
-import { currentComposerFollowup, currentDirectComposerFollowup, replyAgentAuthor, replyFollowupAgent, type ComposerFollowup } from "./Composer.followup";
+import { dmReplyParent, currentComposerFollowup, currentDirectComposerFollowup, replyAgentAuthor, replyFollowupAgent, type ComposerFollowup } from "./Composer.followup";
 import type { Ctx } from "./Message.model";
 import { Stashes } from "./Composer.stashes";
 import { ScheduleDialogs, type SchedulePane } from "./Composer.schedule";
@@ -345,7 +345,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
     const prev = lastReply.current;
     lastReply.current = { conv, replyTo: draft.replyTo };
     if (prev.conv !== conv || !draft.replyTo || draft.replyTo === prev.replyTo) return;
-    const reply = dm?.messages?.find(m => m.id === draft.replyTo || m.lid === draft.replyTo);
+    const reply = dmReplyParent(dm, draft.replyTo);
     if (reply || thread?.messages?.some(m => m.id === draft.replyTo)) store.setDraft(conv, { ...latest(), newTopic: false, plainReply: undefined, ...(dm ? {topic: reply?.topic || undefined} : {}) });
     focusField(true);
   }, [conv, draft.replyTo]);
@@ -1210,7 +1210,9 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
     shortcut={f => (mac ? "⌘" : "Ctrl+") + f.shortcut} className={className} />;
 
   // A changed identity: checked and trusted from here (on a computer).
-  if (closed && thread?.key.pending && !dm) return <TrustNotice thread={thread} />;
+  const manageStashes = closed && !savedReadOnly() && <Stashes key={conv} conv={conv} draft={draft} field={field}
+    sending={sending} manageOnly restored={() => {}} />;
+  if (closed && thread?.key.pending && !dm) return <div className="flex items-center"><TrustNotice thread={thread} />{manageStashes}</div>;
   if (closed) return (
     <><div className="flex items-start gap-3 border-t-[1.5px] border-outline bg-surface px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] lg:border-t lg:px-6 lg:py-4">
       <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-sunken text-muted"><IconLock size={20} aria-hidden="true" /></span>
@@ -1218,6 +1220,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
         <p className="font-semibold">{closed.title}</p>
         {closed.detail && <p className="text-[14px] text-text-2">{closed.detail}</p>}
       </div>
+      {manageStashes}
       {!dm?.frozen && !savedReadOnly() && <PlusMenu actions={actions.filter(a=>a.label === "Schedule…")} finalFocus={()=>!schedulePane} />}
     </div>{!dm?.frozen && !savedReadOnly() && scheduleDialogs}</>
   );
@@ -1410,7 +1413,7 @@ function deviceAgent(address: string, o: T.Overview | null, names: Record<string
 function messageOf(id: string, w: Words, dm?: T.DMThread, thread?: T.Thread): { who: string; text: string; id?: string } | undefined {
   if (dm) {
     // A reply chosen while its message was sending names its lid; the stored row keeps that lid.
-    const m = (dm.messages || []).find((x) => x.id === id) || (dm.messages || []).find((x) => x.dir === "out" && x.lid === id);
+    const m = dmReplyParent(dm, id);
     if (!m) return undefined;
     const me = w.overview?.person;
     // An agent wrote it only when the message says so (m.pid alone is also

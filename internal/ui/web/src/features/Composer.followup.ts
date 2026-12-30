@@ -52,6 +52,12 @@ export function activeComposerFollowups(dm: T.DMThread | undefined, pids: string
   return result;
 }
 
+// Only outgoing optimistic messages can be selected by their logical ID.
+// An incoming logical ID is controlled by its sender.
+export function dmReplyParent(dm: T.DMThread | null | undefined, id: string) {
+  return dm?.messages?.find(m => m.id === id) || dm?.messages?.find(m => m.dir === "out" && m.lid === id);
+}
+
 // Resolve only stored reply ancestry within this chat/topic.
 function replyRequestRows(dm: T.DMThread | undefined, topic: string, replyTo?: string, strict = false, includeUnavailable = false): T.DMMessage[] | undefined {
   const messages = dm?.messages || [], seen = new Set<string>();
