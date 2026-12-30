@@ -506,6 +506,38 @@ prove that the phone showed it. Copies already refused on a device stay
 refused. The reported copies were refused while their messages showed through
 history; which check refused them is not known.
 
+### MEL-952 follow-up, December 30
+
+Reused the Telegram Android account recovery flow recorded under MEL-911
+(`7606ec2c`) and the TDLib ordering flow above. AgentNet derives the relay's
+sender list from verified local membership. Its signed withdrawals, device
+pins and per-device sender list are AgentNet-specific.
+
+Two reopens over the same store exposed a group-only difference. A frozen
+member caused every other sender in that group to disappear from the
+preferences sent to the relay. The existing group-send check now skips just
+that person. A local withdrawal also left the group's senders eligible until
+a new group state arrived. The browser checks the reader's current admission
+and refreshes preferences on leave and on reconnect. A separate delayed
+reconnect could replace a newer sender list with an empty one. The browser
+now completes one preference write at a time and combines waiting changes
+into one fresh snapshot.
+
+- `TestBrowserGroupCarrierEngineMatchesGo` (935 checks) and
+  `TestBrowserGroupCarrierRealIndexedDB/carriers` (291 Chromium checks)
+  passed, including signed group send hints, channel resolution, visible
+  suppression, two reopens, connected withdrawal and reconnect.
+- `TestBrowserNotifyReconnect` failed with the stale write before the fix
+  and passes with delayed and failed reads. `TestBrowserEngineNotify`
+  checks DM preferences with a local relay. Hub `TestNotify` cases for
+  eligibility, grace, dispatch and rechecks and `TestServiceWorker` passed
+  with synthetic delivery.
+- First-batch realm, newest-first participation and Recent order checks
+  passed. No old refusals were released. These fixtures do not identify the
+  cause of the reported missing banner. A locked iPhone still needs separate
+  group and DM sends, provider outcomes, presentation times, visible-chat
+  suppression and first visible rows across reopen cycles.
+
 ## Outbox recovery on Linux, December 21, 2026
 
 Two separate failures at v0.11.34 led to the same loading screen in
@@ -8559,6 +8591,28 @@ WebView focus arrives. After a stream drop, the first recovery read starts
 immediately. The overview and the current chat load in parallel, as in the
 normal change path. Marking messages read still requires the visible focused
 view. This uses the existing native visibility callback and recovery backoff.
+
+December 30 follow-up using the same Telegram local recovery flow. When
+the first exact chat lookup missed a notification, a restart left its retry
+prompt up past 1,100 ms with the overview blocked, even after the row was
+available. A successful chat refresh now completes the same pending tap
+when the chat, message and direction match. The legacy search still gets
+the refreshed list. An unfocused refresh sends no read acknowledgement.
+
+`TestComicNotificationLandingRendered` ran against freshly bundled source in
+390 px Chromium with the Android host fixture. Times in ms from navigation
+or resume. The direct row includes the deliberate stylesheet hold.
+
+| Stored rows | Cold direct preview | Direct row | Warm group preview | Launcher resume | Pending group tap on resume |
+| --- | --- | --- | --- | --- | --- |
+| 100 | 63 | 326 | 58 | 16 | 30 |
+| 1,000 | 63 | 319 | 55 | 17 | 37 |
+
+`TestComicNotificationLanding` and the local relay's
+`TestPhoneNotificationRouteResolvesExactThread` passed. The rendered fixture
+supplies already stored data. It measures neither background receipt nor a
+physical phone's process-cold start and cannot explain the full reported
+40–60 seconds.
 
 Telegram Android at `4a0740dc2a41e53bbb563eee9dafdcf3999bb8d7` opens the
 chat or topic from the ordinary notification intent (`NotificationsController.java`

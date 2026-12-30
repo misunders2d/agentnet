@@ -1649,7 +1649,18 @@ export class Store {
         if (!this.alive) return;
         try {
           this.namesRead.clear();
-          await Promise.all([this.reload(false), this.refreshOpen()]);
+          // A notification can miss its row just before disconnect. Finish
+          // the exact landing from the fresh chat while the list catches up.
+          // Legacy searches and unresolved targets still retry after reload.
+          const target = this.state.messageLanding?.target, conv = target?.context?.conv;
+          const chat = this.refreshOpen().then(loaded => {
+            const landing = this.state.messageLanding;
+            if (loaded && target && conv && landing?.target === target && !landing.busy && this.state.open?.id === conv &&
+                messageProof(this.state.views[conv], target.id, target.context?.dir) === "here") {
+              return this.retryMessageLanding(true);
+            }
+          });
+          await Promise.all([this.reload(false), chat]);
           this.listen();
           await this.retryMessageLanding();
           return;

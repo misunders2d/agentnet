@@ -464,6 +464,30 @@ export async function checks(v, realIDB=false, requireWarmRecovery=false, contro
    if(other!==st)other.close();st.close();if(realIDB)await new Promise((resolve,reject)=>{const r=indexedDB.deleteDatabase(name);r.onsuccess=resolve;r.onerror=()=>reject(r.error);});
   }
   // Chat alerts use verified current members, not a separate DM/grant.
+  {
+   const phone=await world();await phone.receive(c.proof);await phone.receive(c.context);
+   const alice=await phone.st.get('persons',v.challenge.rosters[0].person);
+   await phone.st.write([{s:'kv',k:'notify',v:{enabled:true,chat_mutes:1,rev:1,synced:1}},
+     {s:'persons',k:alice.person,v:{...alice,state:'conflict'}}]);
+   const prefs=[];
+   for(let i=0;i<2;i++){
+    await phone.reload();
+    phone.e.notifyInfo=async()=>({});
+    phone.e.call=async(method,path,body)=>{if(method==='PUT'&&path==='/v1/notify/prefs')prefs.push(body);else throw Error('unexpected notify request '+path);};
+    await phone.e.reconcileNotify();
+    const senders=prefs.at(-1).senders;
+    check(senders.some(s=>s.address===bobPub.address)&&!senders.some(s=>s.address===alicePub.address),'reopening keeps the verified group sender when another member is frozen');
+   }
+   await phone.st.write([{s:'persons',k:alice.person,v:alice}]);
+   phone.e.connected=true;
+   phone.e.post=async()=>{};
+   await phone.e.leaveGroup(conv);
+   for(let i=0;i<100&&prefs.length===2;i++)await new Promise(r=>setTimeout(r,5));
+   check(prefs.length===3&&!prefs.at(-1).senders.length,'connected withdrawal refreshes group-only senders');
+   await phone.e.reconcileNotify();
+   check(prefs.length===4&&!prefs.at(-1).senders.length,'reconnect respects withdrawal before the next signed group update');
+   await phone.close();
+  }
   w=await world();await w.receive(c.proof);await w.receive(c.context);
   {
    for(const source of [v.participations['p6-0-scope'].inner,v.participations['p6-ordinary'].inner]) {

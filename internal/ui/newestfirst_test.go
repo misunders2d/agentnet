@@ -16,3 +16,7 @@ func TestBrowserNewestFirstParticipation(t *testing.T) {
 func TestBrowserFirstBatchWaitsForRealm(t *testing.T) {
 	runNodeCheck(t, "testdata/first_batch_check.mjs")
 }
+
+func TestBrowserNotifyReconnect(t *testing.T) {
+	runNodeCheck(t, "testdata/notify_reconnect_check.mjs")
+}
