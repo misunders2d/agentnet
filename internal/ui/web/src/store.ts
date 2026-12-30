@@ -1649,12 +1649,11 @@ export class Store {
         });
         this.wakeRecovery = undefined;
         if (!this.alive) return;
+        const target = this.landing.recoveryTarget(), conv = !target?.reminder && target?.context?.conv;
         try {
           this.namesRead.clear();
           // A bound tap never waits for the list or an unrelated chat.
-          const target = this.landing.recoveryTarget(), conv = !target?.reminder && target?.context?.conv;
-          const open = this.state.open;
-          const same = conv && open?.kind === "dm" && open.id === conv;
+          const open = this.state.open, same = conv && open?.kind === "dm" && open.id === conv;
           const chat = same ? this.loadOpen(open, true) : this.refreshOpen();
           const tap = conv && !same ? this.retryMessageLanding(true) : undefined;
           await Promise.all([this.reload(false), chat, tap]);
@@ -1663,6 +1662,7 @@ export class Store {
           if (target && this.state.messageLanding?.target === target) await this.retryMessageLanding();
           return;
         } catch (e) {
+          this.landing.recoveryFailed(target, e);
           // The daemon was replaced under a workspace of this computer: the
           // host binds the same membership again (identity-checked) and
           // mounts Comic again over it. Text drafts are kept per
@@ -1906,7 +1906,7 @@ export class Store {
     if (!view && context?.conv) {
       const refreshedContext = automatic && cached && this.state.open?.kind === "dm" && this.state.open.id === context.conv;
       if (cached) showContext(cached);
-      view = refreshedContext && cached ? cached : await this.api.dm(context.conv);
+      view = refreshedContext && cached ? cached : this.landing.requireRecipient(await this.api.dm(context.conv));
       if (!current()) return;
       if (deletedIn(view)) throw deletedMessage; // that exact message, also when its chat is part of another now
       if (view.id !== context.conv) checkMoved(this.state, view, contains(view)); else if ((view as T.DMThread).frozen || !contains(view)) { showContext(view); throw new Error("The notified message is not available in this chat. Try again after reconnecting."); }

@@ -42,14 +42,18 @@ export class MovedChat extends Error {
   }
 }
 
+function requireRecipient(view: T.DMThread) {
+  if (!view.peer && view.kind !== "group") throw Error("This chat’s recipient is unavailable. Try again.");
+  return view;
+}
+
 /** Read one conversation. The DMs of a person who recovered their account are
  *  one chat under one id, and a read of any other of them answers with that
  *  one. It is refused here, so it is never remembered, shown or written in as
  *  the chat that was asked for. A reply's id answers with its own thread. */
 async function readView(api: Api, o: Destination): Promise<View> {
   if (o.kind !== "dm") return api.thread(o.id);
-  const view = await api.dm(o.id);
-  if (!view.peer && view.kind !== "group") throw Error("This chat’s recipient is unavailable. Try again.");
+  const view = requireRecipient(await api.dm(o.id));
   if (view.id !== o.id) throw new MovedChat(view);
   return view;
 }
@@ -160,6 +164,7 @@ export function exactLanding(d: {
       if (conv) return { kind: "dm", id: conv };
       return { kind: "thread", id, peer: knownPeer || (from === self ? undefined : from) };
     },
+    requireRecipient,
     get messageRequest() { return messageRefresh && messageRefresh.target === d.get().messageLanding?.target ? messageRefresh.promise : undefined; },
     recoveryTarget() {
       // A pre-disconnect lookup can still be in flight. As for retryOpen,
@@ -168,6 +173,13 @@ export function exactLanding(d: {
       if (m?.target.context?.conv && !m.target.reminder && m.busy)
         d.set({ messageLanding: { ...m, target: { ...m.target } } });
       return d.get().messageLanding?.target;
+    },
+    recoveryFailed(target: MessageLanding["target"] | undefined, error: unknown) {
+      // A failed overview skips the final retry. Release only the retired
+      // lookup's replacement, never a newer tap or a retry already running.
+      const m = d.get().messageLanding;
+      if (d.alive() && target?.context?.conv && !target.reminder && m?.target === target && m.busy && !this.messageRequest)
+        d.set(failedLanding(d.get(), d.errorText(error), error));
     },
     retryMessage(automatic = false, asked = false): Promise<void> {
       const landing = d.get().messageLanding;

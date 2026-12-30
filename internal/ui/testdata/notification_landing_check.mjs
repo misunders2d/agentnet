@@ -241,6 +241,71 @@ for (const mode of ['cold','other','deleted','superseded','wrong-direction','foc
   } finally {old.resolve();gate.resolve();await Promise.all([recovery,initial]);await tick();f.store.stop();}
 }
 
+// A failed overview skips the usual post-reconnect retry. The retired tap
+// can still return a convincing but stale answer, even after the last attempt.
+for (const mode of ['missing','refused','no-peer']) {
+  const f=fixture(), old=deferred();
+  await f.store.start();
+  f.views.set(conv,{id:conv,messages:[]});
+  await f.store.open({kind:'dm',id:conv});
+  const arrived={id:conv,messages:[{id:mid,dir:'in',topic}]};
+  f.views.set(conv,arrived);f.dmGates.set(conv,old);f.calls.length=0;
+  const initial=f.store.openMessage(mid,{conv,dir:'in'});await tick();
+  try {
+    assert(f.store.get().messageLanding?.busy);
+    f.failOverview=true;f.dmGates.delete(conv);
+    if(mode==='refused')f.views.delete(conv);
+    else f.views.set(conv,mode==='no-peer'?{...arrived,peer:null}:{id:conv,messages:[{id:next,dir:'in'}]});
+    await f.store.recover([0]);await tick();
+    const landing=f.store.get().messageLanding;
+    assert.equal(landing?.busy,false,mode+': failed reconnect must restore Try again');
+    assert(landing.error && !landing.deleted && !landing.final);
+    assert.equal(landing.target.id,mid);assert.equal(landing.target.context.conv,conv);assert.equal(landing.target.context.dir,'in');
+    old.resolve();await initial;
+    assert.equal(f.store.get().messageLanding,landing,'retired tap cannot consume the retry');
+    assert.equal(f.store.get().open?.focus,undefined);
+    if(mode==='no-peer'){
+      await f.store.retryMessageLanding(false,true);
+      assert.match(f.store.get().messageLanding?.error,/recipient is unavailable/);
+      assert.equal(f.store.get().open?.focus,undefined);
+    }
+    f.views.set(conv,arrived);
+    await f.store.retryMessageLanding(false,true);
+    assert.equal(f.store.get().open?.focus,mid);assert.equal(f.store.get().messageLanding,null);
+    const reads=f.calls.filter(c=>/^\/api\/(dm|thread)\?/.test(c.path));
+    assert.equal(reads.length,mode==='no-peer'?4:3,'only the tap, reconnect and manual retries');
+    assert(reads.every(c=>c.path.startsWith('/api/dm?')&&c.path.includes(conv)));
+    assert(!f.calls.some(c=>c.body),'no read acknowledgement or writes');
+  } finally {old.resolve();await initial;f.store.stop();}
+}
+
+// A late overview failure must leave a replacement lookup in charge, even
+// when it has the same destination as the pre-disconnect tap.
+for (const id of [mid,next]) {
+  const f=fixture(), old=deferred(), fresh=deferred();
+  await f.store.start();f.views.set(conv,{id:conv,messages:[]});
+  await f.store.open({kind:'dm',id:conv});
+  f.views.set(conv,{id:conv,messages:[{id:mid,dir:'in'}]});f.dmGates.set(conv,old);
+  const initial=f.store.openMessage(mid,{conv,dir:'in'});await tick();
+  f.views.set(conv,{id:conv,messages:[]});f.dmGates.delete(conv);
+  f.overviewGate=deferred();f.failOverview=true;
+  const recovery=f.store.recover([0]);await tick();
+  f.views.set(conv,{id:conv,messages:[{id,dir:'in'}]});f.dmGates.set(conv,fresh);
+  const replacement=f.store.openMessage(id,{conv,dir:'in'});await tick();
+  try {
+    f.overviewGate.resolve();await recovery;
+    const landing=f.store.get().messageLanding;
+    assert(landing?.busy && !landing.error && landing.target.id===id,'active lookup still owns busy');
+    fresh.resolve();await replacement;
+    assert.equal(f.store.get().open?.focus,id);
+    const focused=f.store.get().open;
+    old.resolve();await initial;
+    assert.equal(f.store.get().open,focused,'late tap cannot reclaim focus');
+    assert.equal(f.store.get().messageLanding,null);
+  } finally {old.resolve();fresh.resolve();f.overviewGate.resolve();await Promise.all([initial,recovery,replacement]);f.store.stop();}
+}
+console.log('PASS failed bound reconnect: missing, refused, missing peer, manual retry, active retry and newer tap');
+
 for (const cancel of ['back','chat','tap']) {
   const f=fixture();await f.store.start();f.views.delete(conv);
   await f.store.openMessage(mid,{conv,dir:'in'});
