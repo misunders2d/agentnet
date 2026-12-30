@@ -329,6 +329,44 @@ async function drag(page, from, to, pause = true) {
   }
 }
 
+async function oversizedHandle(page, layer, quote) {
+  const id = '7'.repeat(32);
+  await page.evaluate(id => {
+    const m = fixture.thread.messages.find(m => m.id === id);
+    Object.assign(m, { edited: true, revision: 2, text: 'Start here ' + 'i'.repeat(1040) + ' Finish' });
+    reloadFixture();
+  }, id);
+  const prose = page.locator('[data-mid="' + id + '"] [data-quote-root]').filter({ hasText: 'Finish' });
+  await prose.evaluate(el => el.scrollIntoView({ block: 'center' }));
+  const start = await glyph(prose, 'Start'), here = await glyph(prose, 'here'), finish = await glyph(prose, 'Finish');
+  await page.touchscreen.tap(start.x, start.y);
+  await layer.waitFor({ timeout: 1100 });
+  await drag(page, start, here);
+  await quote.waitFor({ timeout: 1100 });
+  assert(await quote.isEnabled());
+  const handle = layer.locator('[data-quote-handle=end]');
+  const original = await handle.elementHandle();
+  const adjust = async (from, to) => {
+    const rect = await handle.boundingBox();
+    const center = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+    await drag(page, center, { x: to.x, y: center.y + to.y - from.y }, false);
+    await quote.waitFor({ timeout: 1100 });
+    assert(await original.evaluate(el => el.isConnected), 'keep the active touch target through release');
+    assert.equal(await layer.locator('[data-quote-handle]').count(), 2);
+  };
+  await adjust(here, finish);
+  assert(await quote.isDisabled());
+  assert.match(await layer.getByRole('status').textContent(), /1,024/);
+  await adjust(finish, here);
+  assert(await quote.isEnabled());
+  // A small refinement ends inside the handle's own hit area.
+  await adjust(here, await glyph(prose, 'here', 'right'));
+  await quote.tap();
+  const form = page.locator('[data-part=composer]');
+  await form.getByText('Start here', { exact: true }).waitFor({ timeout: 1100 });
+  await form.getByRole('button', { name: 'Cancel reply' }).tap();
+}
+
 async function inlineQuotes(page, skin, room) {
   const src = '9'.repeat(32);
   const prose = page.locator('[data-mid="' + src + '"] [data-quote-root]');
@@ -356,7 +394,18 @@ async function inlineQuotes(page, skin, room) {
   await drag(page, relay, await glyph(prose, 'after'));
   await quote.waitFor({ timeout: 1100 });
   assert(await quote.isDisabled(), 'cannot cross hidden text');
+  assert.match(await layer.getByRole('status').textContent(), /hidden text, shortened links and media/);
   await layer.getByRole('button', { name: 'Cancel' }).tap();
+  await oversizedHandle(page, layer, quote);
+  await arm();
+  await page.evaluate(() => {
+    window.escapeLeaked = false;
+    window.addEventListener('keydown', e => { if (e.key === 'Escape') window.escapeLeaked = true; }, { once: true });
+  });
+  if (room === 'dm') await page.keyboard.press('Escape');
+  else await layer.getByRole('button', { name: 'Cancel' }).press('Escape');
+  await layer.waitFor({ state: 'hidden', timeout: 1100 });
+  assert.equal(await page.evaluate(() => window.escapeLeaked), false, 'Escape stays out of side panels');
   const start = await arm();
   await drag(page, start, await glyph(prose, 'ask'));
   await quote.waitFor({ timeout: 1100 });
@@ -395,4 +444,4 @@ async function inlineQuotes(page, skin, room) {
   console.log('inline quote PASS', skin, room, ms);
 }
 
-module.exports = { inlineQuotes, openPicker, touchQuotes, tapWord, button, pickerChecks, longQuotes, deviceQuote };
+module.exports = { inlineQuotes, openPicker, touchQuotes, tapWord, button, pickerChecks, longQuotes, deviceQuote, glyph, drag };

@@ -64,21 +64,24 @@ export async function mount(root: HTMLElement, host: Host): Promise<void> {
     else if (target) void store.openChannel(target); // a browser notification's channel
     else { store.close(); store.showTab("chats"); } // news in more than one conversation
   }, ["channel", "conversation", "message", "review", "topic", "thread"]);
+  const escape = (target: Element) => !target.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, composed: true, cancelable: true }));
+  const dismissQuote = () => {
+    const layer = root.querySelector("[data-inline-quote]");
+    return layer && escape(layer);
+  };
   const stopBack = host.onBack?.(() => {
+    if (dismissQuote()) return true;
     // Let the composer consume Escape for its inline picker, even when no
     // candidates remain. Otherwise continue through the visible navigation.
     const focused = (root.getRootNode() as ShadowRoot).activeElement;
-    if (focused?.matches('textarea[aria-autocomplete="list"]')) {
-      const handled = !focused.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape",code:"Escape",bubbles:true,composed:true,cancelable:true}));
-      if (handled) return true;
-    }
+    if (focused?.matches('textarea[aria-autocomplete="list"]') && escape(focused)) return true;
     // Dismiss the top sheet/menu through its existing Escape handling first.
     const popups = [...root.querySelectorAll<HTMLElement>('[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"]')]
       .filter(el => el.getClientRects().length && !el.closest('[inert]'));
     const popup = popups.at(-1);
     if (popup) {
-      (focused && (popup.contains(focused) || focused.getAttribute("aria-controls") === popup.id) ? focused : popup).dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, composed: true, cancelable: true }));
+      escape(focused && (popup.contains(focused) || focused.getAttribute("aria-controls") === popup.id) ? focused : popup);
       return true;
     }
     const state = store.get();
@@ -95,7 +98,11 @@ export async function mount(root: HTMLElement, host: Host): Promise<void> {
   const dismissOnEscape = (event: KeyboardEvent) => {
     if (event.key !== "Escape" || event.defaultPrevented || !store.isActive() || !root.isConnected) return;
     const path = event.composedPath();
-    if (!path.includes(root) && !(live === 1 && event.target === root.ownerDocument.body)) return;
+    if (!path.includes(root)) {
+      if (live !== 1 || event.target !== root.ownerDocument.body) return;
+      // Touch selection can leave focus on the body, outside the skin.
+      if (dismissQuote()) { event.preventDefault(); event.stopImmediatePropagation(); return; }
+    }
     const foreground = root.querySelectorAll<HTMLElement>('[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[data-message-selection]');
     if ([...foreground].some(el => el.getClientRects().length && !el.hasAttribute('data-ending-style') && !el.closest('[inert]'))) return;
     if (store.get().panel) { event.preventDefault(); store.setPanel(false); return; }
