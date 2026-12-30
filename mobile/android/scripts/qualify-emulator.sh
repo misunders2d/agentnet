@@ -89,18 +89,20 @@ adb -s "$serial" shell chown -R "$app_uid:$app_uid" "$app_data/no_backup"
 adb -s "$serial" shell chmod -R go-rwx "$app_data/no_backup"
 adb -s "$serial" shell pm grant "$package" android.permission.POST_NOTIFICATIONS
 instrument() {
-  local mode=$1 output=$2 suite=${3:-} status=0 seconds=240
+  local mode=$1 output=$2 suite=${3:-} status=0 seconds=240 report_ok=0
   local -a args=(-e mode "$mode" -e ownedFixture 1)
   if [[ $mode == latency ]]; then
     seconds=150
     args+=(-e latencySuite "$suite")
   fi
-  if [[ $mode == latency ]]; then adb -s "$serial" shell rm -f "$app_data/cache/latency-result.json"; fi
+  if [[ $mode == latency ]]; then adb -s "$serial" shell rm -f "$app_data/cache/latency-result.json" || return 1; fi
   timeout --kill-after=5s "${seconds}s" adb -s "$serial" shell am instrument -w -r "${args[@]}" "$runner" > "$output" 2>&1 || status=$?
   # The latency report arrives as a file, not in the instrumentation result.
   if [[ $mode == latency ]] && grep -q 'LATENCY_JSON_FILE=latency-result.json' "$output"; then
-    report=$(timeout --signal=KILL 20s adb -s "$serial" shell cat "$app_data/cache/latency-result.json" 2>/dev/null | tr -d '\r') || report=
-    if [[ $report == '{'* ]]; then printf 'LATENCY_JSON=%s\n' "$report" >> "$output"; fi
+    # ADB can disconnect after RESULT_OK. Read the same cache file again,
+    # never rerun instrumentation or extend the 20-second collection window.
+    timeout --signal=KILL 20s python3 mobile/android/scripts/latency_report.py \
+      "$serial" "$app_data/cache/latency-result.json" "$suite" >> "$output" && report_ok=1
   fi
   if (( status == 124 || status == 137 )); then
     # 137 can also mean an external SIGKILL; never call it a proven timeout.
@@ -118,7 +120,7 @@ instrument() {
   fi
   if (( status != 0 )); then return "$status"; fi
   grep -Eq '^INSTRUMENTATION_CODE: -1[[:space:]]*$' "$output" || return 1
-  if [[ $mode == latency ]]; then grep -q 'LATENCY_JSON=' "$output"; fi
+  if [[ $mode == latency ]]; then (( report_ok == 1 )); fi
 }
 instrument snapshot "$RUNNER_TEMP/android-before-upgrade.txt"
 stop_fixture
