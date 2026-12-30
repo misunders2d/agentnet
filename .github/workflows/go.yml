@@ -333,7 +333,7 @@ jobs:
         shell: bash
         env:
           AGENTNET_THEME_DESKTOP: webkit
-          AGENTNET_RENDERED_RUN: '^(TestThemeScreensRendered|TestMessageLayoutRendered)$'
+          AGENTNET_RENDERED_RUN: '^(TestThemeScreensRendered|TestMessageLayoutRendered|TestMessageControlsRendered)$'
         run: |
           tooling="$RUNNER_TEMP/agentnet-interaction-regressions"
           "$tooling/node_modules/.bin/playwright" install --with-deps webkit

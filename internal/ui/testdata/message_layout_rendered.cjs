@@ -125,8 +125,9 @@ assert.equal(sentState({ state: 'custody', delivery: 'delivered' }).s, 'delivere
     }
     if (width === 800) {
       // A narrower window with a mouse has the same controls, on the inner side of your own messages.
-      for (const text of [mine, theirs]) {
-        await hoverRow(text, text === mine, open === 'dm' && text === mine ? 'own' : '');
+      // "Sure" is short enough that the bar must align to the opposite edge.
+      for (const text of [mine, theirs, ...(open === 'dm' ? ['Sure'] : [])]) {
+        await hoverRow(text, text !== theirs, open === 'dm' && text === mine ? 'own' : '');
         await bubble(text).getByRole('button', { name: 'More actions', exact: true }).click();
         await page.locator('[data-message-menu]').waitFor();
         await page.keyboard.press('Escape'); await page.locator('[data-message-menu]').waitFor({ state: 'detached' });
