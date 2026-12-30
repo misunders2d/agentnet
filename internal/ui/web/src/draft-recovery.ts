@@ -44,7 +44,7 @@ export function draftOwner(host: Host, handle: string, overview: T.Overview | nu
   return { workspace: workspace.id, handle, endpoint: workspace.endpoint || "", realm: workspace.realm || "", address: me.address, fingerprint: me.fingerprint };
 }
 
-export type DraftOpen = { draft: Draft; destination?: { id: string; person: string }; source?: string };
+export type DraftOpen = { draft: Draft; destination?: { id: string; person: string } };
 
 // Browser DMs omit kind. Both hosts supply role, including for guests.
 export function memberPerson(dm: T.DMThread | T.DMSummary) {
@@ -57,6 +57,22 @@ export function mergedDraftDestination(from: string, view: T.DMThread, overview:
   if (!person || !view.id || view.id === from || !view.scope?.includes("c:" + from) ||
       !view.scope.includes("c:" + view.id) || overview?.dms?.some(d => d.id === from)) return;
   return overview?.dms?.find(d => d.id === view.id && memberPerson(d) === person);
+}
+
+function cachedRecipient(dm?: T.DMThread) {
+  return dm && { id: dm.id, person: memberPerson(dm), seq: dm.seq || 0, scope: dm.scope };
+}
+
+// Either root can still show a former person after account recovery. Only
+// supersede that view when the user chose the verified destination and the
+// fresh family joins previously separate roots without dropping any of them.
+function matchesCache(cached: ReturnType<typeof cachedRecipient>, id: string, other: string, view: T.DMThread, labelled: boolean) {
+  if (!cached) return true;
+  const { person, seq, scope } = cached;
+  if (!person || cached.id !== id || seq > (view.seq || 0)) return false;
+  if (person === memberPerson(view)) return true;
+  return labelled && seq < (view.seq || 0) && !!scope?.includes("c:" + id) &&
+    !scope.includes("c:" + other) && scope.every(key => view.scope?.includes(key));
 }
 
 function canRestore(view: T.DMThread, draft: Draft, state: State) {
@@ -89,7 +105,7 @@ export function draftRecovery(d: {
 }) {
   // Only the exact open can be retried. A later visit to the same key
   // never inherits a prior press or its workspace identity.
-  const intent = new WeakMap<NonNullable<Open>, DraftOpen & { owner?: SavedDraftOwner }>();
+  const intent = new WeakMap<NonNullable<Open>, DraftOpen & { owner?: SavedDraftOwner; source: ReturnType<typeof cachedRecipient> }>();
   function check(conv: string, expected: Draft | undefined, owner: SavedDraftOwner | undefined) {
     if (!owner || savedReadOnly() || JSON.stringify(d.owner()) !== JSON.stringify(owner))
       throw Error("Drafts cannot be changed in this window.");
@@ -106,7 +122,7 @@ export function draftRecovery(d: {
   return {
     bind(o: NonNullable<Open>, selection: DraftOpen) {
       const s = d.state(), prior = (s.views[o.id] || (s.dm?.id === o.id ? s.dm : undefined)) as T.DMThread | undefined;
-      intent.set(o, { owner: d.owner(), source: prior && memberPerson(prior), ...selection });
+      intent.set(o, { owner: d.owner(), source: cachedRecipient(prior), ...selection });
       if (!prior || (prior.peer && s.overview?.dms?.some(row => row.id === o.id))) return;
       // Never expose an obsolete editor while verifying the earlier key.
       const views = { ...s.views };
@@ -128,9 +144,9 @@ export function draftRecovery(d: {
         const { draft, owner, source, destination } = selected;
         const known = (s.views[to] || (s.dm?.id === to ? s.dm : undefined)) as T.DMThread | undefined;
         const person = memberPerson(view);
-        if ((source !== undefined && source !== person) ||
-            (destination && (destination.id !== to || destination.person !== person)) ||
-            (known && (memberPerson(known) !== person || (known.seq || 0) > (view.seq || 0))))
+        if ((destination && (destination.id !== to || destination.person !== person)) ||
+            !matchesCache(source, from, to, view, !!destination) ||
+            !matchesCache(cachedRecipient(known), to, from, view, !!destination))
           throw Error("The destination changed. Check Drafts and try again.");
         check(from, draft, owner);
         const current = s.drafts[to];
