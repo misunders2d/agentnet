@@ -103,7 +103,7 @@ type Target =
   | { kind: "readonly"; note: string } // an old device conversation: the draft stays, Send says why not
   | { kind: "answer"; id: string; task: boolean };
 
-export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread }) {
+export function Composer({ dm, thread, editing }: { dm?: T.DMThread; thread?: T.Thread; editing?: boolean }) {
   const portal = usePortal();
   const store = useApp();
   const wide = useWide();
@@ -275,7 +275,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
   const typing = useTypingSignal(store.api, typingScope, typingView);
 
   // ---- the @ picker
-  const trig = dm && !closed ? mentionRange ? {start: mentionRange.from, query: ""} : caret != null ? trigger(text, caret) : null : null;
+  const trig = dm && !closed && !editing ? mentionRange ? {start: mentionRange.from, query: ""} : caret != null ? trigger(text, caret) : null : null;
   const open = !!trig && (!!mentionRange || trig.start !== dismissed);
   const offered = useMemo(() => (open && trig ? matches(people, trig.query) : []), [open, trig?.query, people]);
   const listId = "mentions-" + conv.slice(0, 12);
@@ -433,7 +433,7 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
 
   function openMentions() {
     const ta = field.current;
-    if (!dm || !ta || closed || sending) return;
+    if (!dm || !ta || closed || sending || editing) return;
     setMentionRange({from: ta.selectionStart, to: ta.selectionEnd});
     setDismissed(-1);
     ta.focus({preventScroll: true});
@@ -1320,8 +1320,8 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
             <Stashes key={conv} conv={conv} draft={draft} field={field} sending={sending}
               restored={d => { lastReply.current = { conv, replyTo:d.replyTo }; setEdited(undefined); }} />
             {dm && <button type="button" aria-label="Mention someone" title={"Mention someone (" + (mac ? "⌘2" : "Ctrl+2") + ")"} aria-keyshortcuts={mac ? "Meta+2" : "Control+2"} aria-haspopup="listbox"
-              aria-expanded={open} aria-controls={open && offered.length ? listId : undefined} disabled={sending}
-              onMouseDown={keep} onClick={openMentions} className={toolButton}>
+              aria-expanded={open} aria-controls={open && offered.length ? listId : undefined} disabled={sending || editing}
+              onMouseDown={keep} onClick={openMentions} className={toolButton + " disabled:opacity-50"}>
               <IconAt size={21} stroke={2.2} aria-hidden="true" />
             </button>}
             <Popover.Trigger handle={pickerHandle} ref={emojiButton} aria-label="Emoji" title="Emoji" disabled={sending}

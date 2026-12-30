@@ -370,6 +370,34 @@ and the browser topic engine fixture cover historical and current requests
 awaiting decisions, unconfirmed work, and acknowledged queue and running
 states. This evidence covers state projection.
 
+## Mentions while editing, December 30, 2026 (MEL-976)
+
+Telegram Desktop `5ff61571` [refreshes autocomplete while editing](https://github.com/telegramdesktop/tdesktop/blob/5ff615713d2178b8458e201778d23d7abe78db9b/Telegram/SourceFiles/history/history_widget.cpp#L4193-L4196)
+and [keeps the edit draft separate](https://github.com/telegramdesktop/tdesktop/blob/5ff615713d2178b8458e201778d23d7abe78db9b/Telegram/SourceFiles/history/history_widget.cpp#L10237-L10276).
+Comic and Office keep the existing inline editor and use the composer's
+listbox, query matching and exact references against the edited message's
+topic. Only the edit field offers mentions while it is open. Agent options
+say **Link** and the editor explains that the mention starts no work.
+
+| Control or state | Evidence in `TestEditMentionsRendered` |
+| --- | --- |
+| Type @, click or tap @, physical Ctrl+2 or Cmd+2 | Filter, replace a selection, move with arrows, pick with Tab, Enter or tap. IME, AltGr and Shift are left alone. Escape dismisses the list before canceling the edit. |
+| Live roster and scope | A dismissed agent disappears from the open list. An exact topic invitation wins over the whole chat. Other topics, unavailable agents and the guest's own participation stay out. |
+| Cancel, Save, refusal and explicit retry | The bottom @ button stays disabled during edits. The other draft survives. Only the exact edit is posted, with its revision, quote, sticker, old mention and new person, guest and agent links. Pending appears during a held write. A refusal retains the links and note for retry. |
+
+Linux Chromium 159 ran eight source cases with synthetic hosts, each skin
+at 1440 and 390 px with a 100-message DM or a 1,000-message group topic.
+Cases include a guest DM and an existing question in My agents. The upper
+bound to a presentation opportunity for the button, typing @, picking an
+agent and pending Save was 97 ms. Touch cases emulate the Android host.
+Native Android WebView, physical keyboards and live sync remain unverified.
+
+`TestOrdinaryMentionAgentReaction` also delivered an ordinary edited link
+to an active agent's test host. No request, correction job or stub run
+appeared. Existing request edits still follow MEL-894 for the original
+agent (`TestEditQueuedRequestUsesNewestSignedTextOnce`,
+`TestEditRemoteGroupRequestSteersOrFollowsUp`, `TestEditFollowsUpCompletedRequest`).
+
 ## Editing a message at every stage of sending, December 23, 2026
 
 Owner: "I should be able to edit message at ANY stage." Since December 16
