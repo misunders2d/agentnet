@@ -91,7 +91,8 @@ func TestDeclineConversationRequest(t *testing.T) {
 		t.Fatalf("runs %d, want 1 (the answered question)", st.runs())
 	}
 
-	// Declined after its participation ended: told all the same.
+	// Dismissal closes outstanding approvals (MEL-964). A stale Decline
+	// cannot overwrite that outcome, or change an earlier real decline.
 	late, err := w.alice.AskAgent(tctx(t), pid, envelope.KindTask, "rotate the logs")
 	if err != nil {
 		t.Fatal(err)
@@ -101,13 +102,19 @@ func TestDeclineConversationRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventually(t, "bob to see the dismissal", func() bool { return pollState(t, w.bob, pid).State == PartDismissed })
-	if _, err := w.bob.Decline(tctx(t), late.ID, ""); err != nil || jobState(t, w.bob, late.ID) != stateDeclined {
-		t.Fatalf("decline after the end: %v, state %q", err, jobState(t, w.bob, late.ID))
+	if _, err := w.bob.Decline(tctx(t), late.ID, ""); err == nil {
+		t.Fatal("declined an approval already closed by dismissal")
 	}
-	eventually(t, "alice's view of the late task says declined", func() bool {
+	if inboxCount(t, w.bob, `id=? AND state=? AND attempts=0 AND detail=?`, late.ID, stateNotRun, dismissedApprovalDetail) != 1 {
+		t.Fatalf("late decline changed dismissal: %q", jobState(t, w.bob, late.ID))
+	}
+	eventually(t, "alice sees the dismissal reason on the unstarted task", func() bool {
 		e := convExec(t, w.alice, conv, late.LID)
-		return e != nil && e.State == envelope.StatusDeclined
+		return e != nil && e.State == stateNotRun && e.Attempt == 0 && e.Detail == dismissedApprovalDetail
 	})
+	if e := convExec(t, w.alice, conv, task.LID); e == nil || e.State != envelope.StatusDeclined {
+		t.Fatalf("dismissal changed an earlier decline: %+v", e)
+	}
 	if st.runs() != 1 {
 		t.Fatalf("runs %d after the late decline", st.runs())
 	}
