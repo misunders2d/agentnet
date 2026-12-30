@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { IconArchive } from "@tabler/icons-react";
 import type { T } from "../api";
 import { useApp } from "../context";
-import { plain, scopeMatches, threadAgentHost, threadAgentID, threadAgentKey } from "../model";
+import { plain, scopeMatches, threadAgentID } from "../model";
 import { savedReadOnly } from "../saved-storage";
 import { stashShelf, type Stash } from "../stashes.mjs";
 import type { Draft, Store, StagedFile } from "../store";
@@ -77,10 +77,15 @@ function binding(store: Store, conv: string, d: Draft) {
   const targets = agentTargets(text, spans, d.agent);
   let recipients;
   if (thread?.id === conv) {
-    const host = threadAgentKey(thread);
-    if (!thread.key.pinned || thread.key.pending || !host.pinned || host.pending ||
+    // Plain device topics can name this device as host without an agent ID.
+    // Bind both pins exactly as the thread supplied them, independent of Send.
+    const address = thread.topic?.agent_host || thread.peer;
+    const host = address === thread.peer ? thread.key : thread.agent_host_key;
+    if (!thread.key.pinned || thread.key.pending || !host?.pinned || host.pending ||
+        address !== thread.peer && !thread.topic?.agent_key ||
+        address === overview.me.address && host.pinned !== overview.me.fingerprint ||
         thread.topic?.agent_key && thread.topic.agent_key !== host.pinned) throw Error(unavailable);
-    recipients = [thread.peer, thread.key.pinned, threadAgentHost(thread), host.pinned, threadAgentID(thread)];
+    recipients = [thread.peer, thread.key.pinned, address, host.pinned, threadAgentID(thread)];
   } else if (dm?.id === conv) recipients = audience(dm, overview, topic, spans);
   else throw Error(unavailable);
   let parent;
@@ -156,6 +161,11 @@ export function Stashes({conv, draft, field, sending, restored, manageOnly = fal
     const current = () => live.current && scope === destination(store, conv);
     const shelf = stashShelf<Snapshot>(scope, current);
     const before = store.get().drafts[conv];
+    const report = (e: unknown, prefix = "") => {
+      const message = prefix + (e instanceof Error && !(e instanceof DOMException) ? e.message : "Storage unavailable. Check free space and try again.");
+      if (current() && start === visit.current && (shown || action === "list")) setError(message);
+      else if (store.isActive()) store.toast(message, "error");
+    };
     lock.current = true;
     setBusy({list:"Loading…", save:"Stashing…", restore:"Restoring…", delete:"Deleting…"}[action]);
     setError(""); setConfirm(""); setNotice("");
@@ -167,10 +177,15 @@ export function Stashes({conv, draft, field, sending, restored, manageOnly = fal
         await shelf.add(data, copies);
         if (!current()) throw Error(unavailable);
         if (before === store.get().drafts[conv]) {
-          if (binding(store, conv, before) !== data.recipients) throw Error(unavailable);
-          store.saveDraftNow(conv, {text:"", topic:before.topic});
-          releaseFiles(before.files || []);
-          if (!shown) setNotice("Message stashed on this device.");
+          try {
+            if (binding(store, conv, before) !== data.recipients) throw Error(unavailable);
+            store.saveDraftIfCurrent(conv, before, {text:"", topic:before.topic});
+            releaseFiles(before.files || []);
+            if (!shown) setNotice("Message stashed on this device.");
+          } catch (e) {
+            // The snapshot already committed. Keep its row visible even if clearing failed.
+            report(e, "Message stashed. Draft not cleared. ");
+          }
         } else setNotice("Message stashed. Your newer draft was kept.");
         if (!shown || start !== visit.current) return;
       } else if (action === "restore") {
@@ -180,7 +195,7 @@ export function Stashes({conv, draft, field, sending, restored, manageOnly = fal
             binding(store, conv, data.draft) !== data.recipients) throw Error(unavailable);
         if (occupied(before) || before !== store.get().drafts[conv]) throw Error("Stash the current draft first.");
         const next = unpack(data, files);
-        try { store.saveDraftNow(conv, next); } catch (e) { releaseFiles(next.files || []); throw e; }
+        try { store.saveDraftIfCurrent(conv, before, next); } catch (e) { releaseFiles(next.files || []); throw e; }
         restored(next);
         close();
         return;
@@ -192,9 +207,7 @@ export function Stashes({conv, draft, field, sending, restored, manageOnly = fal
       const result = await shelf.list();
       if (current() && start === visit.current) setRows(result);
     } catch (e) {
-      const message = e instanceof Error && !(e instanceof DOMException) ? e.message : "Storage unavailable. Check free space and try again.";
-      if (current() && start === visit.current && (shown || action === "list")) setError(message);
-      else if (store.isActive()) store.toast(message, "error");
+      report(e);
     } finally { lock.current = false; setBusy(""); }
   }
   useEffect(() => {

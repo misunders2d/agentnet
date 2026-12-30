@@ -2299,6 +2299,7 @@ export class Store {
   });
 
   deleteDraft = this.recoveryDrafts.remove;
+  saveDraftIfCurrent = this.recoveryDrafts.saveIfCurrent;
 
   private captureQueuedSendDraft(conv: string, message: NonNullable<T.DMThread["messages"]>[number], prior?: PendingSendDraft): PendingSendDraft | undefined {
     const owner=this.draftOwner();if(!owner)throw Error("Current workspace identity is unavailable. The message was kept.");

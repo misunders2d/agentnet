@@ -278,6 +278,7 @@ export function savedSendDrafts(storage, draftsKey) {
   const read = (conv,owner) => effective(conv,map(),owner);
   return {
     read,
+    absentRevision: legacyRevision(undefined),
     all(owner) {
       const snapshot=map(), convs=new Set(Object.keys(snapshot.values));
       if(!snapshot.older)for(const conv of keysWith(recordPrefix))convs.add(conv);
