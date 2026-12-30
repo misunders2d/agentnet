@@ -1409,21 +1409,8 @@ func (a *Agent) decorateConvIn(conv string, msgs []ConvMessage, scoped bool) err
 				if err := a.projectRevokedExec(&e, e.sourceKey); err != nil {
 					return err
 				}
-				// A verified dismissal ends this approval even if the host
-				// cannot send another status (notably in a closed group).
-				// Settle answers first. Never infer whether a run finished.
-				if msg.Dir == "out" && msg.PID != "" && e.State == stateAwaiting && e.Attempt == 0 {
-					p, seen := awaiting[msg.PID]
-					if !seen {
-						p, err = participationIn(a.store.db, conv, msg.PID, m, self)
-						if err != nil && !errors.Is(err, ErrNoParticipation) && !errors.Is(err, ErrGroupContextPending) {
-							return err
-						}
-						awaiting[msg.PID] = p
-					}
-					if p.dismissedTarget(msg.Target) {
-						e.State, e.Detail = stateNotRun, dismissedApprovalDetail
-					}
+				if err := a.projectDismissedApproval(conv, m, msg, &e, awaiting); err != nil {
+					return err
 				}
 				msg.Exec = &e
 			}
@@ -1459,22 +1446,6 @@ func (a *Agent) decorateConvIn(conv string, msgs []ConvMessage, scoped bool) err
 				msg.Can = append(msg.Can, CanDelete) // an agent's output: its person may delete, not rewrite
 			}
 		}
-	}
-	return nil
-}
-
-func (a *Agent) projectRevokedExec(e *ExecView, fp string) error {
-	if fp == "" || (execTerminal(e.State) && e.State != envelope.StatusProposal && e.State != envelope.StatusInterrupted) || e.State == "answered" || e.State == "stopped" || e.State == "resolved" || e.State == "not_run" {
-		return nil
-	}
-	denied, err := revokedDeviceKnown(a.store.db, e.Host, fp)
-	if err != nil {
-		return err
-	}
-	if denied {
-		e.State = "unavailable"
-		e.Detail = "The host was permanently removed from this workspace."
-		e.Stale = true
 	}
 	return nil
 }

@@ -280,35 +280,6 @@ type GetAppPlatform struct {
 	URL   string `json:"url"`
 }
 
-// Folders is implemented where the page runs on the computer whose folders
-// it lists (the daemon, never a browser): the folder picker of Connect an
-// agent. Creation is a separate, optional capability.
-type Folders interface {
-	Folders(path string) (FoldersView, error)
-}
-
-// FoldersView is one folder's subfolders (hidden ones left out, at most
-// MaxFolders), with its parent and the person's home; Roots are the
-// drives on Windows.
-type FoldersView struct {
-	CanCreate bool         `json:"can_create,omitempty"`
-	Path      string       `json:"path"`
-	Parent    string       `json:"parent,omitempty"`
-	Home      string       `json:"home"`
-	Roots     []string     `json:"roots,omitempty"`
-	Dirs      []FolderView `json:"dirs"`
-	Truncated bool         `json:"truncated,omitempty"`
-}
-
-// FolderView is one subfolder.
-type FolderView struct {
-	Name string `json:"name"`
-	Path string `json:"path"`
-}
-
-// MaxFolders bounds the subfolders one listing shows.
-const MaxFolders = 500
-
 // DeviceView is one device of a person.
 type DeviceView struct {
 	Address     string `json:"address"`
