@@ -79,6 +79,9 @@ class NativeHost(private val application: Application) {
     fun observe(observer: (HostState) -> Unit) { observers.add(observer); observer(state); open() }
     fun remove(observer: (HostState) -> Unit) { observers.remove(observer) }
     fun keepConnected() = options.getBoolean("keep-connected", false)
+    // Debug instrumentation also runs against the preview release. Keep the
+    // Kotlin internal getter independent of the build variant's module name.
+    @get:JvmName("getConnection")
     internal val connection = ConnectionLifecycle(::keepConnected,
         { options.edit().putBoolean("keep-connected", it).apply() }, ::background)
     // First consent uses the existing visible foreground service. A saved Stop
