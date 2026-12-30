@@ -498,7 +498,7 @@ console.log('PASS C: all 8 negative browser membership proof cases fail closed')
  console.log('PASS E: retired task device, exact signed admissions, Main and topic approvals');
 }
 
-// Recovery preserves Bob's original signed slot. Either chain can prove
+// Recovery preserves Bob's original signed slot. Verified aliases can prove
 // retired devices, but neither an email match alone nor a different epoch can.
 {
  const e=aliceBrowser, chat=await e.groupRecord(conv), old=await e.store.get('persons',bob.me.person);
@@ -511,24 +511,43 @@ console.log('PASS C: all 8 negative browser membership proof cases fail closed')
   {s:'kv',k:'revoked-device/'+bob.address,v:{address:bob.address,fingerprint:bob.fp}},
  ]);
  const author={person:e.me.person,roster:e.me.hash,address:e.address,fingerprint:e.fp,group_admission:aliceAdmHash};
- const check=async (fp,epoch,valid)=>{
-  const pid=wire.newID();
-  const invite=await wire.signEvent(e.keys,{...memberInvite,pid,author,host:{person:e.me.person,address:e.address,fingerprint:e.fp},
-   task_keys:[e.fp,fp],group:{...memberInvite.group,host_admission:aliceAdmHash,task_admissions:[aliceAdmHash,epoch]}});
-  const events=[{e:invite,hash:await wire.eventHash(invite)}],m=await e.dmMembers(chat,events);
+ const sign=(fp,epoch)=>wire.signEvent(e.keys,{...memberInvite,pid:wire.newID(),author,host:{person:e.me.person,address:e.address,fingerprint:e.fp},
+  task_keys:[e.fp,fp],group:{...memberInvite.group,host_admission:aliceAdmHash,task_admissions:[aliceAdmHash,epoch]}});
+ const check=async (invite,valid,active=false)=>{
+  const {pid}=invite,events=[{e:invite,hash:await wire.eventHash(invite)}],m=await e.dmMembers(chat,events);
   const p=e.resolveAgent(pid,events,m);
+  const witness=()=>e.groupHistoryWitness(chat,{pid,group_history:{...basePacket,memberships:[invite]}});
   assert.equal(p.state==='invited',valid);
-  if(valid){
-   assert.deepEqual(p.taskKeys,[e.fp]);
-   assert(!m.epochs.has(fp));
-   await e.groupHistoryWitness(chat,{pid,group_history:{...basePacket,memberships:[invite]}});
+  if(!valid){
+   await assert.rejects(witness,/Historical invite epochs differ/);
+   return;
   }
+  const expected=active?invite.task_keys:[e.fp];
+  assert.deepEqual(p.taskKeys,expected);
+  assert.equal(m.epochs.has(invite.task_keys[1]),active);
+  const past=await e.dmMembers(chat,events,[],await witness());
+  assert.deepEqual(e.resolveAgent(pid,events,past).taskKeys,expected);
  };
- await check(phone.fp,bobAdmHash,false);
+ await check(await sign(phone.fp,bobAdmHash),false);
  await e.store.write([{s:'kv',k:'continuity-head/'+old.person,v:{person:old.person,hash:old.hash}}]);
  assert.equal((await e.logicalPersons()).get(old.person),fresh.me.person);
- await check(bob.fp,bobAdmHash,true);
- await check(phone.fp,bobAdmHash,true);
- await check(phone.fp,aliceAdmHash,false);
+ await check(await sign(bob.fp,bobAdmHash),true);
+ await check(await sign(phone.fp,bobAdmHash),true);
+ await check(await sign(phone.fp,aliceAdmHash),false);
+ const invite=await sign(fresh.fp,bobAdmHash),wrong=await sign(fresh.fp,aliceAdmHash);
+ await check(invite,true,true);
+ await check(wrong,false);
+ const latest=await newPerson('bob/latest');
+ await e.store.write([
+  {s:'persons',k:latest.me.person,v:{...latest.me,email,state:'pinned'}},
+  {s:'kv',k:'revoked-device/'+fresh.address,v:{address:fresh.address,fingerprint:fresh.fp}},
+  {s:'kv',k:'continuity-head/'+fresh.me.person,v:{person:fresh.me.person,hash:fresh.me.hash}},
+ ]);
+ const aliases=await e.logicalPersons();
+ assert.equal(aliases.get(old.person),latest.me.person);
+ assert.equal(aliases.get(fresh.me.person),latest.me.person);
+ await check(invite,true);
+ await check(wrong,false);
+ await check(await sign(phone.fp,bobAdmHash),true);
  console.log('PASS F: retired task keys after verified recovery');
 }
