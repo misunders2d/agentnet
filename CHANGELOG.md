@@ -6,6 +6,35 @@ This record starts with v0.8.1; earlier releases remain on the
 
 ## Unreleased
 
+## [0.11.48] — 2026-12-31
+
+- On Android, Connection settings now show whether the background service
+  is running, what might stop it and where to change Android settings.
+  You can mute chat alerts separately. If Android restricts background
+  usage, messages may still wait until you reopen the app.
+- Tapping a notification looks up the message directly. The browser app
+  also catches up on group history when messages arrive before the
+  membership updates they depend on.
+- Quote part of a message. On a touch screen, tap the message, then hold
+  and drag over the words, adjust the handles and tap Quote. On desktop,
+  select text, right-click and choose Quote and Reply.
+- Press Ctrl+S (Command+S on Mac) to stash a message without sending it.
+  Keep several per chat or topic, including files and replies, on this
+  device across restarts. Restoring a copy leaves it in the list until
+  you delete it.
+- Drafts from merged chats show the person's name and can be recovered
+  in the current chat.
+- Mention people and agents while editing a sent message. Adding an agent
+  link in an edit never starts or reruns work.
+- Hover over the corner button on a message for reactions, Reply and
+  more actions. Delete and Keep it stay visible even for long messages.
+- Connect an agent links to installation instructions for the computer
+  running the agent. Check again after installation, and create folders
+  and subfolders as you choose the agent's working directory.
+- Removing or replacing one person's device no longer blocks other
+  authorized people from asking the agent for help. If an agent leaves
+  before approval, the request shows that it didn't run.
+
 ## [0.11.47] — 2026-12-29
 
 - During an active guest visit in a DM or group, your verified linked phones
