@@ -2264,7 +2264,7 @@ export class Store {
     }
   }
 
-  private draftOwner(): SavedDraftOwner | undefined {
+  draftOwner(): SavedDraftOwner | undefined {
     const me=this.state.overview?.me,workspace=this.host.workspace,members=this.host.workspaces;
     if(!me?.address || !me.fingerprint || (workspace.handle || "")!==this.draftHandle
       || workspace.address && workspace.address!==me.address || workspace.state && workspace.state!=="enrolled")return;

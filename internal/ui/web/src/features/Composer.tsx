@@ -33,6 +33,7 @@ import { TrustNotice } from "./Trust";
 import { AgentModelReport } from "./AgentModelReport";
 import { currentComposerFollowup, currentDirectComposerFollowup, replyAgentAuthor, replyFollowupAgent, type ComposerFollowup } from "./Composer.followup";
 import type { Ctx } from "./Message.model";
+import { Stashes } from "./Composer.stashes";
 import { ScheduleDialogs, type SchedulePane } from "./Composer.schedule";
 import { useTextFormatting } from "./TextFormatting";
 import { scheduleReason } from "./Composer.schedule-model";
@@ -1313,6 +1314,8 @@ export function Composer({ dm, thread }: { dm?: T.DMThread; thread?: T.Thread })
               onClick={() => { if (sending) return; if (!filesAllowed) refuse(fileWhy); else picker.current?.click(); }} className={toolButton}>
               <IconPaperclip size={21} stroke={2} aria-hidden="true" />
             </button>
+            <Stashes key={conv} conv={conv} draft={draft} field={field} sending={sending}
+              restored={d => { lastReply.current = { conv, replyTo:d.replyTo }; setEdited(undefined); }} />
             {dm && <button type="button" aria-label="Mention someone" title={"Mention someone (" + (mac ? "⌘2" : "Ctrl+2") + ")"} aria-keyshortcuts={mac ? "Meta+2" : "Control+2"} aria-haspopup="listbox"
               aria-expanded={open} aria-controls={open && offered.length ? listId : undefined} disabled={sending}
               onMouseDown={keep} onClick={openMentions} className={toolButton}>

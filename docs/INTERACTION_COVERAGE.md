@@ -9383,3 +9383,39 @@ read only (DECISIONS.md, December 28).
 
 The page draws these through the existing guest view. No rendered or latency
 check covers this state on the second device yet.
+
+## MEL-973 · Stashed messages, December 30, 2026
+
+Inspected installed T3 Code 0.1.18, `ownerWindow-yERPV0Qm.js`
+(`mod+s` → `composer.stash`), `ChatView-C7QGXF8Z.js` (SHA-256
+`18134442ae2fe7a85bb198f8ea551ef8c585855c4947f87388fe001a596a278a`,
+`hG` captures prompt, reply and files, suppresses duplicate input and checks
+durability), and `ChatMarkdown-BcFG7Ecq.js` (restore and delete drawer).
+Reused the shortcut and multiple-entry picker. Empty input always opens the
+list, even for one entry. Also inspected Telegram Desktop
+[`a8de5f92` StashManager](https://github.com/telegramdesktop/tdesktop/blob/a8de5f928ba68197195e6e752293af39d4db8e6c/Telegram/SourceFiles/history/view/controls/history_view_compose_stash.cpp#L101-L252).
+Reused its history and topic selection, file and reply capture, and
+applicability check. AgentNet offers no direct send or single-slot swap.
+Restore copies to an empty draft. Only confirmed deletion removes a stash.
+
+| Control or state | Local response | Completion or recovery |
+| --- | --- | --- |
+| Composer Ctrl+S / Cmd+S, Stash current draft | Stashing status, draft still editable | Only committed, unchanged input clears. A failed copy or transaction keeps the draft. Repeats during the write do nothing. |
+| Empty shortcut, archive button, Close / Escape | Open the chat or topic list, or dismiss it | Newest first, text and filenames. Display storage errors. |
+| Restore | Restoring status, or disabled with Stash current draft first | Recheck live membership, keys, reply target and empty composer. Restore local Files and encoded text with reply context. |
+| Delete, Cancel, Confirm delete | Show or dismiss confirmation, then Deleting status | Remove metadata and files together. Failure keeps the row. |
+
+`TestComposerStashesRendered` uses isolated Chromium profiles, inert host
+routes and the Comic and Office builds. It checks keyboard and touch, no
+send or schedule, a process restart after removing the source file, actual
+restored bytes, mentions, quote, reply, active draft conflict, cancellation,
+deletion, blocked and aborted transactions, identity changes, read-only
+mode, DM, group, topic and agent thread separation.
+
+Stashes stay in the web view's IndexedDB. The browser uses its site origin.
+Desktop reuses the home’s saved loopback port when available
+(`cmd/agentnet/app.go`, `appRunner.listen`). Android remembers and requires
+its port (`AgentNetApp.kt`, `mobile/core/app.go`). A different origin or
+browser profile cannot open the earlier store. Clearing site data removes it.
+The renderer test simulates Android host settings. Native app restarts and
+the release responsiveness matrix remain separate checks.
