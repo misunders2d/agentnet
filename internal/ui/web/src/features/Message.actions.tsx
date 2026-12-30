@@ -30,7 +30,8 @@ import { Button } from "../ui/Button";
 import { Markdown } from "./Markdown";
 import { ReactPopover, controlRef, useReact, useReactionView } from "./Message.reactions";
 import { QuickReactions, quickReactions } from "./Emoji";
-import { decode, encode, shift } from "./Composer.mentions";
+import { decode, encode } from "./Composer.mentions";
+import { useEditMentions } from "./Message.mentions";
 import { joinMedia, mediaWords, splitMedia } from "./media-text.mjs";
 import { MediaDraft } from "./PackMedia";
 import { focusComposer } from "./Composer.focus";
@@ -524,7 +525,7 @@ export function EditBox({ m, ctx, wide, onDone }: { m: AnyMsg; ctx: Ctx; wide: b
     observer.observe(el);
     return () => observer.disconnect();
   }, [text]);
-  const change = (v: string) => setWords(encode(v, shift(spans, text, v).kept));
+  const mentions = useEditMentions(area, m, ctx, text, spans, setWords);
   const filesChanged = attachmentsDiffer(base.initial.items, items);
   const lim = ctx.overview?.files;
   const newItems = items.filter((it): it is Extract<EditDraftItem, { kind: "new" }> => it.kind === "new");
@@ -596,18 +597,22 @@ export function EditBox({ m, ctx, wide, onDone }: { m: AnyMsg; ctx: Ctx; wide: b
         onRemove={(key) => setItems((cur) => cur.filter((it) => it.key !== key))}
         onReplace={(key, file) => setItems((cur) => cur.map((it) => it.key === key ? { key: nextEditFileKey(), kind: "new", file, name: file.name || "file", size: file.size, replaced: true } : it))}
         onAdd={addFiles} />
-      {formatting.controls(<textarea ref={area} value={text} onChange={(e) => change(e.target.value)} onPaste={onPaste} rows={3} aria-label="New text"
+      {mentions.list}
+      {formatting.controls(<textarea ref={area} value={text} {...mentions.aria} onBlur={mentions.close}
+        onChange={e => mentions.change(e.currentTarget, !!(e.nativeEvent as InputEvent).isComposing)} onPaste={onPaste} rows={3} aria-label="New text"
         placeholder={items.length > 0 || media.length > 0 ? "Add a caption (optional)" : undefined}
-        onSelect={e => formatting.select(e.currentTarget)}
+        onSelect={e => { formatting.select(e.currentTarget); mentions.select(e.currentTarget); }}
         onKeyDown={(e) => {
-          if (formatting.key(e)) return;
+          if (mentions.key(e) || formatting.key(e)) return;
           if (e.key === "Escape") { e.preventDefault(); cancel(); }
           if (e.key === "Enter" && !e.nativeEvent.isComposing && (e.metaKey || e.ctrlKey || !e.shiftKey && !e.altKey)) { e.preventDefault(); void save(); }
         }}
         className={"w-full resize-none overflow-y-auto rounded-xl bg-surface px-3 py-2 text-ink outline-none stroke focus-visible:outline-none " +
           (wide ? "max-h-[min(240px,45dvh)]" : "max-h-[min(140px,45dvh)]")} />, {floating: false, clipboard: true})}
-      {isRequest(m) && <p className="text-[14px] text-text-2">The agent keeps what it already got; nothing runs again.</p>}
-      <div className="flex justify-end gap-2">
+      {mentions.note}
+      {isRequest(m) && <p className="text-[14px] text-text-2">The original agent may receive this edit as a correction.</p>}
+      <div className="flex items-center justify-end gap-2">
+        {mentions.button}
         <Button size="sm" variant="ghost" onClick={cancel}>Cancel</Button>
         <Button size="sm" variant="act" onClick={() => void save()} disabled={!canSave}>Save</Button>
       </div>

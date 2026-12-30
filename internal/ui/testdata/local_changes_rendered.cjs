@@ -5,6 +5,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('nod
 const {execFileSync}=require('node:child_process'),{chromium}=require(process.env.AGENTNET_PLAYWRIGHT);
 const web=path.resolve(__dirname,'../web'),work=fs.mkdtempSync(path.join(os.tmpdir(),'agentnet-local-changes-'));
 const evidence=process.env.AGENTNET_LOCAL_CHANGES_EVIDENCE;
+const mentions=process.env.AGENTNET_LOCAL_CHANGES_MODE==='mentions' ? require('./edit_mentions_rendered.cjs') : null;
 const trustOnly=process.env.AGENTNET_LOCAL_CHANGES_MODE==='trust';
 const overlay=process.env.AGENTNET_LOCAL_CHANGES_OVERLAY;
 const entry=`
@@ -21,13 +22,17 @@ const view={seq:1,id:conv,kind:'dm',peer:{person:'peer',address:'peer/laptop',la
 view.messages.at(-2).dir='in';view.messages.at(-2).from='peer/laptop';view.messages.at(-2).body='Quoted message';
 view.messages.at(-1).quote=view.messages.at(-2).lid;
 const f=window.fixture={writes:[],listeners:new Set(),holdReads:false,reads:[],timings:[],editTimings:{},ready:false,trustCommits:[]};
+${mentions?.fixture || ''}
 const host={platform:'daemon',workspace:{id:'local-changes',state:'enrolled'},listen(fn){f.listeners.add(fn);return()=>f.listeners.delete(fn)},async api(p,b){
+ if(f.posts && (p==='/api/refresh' || p==='/api/topic/transfer/location'))return {};
+ if(f.posts && b !== undefined && !(p==='/api/act' && b.do==='read') && !p.startsWith('/api/typing'))f.posts.push({p,b:structuredClone(b)});
  if(p.startsWith('/api/overview'))return structuredClone(overview);
  if(p.startsWith('/api/dm?')){const snapshot=structuredClone(view);if(f.holdReads)await new Promise(resolve=>f.reads.push(resolve));return snapshot;}
  if(p.startsWith('/api/message/')||p.startsWith('/api/topic/'))return new Promise((resolve,reject)=>f.writes.push({p,b:structuredClone(b),resolve,reject}));
  if(trustOnly&&p==='/api/act')return new Promise((resolve,reject)=>f.writes.push({p,b:structuredClone(b),resolve,reject}));
  if(p.startsWith('/api/agents'))return {agents:[]};if(p.startsWith('/api/typing'))return {entries:[]};return {};
 }};
+if(f.platform)host.platform=f.platform;
 const store=new Store(host);f.store=store;
 f.finish=(index,fail=false)=>{const w=f.writes[index];if(fail){w.reject(Error('Invented backend refusal'));return;}
  const m=view.messages.find(m=>m.id===w.b.id);if(w.p==='/api/message/edit'){m.edited=true;m.text=w.b.text;m.revision++;}
@@ -56,8 +61,8 @@ function TrustFixture(){
  },[open,thread]);
  return <><button onClick={()=>setOpen(true)}>Compare identity</button><TrustSheet open={open} onOpenChange={setOpen} thread={thread}/></>;
 }
-await store.start();await store.open({kind:'dm',id:conv});store.setDraft(conv,{text:'',topic});
-createRoot(app).render(<OwnedContext.Provider value={{root,app,portals}}><StoreContext.Provider value={store}>{trustOnly?<TrustFixture/>:<App/>}</StoreContext.Provider></OwnedContext.Provider>);
+await store.start();await store.open({kind:'dm',id:conv});store.setDraft(conv,f.draft || {text:'',topic});
+createRoot(app).render(<OwnedContext.Provider value={{root,app,portals}}><StoreContext.Provider value={store}>{${mentions ? '<div className="flex h-full flex-col"><Conversation o={{kind:"dm",id:conv}}/></div>' : 'trustOnly?<TrustFixture/>:<App/>'}}</StoreContext.Provider></OwnedContext.Provider>);
 f.ready=true;
 `;
 const aliases={'optimistic.mjs':'static/optimistic.mjs','pictures.mjs':'static/pictures.mjs','person-topics.mjs':'skins/shared/person-topics.mjs','reaction-preferences.mjs':'skins/shared/reaction-preferences.mjs','collective-mentions.mjs':'skins/shared/collective-mentions.mjs','drive-space.mjs':'skins/shared/drivespace.mjs','drive-setup.mjs':'skins/shared/drivespace-setup.mjs'};
@@ -68,7 +73,7 @@ fs.symlinkSync(path.join(web,'node_modules'),path.join(work,'node_modules'),'dir
 const js=require(path.join(web,'node_modules/esbuild')).buildSync({stdin:{contents:entry,resolveDir:work,loader:'tsx'},bundle:true,format:'esm',target:'es2022',jsx:'automatic',define:{'process.env.NODE_ENV':'"production"'},write:false}).outputFiles[0].text;
 execFileSync(process.execPath,[path.join(web,'node_modules/@tailwindcss/cli/dist/index.mjs'),'-i',path.join(work,'src/styles.css'),'-o',path.join(work,'style.css'),'--minify'],{cwd:work,stdio:'pipe'});
 const css=fs.readFileSync(path.join(work,'style.css'));
-const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://fixture');if(u.pathname==='/entry.mjs'){res.setHeader('Content-Type','text/javascript');return res.end(js)}if(u.pathname==='/style.css'){res.setHeader('Content-Type','text/css');return res.end(css)}res.setHeader('Content-Type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Local changes fixture</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/style.css"><style>body{margin:0}#root,#app{height:100vh}nav,form{padding:12px}button{min-height:44px}form textarea{border:1px solid;width:95%}</style><div id="root" class="an-root"><div id="app" class="an-app"></div><div id="portals"></div></div><script type="module" src="/entry.mjs"></script>')});
+const server=http.createServer((req,res)=>{const u=new URL(req.url,'http://fixture');if(u.pathname==='/entry.mjs'){res.setHeader('Content-Type','text/javascript');return res.end(js)}if(u.pathname==='/style.css'){res.setHeader('Content-Type','text/css');return res.end(css)}res.setHeader('Content-Type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Local changes fixture</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/style.css"><style>body{margin:0}#root,#app{height:100vh}'+(mentions?'':'nav,form{padding:12px}button{min-height:44px}form textarea{border:1px solid;width:95%}')+'</style><div id="root" class="an-root"><div id="app" class="an-app"></div><div id="portals"></div></div><script type="module" src="/entry.mjs"></script>')});
 
 async function checkEditBox(page, area, originalWidth, capture) {
   const viewportWidth = page.viewportSize().width;
@@ -183,6 +188,7 @@ function measureEdit(page, id, event, selector, condition = 'visible', key) {
  for(const width of [1440,390])for(const count of [100,1000]){
   const page=await browser.newPage({viewport:{width,height:900},hasTouch:width<600}),errors=[];page.setDefaultTimeout(5000);page.on('pageerror',e=>errors.push(String(e)));
   lastPage=page;
+  if(mentions)page.on('pageerror',e=>console.error(e));
   const measure=async(id,text)=>page.evaluate(({id,text})=>{
    document.addEventListener('click',()=>{const start=performance.now(),observer=new MutationObserver(()=>{
     if(!document.body.textContent.includes(text))return;observer.disconnect();const domMs=performance.now()-start;
@@ -223,6 +229,12 @@ function measureEdit(page, id, event, selector, condition = 'visible', key) {
     await beforePick?.();
     await dialog.getByRole('button',{name,exact:true}).click();
   };
+  if (mentions) {
+    await mentions.check({page,row,width,count,menu,measureEdit});
+    assert.deepEqual(errors,[]);
+    await page.close();
+    continue;
+  }
   const originalWidth = (await row.locator('[data-message-bubble]').boundingBox()).width;
   const areaSelector = 'textarea[aria-label="New text"]';
   const pendingSelector = '[data-message-change="pending"]';
@@ -309,4 +321,5 @@ function measureEdit(page, id, event, selector, condition = 'visible', key) {
   if(evidence)await page.screenshot({path:path.join(evidence,'recovery-'+width+'-'+count+'.png')});
   console.log(JSON.stringify({skin:overlay?path.basename(path.dirname(overlay)):'comic',width,count,editBox,editTimings,confirmation,editImmediate:true,deleteImmediate:true,topicImmediate:true,failedDraftsRetained:true,newerSyncPreserved:true,unrelatedInput:true,timings:await page.evaluate(()=>fixture.timings),errors}));await page.close();
  }
+ if(mentions)console.log('edit mentions rendered PASS');
 }catch(error){if(lastPage&&!lastPage.isClosed()){console.error(await lastPage.evaluate(()=>({text:document.body.innerText.slice(-2500),message:window.fixture?.store.get().dm?.messages.at(-1),writes:window.fixture?.writes.map(w=>({p:w.p,b:w.b}))})));if(evidence)await lastPage.screenshot({path:path.join(evidence,'failure.png')});}throw error;}finally{await browser?.close();await new Promise(r=>server.close(r));fs.rmSync(work,{recursive:true,force:true})}})().catch(e=>{console.error(e.stack);process.exitCode=1});
