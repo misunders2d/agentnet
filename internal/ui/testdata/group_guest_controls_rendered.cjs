@@ -600,6 +600,10 @@ if(process.env.AGENTNET_REPLY_QUOTE==='1'){
  }
  if(width===390)for(const room of ['group','dm']){
   const {page,context}=await openCase('reply-quote-'+room);
+  try{await touch.inlineQuotes(page,skin,room);}finally{await context.close();}
+ }
+ if(width===390)for(const room of ['group','dm']){
+  const {page,context}=await openCase('reply-quote-'+room);
   try{await touch.touchQuotes(page,skin,room);}finally{await context.close();}
  }
  for(const room of ['group','dm']){
@@ -660,8 +664,8 @@ if(process.env.AGENTNET_REPLY_QUOTE==='1'){
     }
     return width===390?page.getByRole('dialog'):page.locator('[data-message-menu]');
    };
-   const item=width===390?'button':'menuitem'; // a phone's sheet, or the small menu where the mouse clicked
-   const offered=async()=>{const sheet=await actions();await sheet.getByRole(item,{name:'Reply',exact:true}).waitFor();const n=await sheet.getByRole(item,{name:'Quote',exact:true}).count();await page.keyboard.press('Escape');await sheet.waitFor({state:'hidden'});return n;};
+   const item=width===390?'button':'menuitem', quoteLabel=width===390?'Quote':'Quote and Reply'; // a phone's sheet, or the small menu where the mouse clicked
+   const offered=async()=>{const sheet=await actions();await sheet.getByRole(item,{name:/^(Reply|Quote and Reply)$/}).first().waitFor();const n=await sheet.getByRole(item,{name:quoteLabel,exact:true}).count();await page.keyboard.press('Escape');await sheet.waitFor({state:'hidden'});return n;};
    // Masked spoiler text is not even rendered; a selection touching the revealed spoiler is never a quote,
    // even though the same words also appear in plain text.
    assert.equal(await row(src).getByText('secret word',{exact:true}).count(),0);
@@ -682,9 +686,10 @@ if(process.env.AGENTNET_REPLY_QUOTE==='1'){
     document.getSelection().setBaseAndExtent(a,'drain the '.length,b,2);
    },{src});
    const sheet=await actions();
+   if(width!==390)assert.equal(await sheet.getByRole(item,{name:'Reply',exact:true}).count(),0);
    const chip=form.getByText('relay, then ask @Brinny',{exact:true});
    const start=performance.now();
-   await sheet.getByRole(item,{name:'Quote',exact:true}).click();
+   await sheet.getByRole(item,{name:quoteLabel,exact:true}).click();
    await chip.waitFor({timeout:1100});
    const feedback=Math.round(performance.now()-start);
    assert(feedback<1100,'quote local feedback took '+feedback+' ms');
@@ -726,16 +731,16 @@ if(process.env.AGENTNET_REPLY_QUOTE==='1'){
       if(desktop){const r=bubble.getBoundingClientRect();bubble.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,composed:true,cancelable:true,clientX:r.x+4,clientY:r.y+4,button:2}));}
      },{...selection,desktop:!button});
      if(button)await button.press('Enter');
-     const sheet=button?page.getByRole('dialog'):page.locator('[data-message-menu]');await sheet.getByRole(button?'button':'menuitem',{name:'Reply',exact:true}).waitFor();return sheet;
+     const sheet=button?page.getByRole('dialog'):page.locator('[data-message-menu]');await sheet.getByRole(button?'button':'menuitem',{name:/^(Reply|Quote and Reply)$/}).first().waitFor();return sheet;
     };
     assert.equal(await row(lsrc).locator('a[data-quote-link]').innerText(),'example.test/…');
     pick('example.test/…','example.test/…',0);
     let sheet=await sheetFor();
-    assert.equal(await sheet.getByRole(width===390?'button':'menuitem',{name:'Quote',exact:true}).count(),0,'a shortened link label is never quoted');
+    assert.equal(await sheet.getByRole(item,{name:quoteLabel,exact:true}).count(),0,'a shortened link label is never quoted');
     await page.keyboard.press('Escape');await sheet.waitFor({state:'hidden'});
     const sendQuoted=async(text)=>{
      sheet=await sheetFor();
-     await sheet.getByRole(width===390?'button':'menuitem',{name:'Quote',exact:true}).click();
+     await sheet.getByRole(item,{name:quoteLabel,exact:true}).click();
      await page.evaluate(()=>{fixture.requests.length=0;});
      await field.fill(text);await send.click();
      await page.waitForFunction(()=>fixture.requests.some(r=>r.path==='/api/dm/send'));
@@ -751,10 +756,19 @@ if(process.env.AGENTNET_REPLY_QUOTE==='1'){
     for (const text of ['Second column','Open task','After the task']) {
      pick(text,text,0);
      sheet=await sheetFor();
-     await sheet.getByRole(width===390?'button':'menuitem',{name:'Quote',exact:true}).click();
+     await sheet.getByRole(item,{name:quoteLabel,exact:true}).click();
      await page.locator('[data-part=composer]').getByText(text,{exact:true}).waitFor();
      await page.locator('[data-part=composer]').getByRole('button',{name:'Cancel reply',exact:true}).click();
     }
+   }
+   if(width!==390){
+    await select('relay');
+    const menu=await actions();
+    await menu.getByRole(item,{name:quoteLabel,exact:true}).waitFor();
+    await page.evaluate(src=>{fixture.thread.messages.find(m=>m.id===src).revision=2;reloadFixture();},src);
+    await menu.getByRole(item,{name:'Reply',exact:true}).waitFor({timeout:1100});
+    assert.equal(await menu.getByRole(item,{name:quoteLabel,exact:true}).count(),0,'selection belongs to the previous revision');
+    await page.keyboard.press('Escape');
    }
    console.log('reply quote rendered PASS',skin,room,width,feedback);
   }finally{await context.close();}
@@ -785,7 +799,7 @@ if(process.env.AGENTNET_REPLY_QUOTE==='1'){
     },{id,text});
     const r=await page.evaluate(()=>{const b=[...document.getSelection().getRangeAt(0).getClientRects()].find(x=>x.width>4);return {x:b.x+b.width/2,y:b.y+b.height/2};});
     await page.mouse.click(r.x,r.y,{button:'right'});
-    await page.locator('[data-message-menu]').getByRole('menuitem',{name:'Quote',exact:true}).click();
+    await page.locator('[data-message-menu]').getByRole('menuitem',{name:'Quote and Reply',exact:true}).click();
     await form.getByText(text,{exact:true}).waitFor({timeout:1100});
    };
    await quoteIn('foreign-answer','someone else');

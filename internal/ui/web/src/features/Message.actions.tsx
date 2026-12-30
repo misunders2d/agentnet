@@ -39,6 +39,11 @@ import { useModal, useOwned, usePortal } from "../owned";
 import { linkLabel, type ShownLink } from "./Message.links";
 import { replyText, withQuoteOf, type ReplyQuote } from "../reply-quote.mjs";
 
+// A stored ID or body revision may change while a context menu is open.
+export type QuoteChoice = { quote: ReplyQuote; version: string };
+export const currentQuote = (choice: QuoteChoice | null, m: AnyMsg) =>
+  choice && choice.quote.to === m.id && choice.version === contentVersion(m) ? choice.quote : null;
+
 export interface Can { react: boolean; reply: boolean; edit: boolean; del: boolean; select: boolean; remind: boolean }
 
 export interface Acts {
@@ -77,7 +82,7 @@ if (typeof document !== "undefined") for (const type of ["keydown", "pointerdown
 // (above it only for the last message of the chat, with no room below). A message that takes no reactions has "…" there instead. In a message
 // taller than the window it stays in view. toolRoom is its overhang.
 export const toolRoom = "[--tool:2.75rem] fine-only:[--tool:2rem] [--tools:var(--tool)]";
-export function Toolbar({ m, ctx, can, acts, left, menuOpen, onMenuOpen, title, onMoreEmoji, quoteOf }: { m: AnyMsg; ctx: Ctx; can: Can; acts: Acts; left?: boolean; menuOpen: boolean; onMenuOpen: (open: boolean) => void; title?: string; onMoreEmoji: () => void; quoteOf: () => ReplyQuote | null }) {
+export function Toolbar({ m, ctx, can, acts, left, menuOpen, onMenuOpen, title, onMoreEmoji, quoteOf }: { m: AnyMsg; ctx: Ctx; can: Can; acts: Acts; left?: boolean; menuOpen: boolean; onMenuOpen: (open: boolean) => void; title?: string; onMoreEmoji: () => void; quoteOf: () => QuoteChoice | null }) {
   const portal = usePortal();
   const { root } = useOwned();
   const store = useApp();
@@ -87,8 +92,9 @@ export function Toolbar({ m, ctx, can, acts, left, menuOpen, onMenuOpen, title, 
   const [open, setOpen] = useState(false);
   const [side, setSide] = useState<"" | "above" | "below">(""); // "": beside the button
   // The words selected as "…" was pressed (the press may clear them), or as a key opened it.
-  const pressed = useRef<ReplyQuote | null>(null);
-  const [quote, setQuote] = useState<ReplyQuote | null>(null);
+  const pressed = useRef<QuoteChoice | null>(null);
+  const [choice, setQuote] = useState<QuoteChoice | null>(null);
+  const quote = currentQuote(choice, m);
   const pane = () => bar.current?.closest("[role=log]")?.parentElement || document.documentElement;
   const place = () => {
     const el = bar.current;
@@ -185,8 +191,8 @@ function MenuCard({ can, acts, m, ctx, title, beside, onReply, onQuote, onMoreEm
     <Menu.Popup data-message-menu finalFocus={() => !writing.current} className="max-h-[var(--available-height)] min-w-56 max-w-[min(320px,calc(100vw-24px))] overflow-y-auto overscroll-contain rounded-xl bg-surface p-1 text-ink outline-none stroke shadow-pop transition-[opacity,scale] duration-150 data-[ending-style]:opacity-0 motion-reduce:transition-opacity">
       {title && <p className="px-2.5 py-1.5 text-[14px] text-muted">{title}</p>}
       {!beside && can.react && <MenuReactions m={m} ctx={ctx} onMore={onMoreEmoji} />}
-      {can.reply && onQuote && <Menu.Item onClick={write(onQuote)} className={menuItem}><IconQuote size={20} />Quote</Menu.Item>}
-      {!beside && can.reply && <Menu.Item onClick={write(onReply)} className={menuItem}><IconArrowBackUp size={20} />Reply</Menu.Item>}
+      {can.reply && onQuote && <Menu.Item onClick={write(onQuote)} className={menuItem}><IconQuote size={20} />Quote and Reply</Menu.Item>}
+      {!onQuote && can.reply && <Menu.Item onClick={write(onReply)} className={menuItem}><IconArrowBackUp size={20} />Reply</Menu.Item>}
       <Items can={can} acts={{ ...acts, edit: write(acts.edit) }} m={m} render={(icon, label, onClick, danger, detail) => (
         <Menu.Item key={detail ? "link " + detail : label} onClick={onClick} className={menuItem + (danger ? "text-danger" : "")}>
           {icon}{detail ? <LinkLabel label={label} href={detail} /> : label}
@@ -334,7 +340,7 @@ export const inside = (e: { currentTarget: Element; target: EventTarget }) => e.
 
 /** useTouchGestures: long-press opens the sheet; swiping right past 64px replies.
  *  Vertical scrolling stays native (touch-action: pan-y on the row). */
-export function useTouchGestures(onLongPress: () => void, onSwipe: (() => void) | null) {
+export function useTouchGestures(onLongPress: (event: PointerEvent) => void, onSwipe: (() => void) | null) {
   const { root } = useOwned();
   const [dx, setDx] = useState(0);
   const press = useLongPress(root);
@@ -349,7 +355,7 @@ export function useTouchGestures(onLongPress: () => void, onSwipe: (() => void) 
       onPointerDown: (e: PointerEvent) => {
         // A link's own hold opens its menu (Message.links.tsx).
         if (e.pointerType !== "touch" || !inside(e) || (e.target as Element).closest("a[href]")) return;
-        press.start(e, onLongPress);
+        press.start(e, () => onLongPress(e));
       },
       onPointerMove: (e: PointerEvent) => {
         const s = press.move(e);

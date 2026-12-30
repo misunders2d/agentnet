@@ -27,7 +27,7 @@ Slack's choices. DECISIONS.md, December 26, says what each mark means.
 | Mark of a message sent on another own device | As that device knew it | Follows by encrypted own-device sync, both ways between computer and browser | `deliverysync_test.go`, `TestBrowserOwnSyncReceipts`, `TestDeliveryVectorsMatch` |
 | Corner button | Shows on hover or keyboard focus; opens emoji, all emoji, Reply, "…" beside the message, below it when there is no room above | The reaction shows at once and reverts with a reason if refused | `interaction_rendered.cjs`, `message_layout_rendered.cjs` |
 | Corner button where reacting is not allowed | It is "…" itself | as the menu | `group_guest_controls_rendered.cjs` |
-| "…" Quote | The selected words, as right-click | Shown in the message box | `message_layout_rendered.cjs` |
+| "…" Quote and Reply | The selected words, as right-click | Shown in the message box | `message_layout_rendered.cjs` |
 | "…" Save to Google Drive | Opens the dialog | as before | `review_unread_rendered.cjs`, `comic_setup_parity_check.cjs` |
 | Picture, album, video | Fills the bubble; without words, no bubble and the time on its corner | A picture that cannot be drawn returns to an ordinary file in a bubble | `message_images_rendered.cjs` |
 
@@ -86,8 +86,7 @@ WebView emulator (Comic and dark Pulp) showed one sheet with Copy text and no
 stray Quote or visible handles on both the baseline and candidate. Neither
 setup reproduced the original handles. On those builds, long-press and
 double-tap alone did not establish a touch-only route to an intentional
-quote. MEL-905 adds the explicit
-**Select text** action below. The reporting phone remains unverified.
+quote. MEL-905 adds tap → hold and drag, with **Select text** as a fallback. The reporting phone remains unverified.
 
 ## Editing or deleting your guest message in a DM
 
@@ -8814,7 +8813,41 @@ fixture. The encrypted envelope format and permission checks still apply.
 Opus measured 73–274 ms from Quote to the chip in the Chromium fixture.
 Physical Android text selection and native WebKit selection remain unverified.
 
-### MEL-905 touch selection from message actions
+### MEL-905 inline selection, December 30, 2026
+
+[Telegram’s gesture](https://telegram.org/blog/reply-revolution) starts
+with a tap. On Telegram Android at `6121048fa20114a8a44534ffad0758a5587be63d`,
+[ChatMessageCell.checkTextSelection](https://github.com/DrKLO/Telegram/blob/6121048fa20114a8a44534ffad0758a5587be63d/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java#L5474-L5580)
+checks the selected message, supplies the text coordinates and delegates
+to TextSelectionHelper. The helper and ChatActivity paths are linked below.
+In Comic and Office the tap outlines the original bubble. The existing
+200 ms hold now starts a word range there. A drag extends it in either
+direction. Moving either handle adjusts the corresponding endpoint.
+Quote uses the desktop range mapper, then opens the existing reply draft.
+A drag before the hold scrolls. Tapping outside, scrolling, Cancel,
+Escape, a new revision or loss of reply permission dismisses selection.
+Use the sheet below for offscreen ranges or engines without shadow-aware
+caret lookup. Link gestures and unarmed holds keep their own actions.
+
+[Telegram Desktop e3301c2](https://github.com/telegramdesktop/tdesktop/blob/e3301c2cd7f70ef20f6bcd39d5c7231b30f84928/Telegram/SourceFiles/history/view/history_view_context_menu.cpp#L848-L864)
+chooses one reply action by selection and passes the quote and offset to
+the reply handler. Right-click and More show **Quote and Reply** for a
+valid selection, **Reply** otherwise. The MEL-966 hover bar is unchanged.
+
+| Interaction | Evidence |
+| --- | --- |
+| Tap, hold and drag, adjust, Quote | `touch_quote.cjs` uses Chromium touch input at 390 px in groups and DMs. It checks scrolling before the hold, a multiline drag across a spoiler, Cancel, dragging in both directions, the end handle, preserved draft, zero automatic sends and the exact formatted fragment at 19/11 on explicit Send. |
+| Incoming changes | The same fixture changes only the revision or freezes the chat while a selection is active. The desktop case checks that a changed revision removes the quote choice in an open right-click menu. |
+| Both desktop menus | `group_guest_controls_rendered.cjs` checks right-click. `message_layout_rendered.cjs` checks More with and without selection and the unchanged hover controls. |
+| Android | Android 16 emulator `an14test`, WebView 133, disposable Comic group fixture. Trusted touch drag highlighted “relay, then”. Dragging the end handle extended it to “relay, then as”. Quote showed the reply with zero sends. Explicit Send captured the bold first word, offset 19, length 14, logical parent in the marker and stored parent in both reply fields. |
+
+On December 30 the four trusted Chromium touch cases took 50–74 ms from
+Quote to the visible reply chip. The handles use WebView caret positions
+and DOM ranges. The gesture uses the existing 200 ms AgentNet hold instead
+of Android’s system long-press timeout. No physical phone, shipping APK,
+TalkBack, WebKit or external skin was checked for this gesture.
+
+### MEL-905 fallback selection from message actions
 
 Telegram Android at `6121048fa20114a8a44534ffad0758a5587be63d`,
 [TextSelectionHelper.java](https://github.com/DrKLO/Telegram/blob/6121048fa20114a8a44534ffad0758a5587be63d/TMessagesProj/src/main/java/org/telegram/ui/Cells/TextSelectionHelper.java#L237-L275)
@@ -9331,7 +9364,7 @@ flips it), in every chat kind and skin:
 |---|---|
 | Read | All messages on the left with picture, name and time on top; the picture stays in view along a long message. Own messages differ by colour. Text stops at `--an-bubble-max` (40rem); a message with a table or code uses the whole column |
 | Point at a message | Small bar beside the message, level with its top; only “…” where the chat is narrow. Every message leaves room for it, so it covers no words. A following message shows its time in the left gutter |
-| "…" and right-click | The same small menu: quick reactions, More reactions, Quote (with selected text), Reply, then the other actions. Right-click opens it at the pointer |
+| "…" and right-click | The same reply choice in both menus. A valid selection changes Reply to Quote and Reply. Right-click opens it at the pointer |
 | Latest | Arrow button at the bottom right, with the count of new messages |
 
 A narrower window and phones keep own messages on the right and the sheet on

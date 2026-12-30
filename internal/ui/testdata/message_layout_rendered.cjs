@@ -142,7 +142,7 @@ assert.equal(sentState({ state: 'custody', delivery: 'delivered' }).s, 'delivere
       await bubble(mine).click({ button: 'right', position: { x: 12, y: 12 } });
       assert.equal(await page.getByRole('dialog').count(), 0, name + ': a right-click opens no window');
       const all = await items();
-      assert.deepEqual(all.filter(n => !/^(React .|More reactions$|Reply$)/.test(n)), dots, name + ': one message menu; the row beside "…" already has the emoji and Reply');
+      assert.deepEqual(all.filter(n => !/^(React .|More reactions$)/.test(n)), dots, name + ': one message menu; the row beside "…" already has the emoji');
       assert(all[0] === 'React 👍' && all.includes('More reactions') && all.includes('Reply'), name + ': reactions first ' + all);
       // Reply from the menu lands in the message box; a reaction from it shows at once.
       await bubble(mine).click({ button: 'right', position: { x: 12, y: 12 } });
@@ -160,7 +160,8 @@ assert.equal(sentState({ state: 'custody', delivery: 'delivered' }).s, 'delivere
       // Selected words can be quoted from "…" as from a right-click.
       await bubble(theirs).evaluate(el => { const p = el.querySelector('[data-quote-root]'), words = document.createTreeWalker(p, NodeFilter.SHOW_TEXT).nextNode(), at = document.createRange(); at.setStart(words, 0); at.setEnd(words, 5); const now = el.getRootNode().getSelection?.() || getSelection(); now.removeAllRanges(); now.addRange(at); });
       await openMore(theirs);
-      await page.locator('[data-message-menu]').getByRole('menuitem', { name: 'Quote', exact: true }).click();
+      assert.equal(await page.locator('[data-message-menu]').getByRole('menuitem', { name: 'Reply', exact: true }).count(), 0);
+      await page.locator('[data-message-menu]').getByRole('menuitem', { name: 'Quote and Reply', exact: true }).click();
       await page.getByRole('button', { name: 'Cancel reply', exact: true }).waitFor();
       assert.match(await page.locator('[data-part=composer]').innerText(), new RegExp(theirs.slice(0, 5)), name + ': the words picked are quoted');
       await page.getByRole('button', { name: 'Cancel reply', exact: true }).click();
@@ -220,7 +221,7 @@ assert.equal(sentState({ state: 'custody', delivery: 'delivered' }).s, 'delivere
         const said = page.locator('[data-part=bubble]', { hasText: 'Great, thank you' }).first(), menu = page.locator('[data-message-menu]');
         await said.locator('[data-quote-root]').dblclick({ position: { x: 12, y: 12 } });
         await said.locator('[data-part=message-tools]').hover(); await said.getByRole('button', { name: 'More actions', exact: true }).click();
-        await menu.getByRole('menuitem', { name: 'Quote', exact: true }).click();
+        await menu.getByRole('menuitem', { name: 'Quote and Reply', exact: true }).click();
         await page.getByRole('button', { name: 'Cancel reply', exact: true }).waitFor();
         assert.match(await page.locator('[data-part=composer]').innerText(), /Great/, 'the marked word is quoted in WebKit');
         done.push('webkit quote');

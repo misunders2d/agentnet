@@ -235,7 +235,7 @@ func TestReplyQuoteRendered(t *testing.T) {
 	for _, check := range []struct {
 		name string
 		want int
-	}{{"touch quote", 4}, {"device quote", 2}, {"picker keyboard, privacy and live changes", 2}, {"long quote", 6}} {
+	}{{"inline quote", 4}, {"touch quote", 4}, {"device quote", 2}, {"picker keyboard, privacy and live changes", 2}, {"long quote", 6}} {
 		if n := strings.Count(out, check.name+" PASS"); n != check.want {
 			t.Fatalf("%s completed %d of %d cases:\n%s", check.name, n, check.want, out)
 		}

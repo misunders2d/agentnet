@@ -298,4 +298,101 @@ async function longQuotes(page, skin) {
   }
 }
 
-module.exports = { openPicker, touchQuotes, tapWord, button, pickerChecks, longQuotes, deviceQuote };
+async function glyph(prose, word, edge) {
+  return prose.evaluate((host, { word, edge }) => {
+    const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+    for (let n; n = walker.nextNode();) {
+      const at = n.data.indexOf(word);
+      if (at < 0) continue;
+      const r = document.createRange();
+      r.setStart(n, at);
+      r.setEnd(n, at + word.length);
+      const box = r.getClientRects()[0];
+      return { x: edge ? box[edge] : box.left + box.width / 2, y: box.top + box.height / 2 };
+    }
+    throw Error('Missing ' + word);
+  }, { word, edge });
+}
+
+async function drag(page, from, to, pause = true) {
+  const cdp = await page.context().newCDPSession(page);
+  const send = (type, p) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: p ? [p] : [] });
+  await send('touchStart', from);
+  try {
+    if (pause) await page.waitForTimeout(340);
+    for (let i = 1; i <= 8; i++) await send('touchMove', {
+      x: from.x + (to.x - from.x) * i / 8, y: from.y + (to.y - from.y) * i / 8,
+    });
+  } finally {
+    await send('touchEnd');
+    await cdp.detach();
+  }
+}
+
+async function inlineQuotes(page, skin, room) {
+  const src = '9'.repeat(32);
+  const prose = page.locator('[data-mid="' + src + '"] [data-quote-root]');
+  const layer = page.locator('[data-inline-quote]');
+  const quote = layer.getByRole('button', { name: 'Quote', exact: true });
+  const form = page.locator('[data-part=composer]');
+  const arm = async () => {
+    await prose.evaluate(el => el.scrollIntoView({ block: 'center' }));
+    const p = await glyph(prose, 'relay');
+    await page.touchscreen.tap(p.x, p.y);
+    await layer.getByText('Hold and drag to select text').waitFor({ timeout: 1100 });
+    return p;
+  };
+  const before = await arm();
+  await prose.evaluate(el => {
+    window.scrollFinished = false;
+    el.getRootNode().addEventListener('scrollend', () => { window.scrollFinished = true; }, { capture: true, once: true });
+  });
+  await drag(page, before, { x: before.x, y: before.y - 80 }, false);
+  await layer.waitFor({ state: 'hidden', timeout: 1100 });
+  await page.waitForFunction(() => window.scrollFinished, null, { timeout: 1100 });
+  assert((await glyph(prose, 'relay')).y < before.y, 'scroll before hold');
+  await form.locator('textarea').fill('Keep this');
+  const relay = await arm();
+  await drag(page, relay, await glyph(prose, 'after'));
+  await quote.waitFor({ timeout: 1100 });
+  assert(await quote.isDisabled(), 'cannot cross hidden text');
+  await layer.getByRole('button', { name: 'Cancel' }).tap();
+  const start = await arm();
+  await drag(page, start, await glyph(prose, 'ask'));
+  await quote.waitFor({ timeout: 1100 });
+  assert(await quote.isEnabled());
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  const end = await layer.locator('[data-quote-handle=end]').boundingBox();
+  const center = { x: end.x + end.width / 2, y: end.y + end.height / 2 };
+  const then = await glyph(prose, 'then', 'right'), ask = await glyph(prose, 'ask');
+  await drag(page, center, { x: then.x, y: center.y + then.y - ask.y }, false);
+  await quote.waitFor({ timeout: 1100 });
+  await page.screenshot({ path: path.join(process.env.AGENTNET_SCREENSHOTS, skin + '-' + room + '-inline-quote.png') });
+  const time = performance.now();
+  await quote.tap();
+  await form.getByText('relay, then', { exact: true }).waitFor({ timeout: 1100 });
+  const ms = Math.round(performance.now() - time);
+  assert(ms < 1100);
+  assert.equal(await form.locator('textarea').inputValue(), 'Keep this');
+  assert.equal(await page.evaluate(() => fixture.requests.filter(r => r.path === '/api/dm/send').length), 0);
+  await form.locator('[data-part=send]').tap();
+  await page.waitForFunction(() => fixture.requests.some(r => r.path === '/api/dm/send'));
+  const sent = await page.evaluate(() => fixture.requests.find(r => r.path === '/api/dm/send').body);
+  assert.equal(sent.body, '> **relay**, then\n> [](agentnet:quote/v1/' + '8'.repeat(32) + '/19/11)\n\nKeep this');
+  assert.equal(sent.quote, src);
+  assert.equal(sent.reply_to, src);
+  for (const change of ['edit', 'freeze']) {
+    const relay = await arm();
+    await drag(page, await glyph(prose, 'ask'), relay);
+    await quote.waitFor({ timeout: 1100 });
+    await page.evaluate(({ src, change }) => {
+      if (change === 'edit') Object.assign(fixture.thread.messages.find(m => m.id === src), { revision: 2 });
+      else fixture.thread.frozen = 'Verification pending';
+      reloadFixture();
+    }, { src, change });
+    await layer.waitFor({ state: 'hidden', timeout: 1100 });
+  }
+  console.log('inline quote PASS', skin, room, ms);
+}
+
+module.exports = { inlineQuotes, openPicker, touchQuotes, tapWord, button, pickerChecks, longQuotes, deviceQuote };
