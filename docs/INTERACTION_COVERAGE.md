@@ -382,6 +382,7 @@ say **Link** and the editor explains that the mention starts no work.
 | Control or state | Evidence in `TestEditMentionsRendered` |
 | --- | --- |
 | Type @, click or tap @, physical Ctrl+2 or Cmd+2 | Filter, replace a selection, move with arrows, pick with Tab, Enter or tap. IME, AltGr and Shift are left alone. Escape dismisses the list before canceling the edit. |
+| Pointer input with the edit list open | Save and Cancel work on the first click above newer messages and on the first tap at the bottom. Pressing the header keeps text focus. Dragging the desktop scrollbar scrolls the list. Moving focus to the separate composer dismisses the list. |
 | Live roster and scope | A dismissed agent disappears from the open list. An exact topic invitation wins over the whole chat. Other topics, unavailable agents and the guest's own participation stay out. |
 | Cancel, Save, refusal and explicit retry | The bottom @ button stays disabled during edits. The other draft survives. Only the exact edit is posted, with its revision, quote, sticker, old mention and new person, guest and agent links. Pending appears during a held write. A refusal retains the links and note for retry. |
 

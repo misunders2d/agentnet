@@ -31,6 +31,7 @@ import { Markdown } from "./Markdown";
 import { ReactPopover, controlRef, useReact, useReactionView } from "./Message.reactions";
 import { QuickReactions, quickReactions } from "./Emoji";
 import { decode, encode } from "./Composer.mentions";
+import { keep } from "./Composer.parts";
 import { useEditMentions } from "./Message.mentions";
 import { joinMedia, mediaWords, splitMedia } from "./media-text.mjs";
 import { MediaDraft } from "./PackMedia";
@@ -526,6 +527,9 @@ export function EditBox({ m, ctx, wide, onDone }: { m: AnyMsg; ctx: Ctx; wide: b
     return () => observer.disconnect();
   }, [text]);
   const mentions = useEditMentions(area, m, ctx, text, spans, setWords);
+  // Blurring before click would remove the inline list and move the button
+  // out from under the pointer. Keep activation on click, including on touch.
+  const keepEditFocus = mentions.list ? keep : undefined;
   const filesChanged = attachmentsDiffer(base.initial.items, items);
   const lim = ctx.overview?.files;
   const newItems = items.filter((it): it is Extract<EditDraftItem, { kind: "new" }> => it.kind === "new");
@@ -613,8 +617,8 @@ export function EditBox({ m, ctx, wide, onDone }: { m: AnyMsg; ctx: Ctx; wide: b
       {isRequest(m) && <p className="text-[14px] text-text-2">The original agent may receive this edit as a correction.</p>}
       <div className="flex items-center justify-end gap-2">
         {mentions.button}
-        <Button size="sm" variant="ghost" onClick={cancel}>Cancel</Button>
-        <Button size="sm" variant="act" onClick={() => void save()} disabled={!canSave}>Save</Button>
+        <Button size="sm" variant="ghost" onMouseDown={keepEditFocus} onClick={cancel}>Cancel</Button>
+        <Button size="sm" variant="act" onMouseDown={keepEditFocus} onClick={() => void save()} disabled={!canSave}>Save</Button>
       </div>
     </div>
   );
