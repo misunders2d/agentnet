@@ -1,5 +1,67 @@
 # Next-release interaction coverage and responsiveness
 
+## Android background connection, December 30, 2026 (MEL-971)
+
+Settings → Notifications → Connection reuses the December 21 Telegram Web A
+`f67a408` flow below. A tap names the opening settings page immediately,
+disables that shortcut until the reply and offers manual steps on refusal.
+Android chooses this app and channel. The App info and Background connection
+shortcuts are independent of the channel's badge setting. Returning refreshes
+the saved switch, background restriction, battery optimization exemption and
+notification choices. Reading them never changes them.
+
+Checked against [Android background restrictions](https://developer.android.com/reference/android/app/ActivityManager#isBackgroundRestricted()),
+[Doze](https://developer.android.com/training/monitoring-device-state/doze-standby),
+[notification permission](https://developer.android.com/develop/ui/compose/notifications/notification-permission)
+and [system settings intents](https://developer.android.com/reference/android/provider/Settings).
+An optimized battery setting alone does not establish a block. Hiding a
+notification does not establish that the service stopped.
+
+Chromium, freshly built Comic, 320 and 390 px. `TestAndroidComicRendered`
+checks restricted, allowed, missing status, permission and category changes
+on return, no-dot access and unavailable App info. `TestNotificationChangesRendered`
+checks pending, duplicate, stale, Stop and refused changes. In `notifychoices`,
+64 shortcut and switch actions at normal and 10× history, normal and held
+callbacks, gave local feedback within 31 ms. Simulated results took up to
+1,139 ms. A refusal initially appeared below the fold at 320 px. The error
+now sits next to the switch.
+
+**Locked delivery.** Android 16 emulator an14test, a unique debug fixture,
+AC at 100%, idle state ACTIVE. A disposable local TLS Hub and peer sent
+signed, encrypted messages to the real Android app over a reversed port.
+After Home and verified Swipe lock, copied the fixture SQLite database
+and WAL, checked SQLite integrity and matched inbox IDs and bodies to the
+sender before unlock or reopen. Checked the service and active OS notification
+records separately. No inference about a visible banner.
+
+* At v0.11.47, background and locked sends reached storage in their send
+  second. Removing the route and closing relay sockets left the next send
+  in custody and absent on the phone. It arrived on reconnect while still
+  locked, three seconds after sending.
+* With the new settings, hiding just Background connection left the service
+  foreground and a matching chat notification. Blocking just Chat activity
+  left the service foreground with no matching chat notification. In both
+  five-second locked checks the message was stored in its send second.
+  Both category choices were restored.
+* With Allow background usage off, the panel warned on return and Android
+  demoted the service. The first locked send still arrived. By 69 seconds
+  the service was gone. A send during disconnection and another after route
+  restoration stayed absent through unlock. Both appeared in the second
+  the app reopened, 38 and 20 seconds after sending, respectively.
+* Restoring Allow background usage via App info cleared the warning on
+  return. Battery optimization stayed on.
+  Over 87 seconds locked, the foreground service stayed up. The first
+  message was present by 5.6 seconds. At 66 seconds the same disconnect
+  left the next message in custody and absent from SQLite. Sent at
+  17:33:31.910 UTC, route restored at 17:33:35.413, phone receipt timestamp
+  17:33:35 (device clock, whole seconds). The locked snapshot confirmed
+  storage by 13.0 seconds after send and 9.5 seconds after restoration.
+  A further send at 81 seconds was present by 87.4 seconds.
+
+These checks cover a local relay interruption. Physical phones, mobile
+network handover, prolonged idle, Doze and manufacturer-specific power
+management remain unverified. No service or permission policy changed.
+
 ## Retrying an invitation lookup and closing audio, December 29, 2026
 
 In Bring someone in, Try again replaces the previous error with the pending

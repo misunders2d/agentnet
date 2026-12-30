@@ -63,6 +63,7 @@
   };
   window.__agentnetAndroid = Object.freeze({
     connection: () => request('connection:get'),
+    connectionAppSettings: () => request('connection:app-settings'),
     connectionSettings: () => request('connection:settings'),
     setConnection: enabled => request('connection:set', { enabled: !!enabled }),
     requestNotifications: () => request('notifications:request'),

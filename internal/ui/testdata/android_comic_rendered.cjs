@@ -13,13 +13,17 @@ const fs = require('node:fs');
         window.androidAppCalls=[];window.androidOpenSteps=[];window.androidNotificationGranted=true;window.androidNotificationCalls=[];
         window.androidNotificationChannel={importance:3,sound:true,vibration:true};
         window.androidUpdateResult='';window.androidConnectionBadging=true;window.androidConnectionCalls=[];
+        window.androidConnectionStatus={restricted:true,ignoring_optimizations:false,channel_enabled:false,app_notifications:false};
         let updateCalls=0;
         window.AgentNetAndroid = { postMessage(raw) {
           const request=JSON.parse(raw);
           if(request.type==='open:step')window.androidOpenSteps.push(request.step);
           if(request.type.startsWith('connection:')) {
             window.androidConnectionCalls.push(request.type);
-            queueMicrotask(()=>this.onmessage?.({data:JSON.stringify({id:request.id,ok:true,...(request.type==='connection:settings'?{opened:true}:{enabled:true,badging:window.androidConnectionBadging})})}));return;
+            const result=request.type==='connection:settings'?{opened:true}
+              :request.type==='connection:app-settings'?{opened:false}
+              :{enabled:true,badging:window.androidConnectionBadging,...window.androidConnectionStatus};
+            queueMicrotask(()=>this.onmessage?.({data:JSON.stringify({id:request.id,ok:true,...result})}));return;
           }
           if(request.type.startsWith('notifications:')) {
             window.androidNotificationCalls.push(request.type);
@@ -175,9 +179,27 @@ const fs = require('node:fs');
       assert.equal(await page.evaluate(()=>window.androidConnectionCalls.filter(x=>x==='connection:settings').length),1);
       assert.equal(await page.evaluate(()=>window.androidNotificationCalls.filter(x=>x==='notifications:settings').length),0,'background recovery opens its own channel, not Chat activity');
       assert.equal(await page.evaluate(()=>window.androidConnectionCalls.filter(x=>x==='connection:set').length),0,'recovery never toggles the connection');
-      await page.evaluate(()=>{window.androidConnectionBadging=false;window.agentnetNativeVisibility(true);});
+      await page.getByText(/Android restricts background activity/).waitFor();
+      await page.getByText(/Background connection notifications are off/).waitFor();
+      await page.getByText(/App notifications are off/).waitFor();
+      await page.evaluate(()=>{
+        window.androidConnectionBadging=false;
+        window.androidConnectionStatus={restricted:false,ignoring_optimizations:false,channel_enabled:true,app_notifications:true};
+        window.agentnetNativeVisibility(true);
+      });
       await page.getByText(/Android allows the background connection to show a notification dot/).waitFor({state:'hidden'});
-      assert.equal(await page.getByRole('button',{name:'Background notification settings',exact:true}).count(),0,'fresh no-badge channel needs no repair action');
+      assert.equal(await page.getByRole('button',{name:'Background notification settings',exact:true}).count(),1,'even a fresh no-badge channel has a shortcut');
+      await page.getByText(/Android reports no background restriction/).waitFor();
+      await page.getByText(/Battery optimization is on/).waitFor();
+      assert.equal(await page.getByText(/Background connection notifications are off|App notifications are off/).count(),0);
+      await page.getByRole('button',{name:'Open Android app info',exact:true}).click();
+      await page.getByRole('alert').filter({hasText:'Settings → Apps → AgentNet'}).waitFor();
+      assert.equal(await page.evaluate(()=>window.androidConnectionCalls.filter(x=>x==='connection:app-settings').length),1);
+      await page.evaluate(()=>{window.androidConnectionStatus={ignoring_optimizations:true};window.agentnetNativeVisibility(true);});
+      await page.getByText(/Android doesn’t report background restrictions on this device/).waitFor();
+      await page.getByText(/Battery optimization is off/).waitFor();
+      assert.equal(await page.evaluate(()=>window.androidConnectionCalls.filter(x=>x==='connection:set').length),0);
+      await fits('Connection settings');
 
       await page.getByText(/Notifications are blocked in Android settings/).waitFor();
       const notificationToggle=page.getByRole('switch',{name:'Notifications',exact:true});

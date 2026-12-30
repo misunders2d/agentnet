@@ -1,23 +1,48 @@
 package io.github.misunders2d.agentnet
 
+import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
+import android.provider.Settings
+import org.json.JSONObject
 
 internal const val CONNECTION_CHANNEL = "connection"
 
 internal fun connectionNotificationChannel() =
     NotificationChannel(CONNECTION_CHANNEL, "Background connection", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) }
 
-internal fun connectionNotificationSettings(packageName: String) = Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)
-    .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, CONNECTION_CHANNEL)
+internal fun connectionNotificationSettings(packageName: String) = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+    .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+    .putExtra(Settings.EXTRA_CHANNEL_ID, CONNECTION_CHANNEL)
+
+internal fun connectionAppSettings(packageName: String) =
+    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
+
+// Read each OS choice independently. A missing API, OEM failure or unregistered
+// channel must not imply permission, or prevent changing the saved switch.
+internal fun Context.connectionStatus(enabled: Boolean) = JSONObject().put("enabled", enabled).apply {
+    if (Build.VERSION.SDK_INT >= 28) {
+        put("restricted", runCatching { getSystemService(ActivityManager::class.java).isBackgroundRestricted }.getOrNull())
+    }
+    put("ignoring_optimizations", runCatching {
+        getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+    }.getOrNull())
+    val manager = getSystemService(NotificationManager::class.java)
+    put("app_notifications", runCatching { manager.areNotificationsEnabled() }.getOrNull())
+    val channel = runCatching { manager.getNotificationChannel(CONNECTION_CHANNEL) }.getOrNull()
+    put("badging", channel?.canShowBadge() == true)
+    if (channel != null) put("channel_enabled", channel.importance != NotificationManager.IMPORTANCE_NONE)
+}
 
 /** User-started messaging continuity; never a polling worker or boot-started service. */
 class ConnectionService : Service() {

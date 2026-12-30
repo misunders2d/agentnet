@@ -1,6 +1,6 @@
 // Desktop app controls and an injected Android notification bridge.
 // Neither callback talks to an installer, a command, or the operating system.
-const notifyCalls={check:0,update:0,replace:0,connection:0,alerts:0,background:0};
+const notifyCalls={check:0,update:0,replace:0,connection:0,alerts:0,battery:0,background:0};
 const notifyAttempt=async(name)=>{
  const attempt=++notifyCalls[name];
  await pause(writeDelay||110);
@@ -12,13 +12,14 @@ host.android={
  visible:()=>true,
  notificationStatus:async()=>({granted:true,app_granted:true}),
  notificationSettings:async()=>{await notifyAttempt('alerts');return{opened:true};},
+ connectionAppSettings:async()=>{await notifyAttempt('battery');return{opened:true};},
  connectionSettings:async()=>{await notifyAttempt('background');return{opened:true};},
- connection:async()=>({enabled:notifyConnected,badging:true}),
+ connection:async()=>({enabled:notifyConnected,badging:false}),
  setConnection:async enabled=>{
   assert(enabled===true,'exact background connection choice');
   await notifyAttempt('connection');
   notifyConnected=enabled;
-  return{enabled,badging:true};
+  return{enabled,badging:false};
  },
 };
 if(host.platform==='daemon'){
@@ -41,6 +42,7 @@ if(host.platform==='daemon'){
 await settings('Notifications');
 for(const [kind,name,reason] of [
  ['alerts','Android notification settings','Chat activity channel'],
+ ['battery','Open Android app info','Settings → Apps → AgentNet'],
  ['background','Background notification settings','Background connection notification category'],
 ]){
  for(const [attempt,id] of [[1,'refused'],[2,'retry']]){

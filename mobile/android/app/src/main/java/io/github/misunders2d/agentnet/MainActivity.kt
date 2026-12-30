@@ -438,16 +438,20 @@ class MainActivity : Activity() {
                     reply()
                 }
                 "open:step" -> { host.openStep(request.getString("step")); reply() }
-                "connection:get" -> {
-                    // Upgraded installs retain their registered channel's choices.
-                    // A newly constructed channel does not report those choices.
-                    val channel = getSystemService(android.app.NotificationManager::class.java).getNotificationChannel(CONNECTION_CHANNEL)
-                    reply(JSONObject().put("enabled", host.keepConnected()).put("badging", channel?.canShowBadge() == true))
-                }
-                "connection:settings" -> {
+                "connection:get" -> reply(connectionStatus(host.keepConnected()))
+                "connection:settings", "connection:app-settings" -> {
                     require(resumed && request.keys().asSequence().all { it == "id" || it == "type" })
-                    startActivity(connectionNotificationSettings(packageName))
-                    reply(JSONObject().put("opened", true))
+                    val opened = runCatching {
+                        if (type == "connection:app-settings") startActivity(connectionAppSettings(packageName))
+                        else {
+                            // A first visit can precede service start. Never replace a saved OS choice.
+                            val manager = getSystemService(android.app.NotificationManager::class.java)
+                            if (manager.getNotificationChannel(CONNECTION_CHANNEL) == null)
+                                manager.createNotificationChannel(connectionNotificationChannel())
+                            startActivity(connectionNotificationSettings(packageName))
+                        }
+                    }.isSuccess
+                    reply(JSONObject().put("opened", opened))
                 }
                 "connection:set" -> {
                     require(request.get("enabled") is Boolean)

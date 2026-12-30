@@ -87,6 +87,15 @@ export interface AppUpdateCheck {
   state: "available" | "current" | "ahead";
 }
 
+export interface AndroidConnectionStatus {
+  enabled: boolean;
+  badging?: boolean;
+  restricted?: boolean;
+  ignoring_optimizations?: boolean;
+  channel_enabled?: boolean;
+  app_notifications?: boolean;
+}
+
 export interface AndroidNotificationStatus {
   granted: boolean;
   app_granted?: boolean;
@@ -123,7 +132,8 @@ export interface Host {
   platform: "daemon" | "browser" | "android";
   /** Android OS actions only, scoped to the trusted local main frame. */
   android?: {
-    connection(): Promise<{ enabled: boolean; badging?: boolean }>;
+    connection(): Promise<AndroidConnectionStatus>;
+    connectionAppSettings?(): Promise<{ opened: boolean }>;
     connectionSettings?(): Promise<{ opened: boolean }>;
     setConnection(enabled: boolean): Promise<{ enabled: boolean }>;
     requestNotifications(): Promise<AndroidNotificationStatus>;

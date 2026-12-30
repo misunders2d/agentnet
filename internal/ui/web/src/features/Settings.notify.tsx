@@ -3,7 +3,7 @@
 // muted from its own menu; chats notify by default once alerts are on.
 import { useEffect, useRef, useState } from "react";
 import type { T } from "../api";
-import type { AndroidNotificationStatus } from "../host";
+import type { AndroidConnectionStatus, AndroidNotificationStatus } from "../host";
 import { useApp } from "../context";
 import { useStore } from "../store";
 import { Card, GroupLabel, Hint, PageHead, Skeleton, Toggle } from "./Settings.parts";
@@ -239,8 +239,8 @@ export function NotificationPreviewControl({ n, busy, onChange }: {
 function AndroidConnection() {
   const store = useApp(), android = store.host.android;
   const notificationsEnabled = useStore(store, s => s.overview?.notify?.enabled);
-  const [enabled, setEnabled] = useState<boolean | null>(null);
-  const [badging, setBadging] = useState(false);
+  const [status, setStatus] = useState<AndroidConnectionStatus | null>(null);
+  const [readFailed, setReadFailed] = useState(false);
   const [pending, setPending] = useState<boolean | null>(null), [error, setError] = useState("");
   const write = useRef<object | null>(null), read = useRef(0);
   const refreshCurrent = useRef<(() => void) | null>(null);
@@ -251,24 +251,27 @@ function AndroidConnection() {
       if (write.current) return;
       const ticket = ++read.current;
       void android.connection().then(v => {
-        if (alive && ticket === read.current) { setEnabled(v.enabled); setBadging(!!v.badging); }
-      }, () => { if (alive && ticket === read.current) setError("Could not read Android connection settings."); });
+        if (alive && ticket === read.current) { setStatus(v); setReadFailed(false); }
+      }, () => { if (alive && ticket === read.current) setReadFailed(true); });
     };
     refreshCurrent.current = refresh;
     refresh();
-    const off = android.onVisibility(refresh);
+    const off = android.onVisibility(visible => { if (visible !== false) refresh(); });
     return () => { alive = false; read.current++; write.current = null; refreshCurrent.current = null; off(); };
   }, [android]);
   useEffect(() => { refreshCurrent.current?.(); }, [notificationsEnabled]);
   if (!android) return null;
   const turn = async (on: boolean) => {
-    if (write.current || enabled === null) return;
+    if (write.current || !status) return;
     const work = {};
     write.current = work; read.current++;
     setPending(on); setError("");
     try {
       const result = await android.setConnection(on);
-      if (write.current === work) setEnabled(result.enabled);
+      if (write.current === work) {
+        setStatus({ ...status, enabled: result.enabled });
+        if (on && !result.enabled) setError("Connection stayed off. Allow AgentNet notifications and Chat activity in Android settings, then try again.");
+      }
     } catch (e) {
       if (write.current === work) setError(e instanceof Error ? e.message : "Could not change the background connection.");
     } finally {
@@ -278,14 +281,35 @@ function AndroidConnection() {
   return <section className="mt-6"><GroupLabel>Connection</GroupLabel><Card className="p-4">
     <div className="flex items-center gap-3"><div className="min-w-0 flex-1">
       <p className="font-semibold">Stay connected in the background</p>
-      <Hint>Keep receiving while you use other apps. Android requires a connection notification with a Stop button. It does not mean unread messages.</Hint>
-    </div><Toggle label="Background connection" checked={pending ?? !!enabled} disabled={pending !== null || enabled === null} onChange={turn} /></div>
+      <Hint>Receive messages with the screen locked or while using other apps. After a force stop, reopen AgentNet to resume.</Hint>
+    </div><Toggle label="Background connection" checked={pending ?? !!status?.enabled} disabled={pending !== null || !status} onChange={turn} /></div>
     {pending !== null && <p role="status" className="mt-2 text-sm text-muted">Changing background connection…</p>}
-    {badging && <div className="mt-3">
-      <Hint>Android allows the background connection to show a notification dot. Change this category’s dot or visibility in Android settings; keep Chat activity enabled for message alerts.</Hint>
-      {android.connectionSettings && <AndroidSettingsButton label="Background notification settings" open={android.connectionSettings}
-        failure="Open AgentNet’s Background connection notification category in Android settings." />}
-    </div>}
     {error && <p role="alert" className="mt-2 text-danger">{error}</p>}
+    {readFailed && <p role="alert" className="mt-2 text-danger">Could not read current Android settings.</p>}
+    <div className="mt-3 border-t border-hairline pt-3">
+      {!readFailed && status && <div role="status">
+        <p className={status.restricted ? "font-semibold text-danger" : "font-semibold"}>
+          {status.restricted ? "Android restricts background activity. Messages may wait until you reopen AgentNet."
+            : status.restricted === false ? "Android reports no background restriction." : "Android doesn’t report background restrictions on this device."}
+        </p>
+        {status.ignoring_optimizations !== undefined && <Hint>{status.ignoring_optimizations
+          ? "Battery optimization is off for AgentNet."
+          : "Battery optimization is on. Android may delay messages while idle."}</Hint>}
+      </div>}
+      <Hint>In App info, open App battery usage and turn on Allow background usage. If messages still arrive late, try Unrestricted. Names vary by phone.</Hint>
+      {android.connectionAppSettings && <AndroidSettingsButton label="Open Android app info" open={android.connectionAppSettings}
+        failure="Open Android Settings → Apps → AgentNet → App battery usage." />}
+    </div>
+    <div className="mt-3 border-t border-hairline pt-3">
+      {!readFailed && status && <p role="status" className="font-semibold">
+        {status.app_notifications === false && "App notifications are off. "}
+        {status.channel_enabled === false && "Background connection notifications are off."}
+        {status.app_notifications && status.channel_enabled && "Background connection notifications are on."}
+      </p>}
+      <Hint>Background connection shows a Stop button. Hiding it doesn’t turn off sync. Chat activity controls message alerts.</Hint>
+      {!readFailed && status?.badging && <Hint>Android allows the background connection to show a notification dot. You can change it in this category.</Hint>}
+      {android.connectionSettings && <AndroidSettingsButton label="Background notification settings" open={android.connectionSettings}
+        failure="Open Android Settings → Apps → AgentNet → Notifications and select the Background connection notification category." />}
+    </div>
   </Card></section>;
 }
