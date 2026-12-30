@@ -40,12 +40,19 @@ async function hold(page, prose, move = false) {
   const send = (type, p) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: p ? [p] : [] });
   await send('touchStart', point);
   try {
+    // A swipe can keep scrolling after touchEnd. Do not aim the next hold
+    // at a moving message. Listen after touchStart so setup scrolls don't count.
+    if (move) await prose.evaluate(el => {
+      window.scrollFinished = false;
+      el.getRootNode().addEventListener('scrollend', () => { window.scrollFinished = true; }, { capture: true, once: true });
+    });
     if (move) for (let i = 1; i <= 6; i++) await send('touchMove', { ...point, y: point.y - 20 * i });
     if (!move) await page.waitForTimeout(350);
   } finally {
     await send('touchEnd');
     await cdp.detach();
   }
+  if (move) await page.waitForFunction(() => window.scrollFinished, null, { timeout: 1100 });
 }
 
 async function openPicker(page, id) {
@@ -77,7 +84,9 @@ async function touchQuotes(page, skin, room) {
   assert(await prose.evaluate(el => el.getBoundingClientRect().top) < before, 'the chat scrolled');
   await field.fill('Keep my draft');
   await openPicker(page, src);
-  assert.equal((await picker(page).innerText()).match(/secret word/g).length, 1, 'only public words appear');
+  const visible = await picker(page).innerText();
+  assert(visible.includes('The secret word is plain here.'), 'picker opened the intended message');
+  assert.equal(visible.match(/secret word/g).length, 1, 'only public words appear');
   await tapWord(page, 'Check');
   await tapWord(page, 'after');
   assert(await button(page, 'Quote').isDisabled(), 'never cross a spoiler');
