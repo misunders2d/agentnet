@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
-import {stripTypeScriptTypes} from 'node:module';
-import {runInNewContext} from 'node:vm';
+import {registerHooks} from 'node:module';
 import model from './comic_model.mjs';
-const source=stripTypeScriptTypes((await readFile(new URL('../web/src/features/Approvals.words.ts',import.meta.url),'utf8')).replace(/^import .*;\n/gm,'').replace(/^export \{.*\} from .*;\n/gm,'')).replace(/^export /gm,'');
-const words=runInNewContext(source+"\n({myAgent,myAgentSeed,phaseOf,remoteNeedsHumanDetail:typeof remoteNeedsHumanDetail==='function'?remoteNeedsHumanDetail:null})",{...model});
+// Load the actual approval and message modules, including their shared helpers.
+const features=new URL('../web/src/features/',import.meta.url);
+registerHooks({resolve(specifier,context,next){
+ if(context.parentURL?.startsWith(features.href) && (specifier==='../model'||specifier==='./Message.model'))
+  return next(new URL(specifier+'.ts',context.parentURL).href,context);
+ return next(specifier,context);
+}});
+const words=await import(new URL('Approvals.words.ts',features));
 const host='owner/bezos',local='owner/zenbook',id='request',key='verified-key',attempt=2;
 const m={id,from:'owner/linux-laptop',to:host,dir:'out',kind:'question',body:'Who is Bernard?',author:{},history:true,exec:{host,state:'needs_human',attempt,detail:'needs_human'},continuation:{host,id,key,attempt}};
 const person={person:'own',address:local,devices:[{address:local},{address:host},{address:m.from}]};
@@ -28,6 +32,12 @@ assert.equal(words.remoteNeedsHumanDetail(m,overview([notice([item]),notice([{..
 assert.equal(words.remoteNeedsHumanDetail({...m,exec:{...m.exec,state:'answered'}},overview([notice([item])])),'','terminal card never retains old blocker');
 assert.equal(words.remoteNeedsHumanDetail({...m,continuation:undefined},overview([notice([item])])),'','no inferred continuation authority');
 assert.deepEqual(m.continuation,{host,id,key,attempt},'presentation preserves exact reply/resolve binding');
+const waiting={kind:'question',dir:'in',pid:'invitation',state:'awaiting',exec:{state:'awaiting'}};
+assert.equal(words.phaseOf({...waiting,actions:['accept']}),'decide');
+assert.equal(words.waitsElsewhere(waiting),true);
+const dismissed={...waiting,state:'not_run',job_detail:'not run: the agent left the chat'};
+assert.equal(words.phaseOf(dismissed),null,'a dismissal supersedes the old approval card');
+assert.equal(words.waitsElsewhere(dismissed),false);
 for (const state of ['done','answered','resolved','declined','proposal','unavailable'])
  assert.equal(words.phaseOf({...m,exec:{...m.exec,state},actions:['continue']}),null,'a confirmed terminal outcome cannot display an old continuation as a new human decision');
 assert.equal(words.phaseOf({...m,actions:['continue']}),null,'a needs_human result is the agent\u2019s chat message, never a card');

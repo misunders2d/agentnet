@@ -78,7 +78,17 @@ const touch=async(page)=>{const cdp=await page.context().newCDPSession(page);awa
   const field=()=>form==='default'?page.getByRole('radio',{name:/Claude/}):form==='decline'?page.locator('#decline-reason'):form==='answer'?page.locator('#agent-answer'):form==='report'?page.locator('#operator-text'):page.getByRole('textbox',{name:{edit:'New text',schedule:'Scheduled message text',assign:'What should it do?',primitive:'Primitive text'}[form],exact:true});
   const original={edit:'Original @Alice',answer:'',decline:'',report:'',schedule:'Original scheduled body',assign:'Handle the request in this message.',primitive:'Original primitive'}[form];
   const draft='Typed retained '+form+(form==='edit'?' @Alice':'');
-  const write=async(text=draft)=>{if(form==='default'){await field().check();await page.getByRole('button',{name:'Change folder: Works in',exact:true}).click();await page.getByRole('button',{name:'Use “selected”',exact:true}).click();}else await field().fill(text);};
+  const write=async(text=draft)=>{
+   if(form==='default'){await field().check();await page.getByRole('button',{name:'Change folder: Works in',exact:true}).click();await page.getByRole('button',{name:'Use “selected”',exact:true}).click();}
+   else if(form==='edit' && text===draft){
+    // Change only the prefix. Replacing the entire field also replaces the
+    // mention with plain text, even if the new label looks identical.
+    assert.equal(await field().inputValue(),original);
+    await field().focus();
+    await field().evaluate(el=>el.setSelectionRange(0,'Original'.length));
+    await page.keyboard.insertText(text.slice(0,-' @Alice'.length));
+   }else await field().fill(text);
+  };
   const verify=async(expected=draft)=>{if(form==='default'){assert(await field().isChecked(),'default choice retained');assert.match(await page.getByRole('group',{name:'Works in',exact:true}).innerText(),/\/invented\/selected/);}else assert.equal(await field().inputValue(),expected);};
   const verifyOriginal=async()=>{if(form==='default'){assert(await page.getByRole('radio',{name:/Codex/}).isChecked());assert.match(await page.getByRole('group',{name:'Works in',exact:true}).innerText(),/\/invented\/original/);}else assert.equal(await field().inputValue(),original);};
   const cancel=async()=>{if(['answer','assign'].includes(form))await page.getByRole('button',{name:'Close',exact:true}).click();else await page.getByRole('button',{name:form==='schedule'?'Keep saved schedule':form==='primitive'?'Discard':'Cancel',exact:true}).click();};

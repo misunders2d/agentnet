@@ -83,8 +83,10 @@ func TestAcceptRefusesEndedParticipation(t *testing.T) {
 	if err := w.bob.Accept(id); !errors.Is(err, ErrNothingRuns) || !strings.Contains(err.Error(), "participation is dismissed") {
 		t.Fatalf("accept of an ended participation's request: %v", err)
 	}
-	if s, _ := w.bob.store.jobState(id); s != stateAwaiting || stub.runs() != 0 {
-		t.Fatalf("refused accept: state %s, runs %d", s, stub.runs())
+	// Dismissal now closes an unstarted approval immediately (MEL-964).
+	// A stale Accept must preserve that outcome and never queue work.
+	if inboxCount(t, w.bob, `id=? AND state=? AND attempts=0 AND detail=?`, id, stateNotRun, dismissedApprovalDetail) != 1 || stub.runs() != 0 {
+		t.Fatalf("refused accept: state %s, runs %d", jobState(t, w.bob, id), stub.runs())
 	}
 }
 
