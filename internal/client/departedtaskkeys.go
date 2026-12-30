@@ -14,6 +14,22 @@ import (
 func (m *dmMembers) loadDepartedTaskKeys(q dbq, events []protocol.ParticipationEvent) error {
 	m.departedTaskKeys = map[string]map[string]bool{}
 	steps := map[string]*protocol.PersonRoster{}
+	// A history witness carries its own admissions and withdrawals. Resolve
+	// recovery only for retired-key evidence, never for a host, sender or
+	// recipient check against that witness.
+	admissions := m.continuityAdmissions
+	if m.group != nil && m.historyEvents != nil && admissions == nil {
+		aliases, err := logicalPersons(q)
+		if err != nil {
+			return err
+		}
+		if len(aliases) != 0 {
+			admissions = map[string]protocol.GroupAdmission{}
+			for _, member := range selectGroupMembers(*m.group, aliases, map[string]bool{}, map[string]bool{}) {
+				admissions[aliases[member.Person]] = member.Admission
+			}
+		}
+	}
 	for _, ev := range events {
 		if ev.Type != protocol.EventInvite {
 			continue
@@ -41,19 +57,33 @@ func (m *dmMembers) loadDepartedTaskKeys(q dbq, events []protocol.ParticipationE
 			if step == nil {
 				continue
 			}
-			matches := func(person string) bool {
-				if m.group == nil {
-					return true
-				}
-				member, ok := m.group.State.Member(person)
-				return ok && ev.Group != nil && i < len(ev.Group.TaskAdmissions) && ev.Group.TaskAdmissions[i] == member.Admission.Hash()
+			// Only the original owner of this exact signed admission and
+			// its verified successor can supply a retired non-author key.
+			if m.group != nil && (ev.Group == nil || i >= len(ev.Group.TaskAdmissions)) {
+				continue
 			}
 			_, listed := step.Device(fp)
 			if listed {
-				listed = matches(ev.Author.Person)
+				listed = m.group == nil || ev.Author.GroupAdmission == ev.Group.TaskAdmissions[i]
 			} else {
 				for person := range m.persons {
-					if person != ev.Author.Person && matches(person) && chainKeyIn(q, person, fp) {
+					if person == ev.Author.Person {
+						continue
+					}
+					original := person
+					if m.group != nil {
+						admission, ok := admissions[person]
+						if admissions == nil {
+							var member protocol.GroupMember
+							member, ok = m.group.State.Member(person)
+							admission = member.Admission
+						}
+						if !ok || admission.Hash() != ev.Group.TaskAdmissions[i] {
+							continue
+						}
+						original = admission.Person
+					}
+					if chainKeyIn(q, person, fp) || original != person && chainKeyIn(q, original, fp) {
 						listed = true
 						break
 					}

@@ -7024,7 +7024,7 @@ export class Engine {
       const {here,out,event,fp,targetPerson,named,view,attachments}=basis(m),ev=m.sub==="event"?this.eventFields(m.body,members,humanHosts):null;
       view.can=view.deleted||event||m.excerpt_pid||frozen||role!=="member"?[]:["react",...(targetPerson===this.me.person?["edit","delete"]:[])];
       const exec=m.target&&["question","task"].includes(m.kind)?this.execOn(named.filter(x=>x.sub===wire.SubStatus&&x.from===m.target.address),m.target.address,answered.has((m.pid||"")+"/lid/"+m.lid)||answered.has((m.pid||"")+"/id/"+m.id)):null;
-      if (out) settleAgentApproval(m, exec, parts.get(m.pid));
+      settleAgentApproval(m, exec, parts.get(m.pid));
       return {id:m.id,lid:m.lid,dir:out?"out":"in",from:here?this.address:m.from,kind:m.kind,status:m.status||"",actions:m.status===wire.StatusProposal?await this.proposalActions(m):[],proposal:m.kind==="task"?await this.proposalProvenance(m,read):undefined,body:event?"":m.body,event,...(ev&&ev.type?{event_type:ev.type,event_by:ev.by}:{}),pid:m.pid||"",...(m.human?.author_pid?{agent_author_pid:m.human.author_pid}:{}),...(m.target?{target:m.target,to:m.target.address}:{}),...(m.agent_id?{agent_id:m.agent_id}:{}),...(m.excerpt_pid?{excerpt_pid:m.excerpt_pid}:{}),reply_to:shownReply(m.reply_to),quote:shownReply(m.quote),sent_at:sentAt(m),delivery:m.delivery||"",at:iso(m.at),send_group:m.send_group_conflict?"":m.send_group||"",send_group_author:here?this.fp:m.fp||m.claimed_key||"",origin:m.origin||"",verified_agent:verifiedAgent(m,parts.get(m.human&&wire.agentAuthor(m.human)?m.human.author_pid:m.pid),here?this.address:m.from,fp),job_detail:this.needsYouText(m,privateReports),state:m.state||"",...this.cancellationView(m),state_text:event?"":here?this.outStateText(m,m.state==="not_delivered"&&m.lagging?words(m.lagging):"the group"):"",detail:m.detail||"",...this.attentionFields(m,read,out),replica:!!m.replica,synced_from:m.history?m.synced_from:"",claimed_key:m.claimed_key||"",via:m.own&&!m.history?m.from:"",copies:here?this.shownCopies(m.copies,read.persons):undefined,group_ref:groupRefs&&!frozen&&role==="member"&&m.kind==="message"&&!m.sub&&!m.pid&&!m.excerpt_pid?{lid:m.lid,author:m.claimed_key||m.fp||this.fp,hash:await wire.groupHistoryContentHash(conv,m)}:undefined,...view,...(exec?{exec,stop:await this.stopOf(m,fp,exec),...(this.continuationOf(m,fp,exec)?{continuation:await this.handledOf(this.continuationOf(m,fp,exec)),actions:["continue"]}:{})}:{}),attachments:attachments.length?await this.formatAttachments(attachments,here,true):[] };
     }))};
   }
@@ -13247,7 +13247,7 @@ export class Engine {
     const execView = async (m, here) => {
       if (!m.target || (m.kind !== "question" && m.kind !== "task")) return {};
       const e = this.execOn(this.controlsNaming(read, familyIDs, here ? this.fp : m.fp, m.lid).filter((x) => x.sub === wire.SubStatus && x.from === m.target.address), m.target.address, answered.has(m.id));
-      if (here || m.own) settleAgentApproval(m, e, parts.get(m.pid));
+      settleAgentApproval(m, e, parts.get(m.pid));
       const continuation=await this.handledOf(this.continuationOf(m,here?this.fp:m.fp,e));
       return e ? { exec: e, stop:await this.stopOf(m,here?this.fp:m.fp,e), ...(continuation?{continuation,actions:["continue"]}:{}) } : {};
     };
@@ -14681,12 +14681,13 @@ export class Engine {
     for (const member of group ? await this.logicalGroupMembers(packet,aliases) : root.members) {
       let p = group ? await this.groupRead(checks, member.person === this.me?.person ? "kv" : "persons", member.person === this.me?.person ? "person" : member.person) : member.person === this.me?.person ? this.me : await this.store.get("persons", member.person);
       if (p && p.state !== "conflict" && p.hashes?.includes(group ? member.roster : wire.rootMember(root, p.person))) {
+        const original = p;
         if(group){const id=aliases.get(p.person)||p.person;if(id!==p.person)p=await this.groupRead(checks,id===this.me?.person?"kv":"persons",id===this.me?.person?"person":id);}
         if(!p||!["pinned","self"].includes(p.state))continue;
         out.set(p.person,p);
         if (group) {
           const epoch = await wire.groupAdmissionHash(member.admission);
-          admissions.set(epoch, member.person);
+          admissions.set(epoch, {current:p, original});
           for (const d of p.devices) out.epochs.set(d.fingerprint, epoch);
         }
       }
@@ -14710,11 +14711,11 @@ export class Engine {
         if (!step) continue;
         for (const [i,fp] of e.task_keys.entries()) {
           if (out.epochs.has(fp)) continue;
-          const owner = out.get(admissions.get(e.group?.task_admissions?.[i]));
+          const owner = admissions.get(e.group?.task_admissions?.[i]);
           if (!owner) continue;
-          const listed = owner.person === e.author.person
+          const listed = owner.current.person === e.author.person
             ? step.devices.some(d => d.endsWith("|" + fp))
-            : owner.known?.some(d => d.fingerprint === fp);
+            : [owner.current, owner.original].some(p => p.known?.some(d => d.fingerprint === fp));
           if (listed) out.retiredTaskKeys.add(hash + "/" + fp);
         }
       }

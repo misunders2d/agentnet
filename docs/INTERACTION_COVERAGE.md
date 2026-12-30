@@ -691,11 +691,17 @@ AgentNet also checks signed membership and the exact agent invitation.
   consent is recorded, the remaining grant, and inert history. A former
   device needs its pinned person and exact signed group admission. An
   unknown device or mismatched admission still holds the invitation.
+  `TestGroupRetiredTaskKeyAfterRecovery` and the browser history check
+  exercise a group admission under a former person ID. Keys from that
+  person and the verified successor can explain the old invitation.
+  Neither retired key can exercise a grant.
 - `TestDismissedAgentAwaitingQuestion` and `TestDismissedApprovalRecovery`
   check the host job, review, alerts, topic pending IDs and recovery. The
   DM host reports the exact reason. A dismissed group host cannot publish
-  another status, so the asker settles the old approval from the signed
-  dismissal. Accepted, started and terminal outcomes remain unchanged.
+  another status, so the asker, linked device and other group members
+  settle the old approval from the signed dismissal. The host can also
+  show the result of a local job before publishing a status. Accepted,
+  started and terminal outcomes remain unchanged.
   `TestTopicGuestInvitesOwnAgent` and `TestBrowserGuestOwnAgent` exercise
   signed human parent ends. An outside DM host cannot send a status.
 - `TestBrowserRoomMembershipHistorical` checks Main and named topics for
@@ -703,8 +709,10 @@ AgentNet also checks signed membership and the exact agent invitation.
   `TestBrowserRequestCompletionExactReply` checks later signed statuses.
   `TestDismissedApprovalRendered` runs the dismissal cases in
   `group_guest_controls_rendered.cjs`. It verifies “Not run: the agent left the
-  chat” on live and stale host rows at 1280 and 390 CSS pixels in headless
-  Chromium, using temporary builds and synthetic data. No device run.
+  chat” once on live and stale host rows, the incoming host job and an
+  observer’s copy. A failed job keeps its failure label. Comic and Office
+  run at 1280 and 390 CSS pixels in headless Chromium with synthetic data.
+  No device run.
 
 ## Late turns, ended helpers and chat order, December 21, 2026
 

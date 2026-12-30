@@ -429,12 +429,6 @@ func logicalGroupMembers(q dbq, p GroupContext) ([]protocol.GroupMember, error) 
 	if e != nil {
 		return nil, e
 	}
-	logical := func(person string) string {
-		if id := aliases[person]; id != "" {
-			return id
-		}
-		return person
-	}
 	withdrawn := map[string]bool{}
 	withdrawnPeople := map[string]bool{}
 	rows, e := q.Query(`SELECT person,admission FROM group_withdrawals WHERE conv=?`, p.State.Conv)
@@ -455,6 +449,18 @@ func logicalGroupMembers(q dbq, p GroupContext) ([]protocol.GroupMember, error) 
 	if e != nil {
 		return nil, e
 	}
+	return selectGroupMembers(p, aliases, withdrawn, withdrawnPeople), nil
+}
+
+// A historical witness uses only withdrawals in the signed packet. Live
+// membership also includes withdrawals retained in the local store.
+func selectGroupMembers(p GroupContext, aliases map[string]string, withdrawn, withdrawnPeople map[string]bool) []protocol.GroupMember {
+	logical := func(person string) string {
+		if id := aliases[person]; id != "" {
+			return id
+		}
+		return person
+	}
 	for _, w := range p.Withdrawals {
 		if w.Conv == p.State.Conv && w.Realm == p.State.Realm {
 			withdrawn[w.Person+"/"+w.Admission] = true
@@ -468,7 +474,7 @@ func logicalGroupMembers(q dbq, p GroupContext) ([]protocol.GroupMember, error) 
 				out = append(out, m)
 			}
 		}
-		return out, nil
+		return out
 	}
 	blockedThrough := map[string]int64{}
 	block := func(person string, seq int64) {
@@ -510,7 +516,7 @@ func logicalGroupMembers(q dbq, p GroupContext) ([]protocol.GroupMember, error) 
 	for _, id := range keys {
 		out = append(out, chosen[id])
 	}
-	return out, nil
+	return out
 }
 
 func (a *Agent) refreshContinuityPerson(ctx context.Context, p personRow) error {

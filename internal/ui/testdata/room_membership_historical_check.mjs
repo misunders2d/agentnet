@@ -478,5 +478,57 @@ console.log('PASS C: all 8 negative browser membership proof cases fail closed')
  await install([invite,accepted,end]);
  assert.deepEqual(await pending(true),before);
  assert.deepEqual(await pending(),[[],[]]);
+ // Incoming group copies have no local job. Only the exact unstarted
+ // approval settles, including on a linked viewer of another person's turn.
+ const observed=[];
+ for(const [state,attempt] of [['awaiting',0],['awaiting',1],['running',1],['failed',1],['answered',1]]){
+  const id=wire.newID(),lid=wire.newID();
+  const row={...requests[0],id,lid,from:bob.address,fp:bob.fp,replica:true,state:''};
+  const status={...statuses[0],id:wire.newID(),lid:wire.newID(),ref:{id:lid,fingerprint:bob.fp},body:JSON.stringify({state,attempt,n:1,at:ts})};
+  await e.store.write([row,status].map(v=>({s:'inbox',k:v.id,v})));
+  observed.push([id,attempt?state:'not_run']);
+ }
+ const thread=await e.groupThread(conv);
+ for(const [id,expected] of observed){
+  const row=thread.messages.find(r=>r.id===id);
+  assert.equal(row?.dir,'in');
+  assert.equal(row.exec?.state,expected);
+  if(expected==='not_run')assert.equal(row.exec.detail,'not run: the agent left the chat');
+ }
  console.log('PASS E: retired task device, exact signed admissions, Main and topic approvals');
+}
+
+// Recovery preserves Bob's original signed slot. Either chain can prove
+// retired devices, but neither an email match alone nor a different epoch can.
+{
+ const e=aliceBrowser, chat=await e.groupRecord(conv), old=await e.store.get('persons',bob.me.person);
+ const fresh=await newPerson('bob/recovered'), phone=await linkSibling(fresh,'bob/phone');
+ await removeAndRevoke(fresh,phone);
+ const email='bob@example.com';
+ await e.store.write([
+  {s:'persons',k:old.person,v:{...old,email}},
+  {s:'persons',k:fresh.me.person,v:{...fresh.me,email,state:'pinned'}},
+  {s:'kv',k:'revoked-device/'+bob.address,v:{address:bob.address,fingerprint:bob.fp}},
+ ]);
+ const author={person:e.me.person,roster:e.me.hash,address:e.address,fingerprint:e.fp,group_admission:aliceAdmHash};
+ const check=async (fp,epoch,valid)=>{
+  const pid=wire.newID();
+  const invite=await wire.signEvent(e.keys,{...memberInvite,pid,author,host:{person:e.me.person,address:e.address,fingerprint:e.fp},
+   task_keys:[e.fp,fp],group:{...memberInvite.group,host_admission:aliceAdmHash,task_admissions:[aliceAdmHash,epoch]}});
+  const events=[{e:invite,hash:await wire.eventHash(invite)}],m=await e.dmMembers(chat,events);
+  const p=e.resolveAgent(pid,events,m);
+  assert.equal(p.state==='invited',valid);
+  if(valid){
+   assert.deepEqual(p.taskKeys,[e.fp]);
+   assert(!m.epochs.has(fp));
+   await e.groupHistoryWitness(chat,{pid,group_history:{...basePacket,memberships:[invite]}});
+  }
+ };
+ await check(phone.fp,bobAdmHash,false);
+ await e.store.write([{s:'kv',k:'continuity-head/'+old.person,v:{person:old.person,hash:old.hash}}]);
+ assert.equal((await e.logicalPersons()).get(old.person),fresh.me.person);
+ await check(bob.fp,bobAdmHash,true);
+ await check(phone.fp,bobAdmHash,true);
+ await check(phone.fp,aliceAdmHash,false);
+ console.log('PASS F: retired task keys after verified recovery');
 }

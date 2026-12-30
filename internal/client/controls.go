@@ -1413,6 +1413,10 @@ func (a *Agent) decorateConvIn(conv string, msgs []ConvMessage, scoped bool) err
 					return err
 				}
 				msg.Exec = &e
+			} else if msg.PID != "" && !msg.Replica && msg.Target.Address == self && msg.Target.Fingerprint == selfFP &&
+				msg.Job == stateNotRun && msg.JobAttempt == 0 && msg.JobDetail == dismissedApprovalDetail {
+				// The host may never have published an approval status.
+				msg.Exec = &ExecView{State: msg.Job, Host: self, Detail: msg.JobDetail}
 			}
 		}
 		fp := msg.Key

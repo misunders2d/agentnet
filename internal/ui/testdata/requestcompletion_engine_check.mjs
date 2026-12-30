@@ -118,13 +118,23 @@ if(process.env.AGENTNET_COMPLETION_PROJECTION){
 }
 // MEL-964: the signed approval status stays stored after the exact
 // participation ends. Neither the bubble nor the topic remains pending.
-const sendStatus = async fields => receive(await wire.seal({v:3,id:wire.newID(),from:laptop.address,to:phone.address,ts:now,kind:'message',conv,lid:wire.newID(),replica:true,sub:wire.SubStatus,body:JSON.stringify({at:now,...fields}),ref:{id:second.lid,fingerprint:phone.fp}},laptop.keys,phone.pub));
+const sendStatus = async (fields,ref={id:second.lid,fingerprint:phone.fp}) => receive(await wire.seal({v:3,id:wire.newID(),from:laptop.address,to:phone.address,ts:now,kind:'message',conv,lid:wire.newID(),replica:true,sub:wire.SubStatus,body:JSON.stringify({at:now,...fields}),ref},laptop.keys,phone.pub));
+// The host's linked phone also sees an incoming request from the peer.
+const incomingLID=wire.newID();
+await receive(await from(peer,{lid:incomingLID,kind:'question',pid:pid2,target:targetOf(laptop),body:'Peer approval',ts:now,replica:true}));
+await sendStatus({state:'awaiting',n:1},{id:incomingLID,fingerprint:peer.fp});
+const incomingNow=async ()=>(await phone.dm(conv)).messages.find(m=>m.lid===incomingLID);
+assert.equal((await incomingNow())?.dir,'in');
+assert.equal((await incomingNow()).exec?.state,'awaiting');
 await sendStatus({state:'awaiting',n:1});
 const secondNow = async () => (await phone.dm(conv)).messages.find(m=>m.lid===second.lid);
 assert.equal((await secondNow()).exec?.state,'awaiting');
 assert.ok((await phone.chatTopicSummaries(conv)).main_topic?.pending_ids?.includes(second.id));
 const leave = await wire.signEvent(host.keys,{conv,pid:pid2,type:'dismiss',prev:await wire.eventHash(acc2),ts:now,author:host.author()});
 await receive(await from(host,{sub:'event',pid:pid2,body:wire.eventJSON(leave)}));
+const incomingEnded=await incomingNow();
+assert.equal(incomingEnded.exec?.state,'not_run');
+assert.equal(presentation.requestState(incomingEnded,[incomingEnded]).text,'Not run: the agent left the chat');
 const ended = await secondNow();
 assert.equal(ended.exec?.state,'not_run');
 assert.equal(presentation.requestState(ended,[ended]).text,'Not run: the agent left the chat');

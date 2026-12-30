@@ -129,7 +129,7 @@ export function phaseOf(m: Req): Phase | null {
   const acts = m.actions || [];
   const outcome = m.dir === "in" ? m.state : m.exec?.state;
   if (isRequest(m) && ["done", "answered", "manual", "resolved", "declined", "proposal", "unavailable"].includes(outcome || "")) return null;
-  if (outcome === "not_run" && dismissedApproval(m)) return null; // Keep the exact reason on the message.
+  if (dismissedApproval(m)) return null; // Keep the exact reason on the message.
   // An agent's needs_human result is its own chat message (Message.tsx
   // AgentNeedsHumanTurn), answered by an ordinary tagged reply: never a card.
   if (m.continuation || state(m) === "needs_human") return null;
