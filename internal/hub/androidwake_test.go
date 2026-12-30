@@ -178,3 +178,31 @@ func TestFCMOutcomes(t *testing.T) {
 		}
 	}
 }
+
+func TestAndroidWakeScheduledLegacyMessage(t *testing.T) {
+	w := newScheduleWorld(t)
+	w.h.android = make(chan struct{}, 1)
+	id, due := protocol.NewID(), w.now.Add(time.Hour).Unix()
+	to, err := w.bob.id.Public(w.bob.addr).Recipient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A legacy message is a wake candidate without the v2 attention flag.
+	in := envelope.Inner{V: envelope.Version, ID: protocol.NewID(), From: w.phone.addr, To: w.bob.addr, TS: due, Kind: envelope.KindMessage, Body: "scheduled"}
+	env, err := envelope.Seal(in, w.phone.id.Sign, to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, body := w.stage(t, w.phone, id, 1, held(env, false)); c != http.StatusNoContent {
+		t.Fatalf("stage: %d %s", c, body)
+	}
+	if c, s := w.commit(t, w.phone, id, protocol.ScheduleCommit{Due: due, Copies: 1}); c != http.StatusOK || s.State != protocol.ScheduleHeld {
+		t.Fatalf("commit: %d %+v", c, s)
+	}
+	w.round(t)
+	want(t, "early signal", len(w.h.android), 0)
+	w.now = w.now.Add(time.Hour)
+	w.round(t)
+	want(t, "message released", w.delivered(t, w.bob), []string{"scheduled"})
+	want(t, "Android sender signalled", len(w.h.android), 1)
+}

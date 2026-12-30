@@ -513,10 +513,11 @@ func (s *store) ownHeldBlob(id, caller string) (bool, error) {
 
 // released is what one release needs done after its commit.
 type released struct {
-	notify []string // recipients with a new message, and the person's devices
-	sent   int
-	attn   bool
-	rev    int64 // the revision looked at
+	notify  []string // recipients with a new message, and the person's devices
+	sent    int
+	attn    bool
+	android bool
+	rev     int64 // the revision looked at
 }
 
 // releaseSchedule turns a due set into ordinary messages, all in one step.
@@ -599,6 +600,7 @@ func (s *store) tryRelease(id string, now time.Time) (out released, why string, 
 		reached = reached || other
 		out.sent++
 		out.attn = out.attn || e.env.Attn
+		out.android = out.android || wakeCandidate(e.env)
 		out.notify = append(out.notify, e.recipient)
 	}
 	if others && !reached {
@@ -729,6 +731,8 @@ func (c *scheduler) round(ctx context.Context) (time.Time, error) {
 		}
 		if out.attn {
 			c.h.notifier.wake()
+		}
+		if out.android {
 			c.h.signalAndroid()
 		}
 	}
