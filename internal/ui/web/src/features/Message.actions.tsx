@@ -6,6 +6,7 @@
 import { maskSpoilers } from "../linkText";
 import { useTextFormatting } from "./TextFormatting";
 import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
+import { QuotePicker } from "./Message.quote";
 import { useLongPress } from "./Message.press";
 import { flushSync } from "react-dom";
 import { Dialog } from "@base-ui/react/dialog";
@@ -264,8 +265,9 @@ function Items({ can, acts, m, render }: { can: Can; acts: Acts; m: AnyMsg; rend
 
 // ---- phones: the long-press sheet ----------------------------------------------------
 
-export function ActionSheet({ open, onOpenChange, m, ctx, can, acts, who, onMoreEmoji, title, quote }: {
+export function ActionSheet({ open, onOpenChange, m, ctx, can, acts, who, onMoreEmoji, title, quote, selectableText }: {
   open: boolean; onOpenChange: (o: boolean) => void; m: AnyMsg; ctx: Ctx; can: Can; acts: Acts; who: string; onMoreEmoji: () => void; title?: string;
+  selectableText: boolean;
   quote?: ReplyQuote | null; // the selection in this message's text, mapped to its quote position (MEL-905)
 }) {
   const { root } = useOwned();
@@ -276,14 +278,19 @@ export function ActionSheet({ open, onOpenChange, m, ctx, can, acts, who, onMore
   const reply = () => { flushSync(() => onOpenChange(false)); acts.reply(); focusComposer(root, ctx.conv); };
   // Quote: a reply to this message that carries the selected words, as Telegram's "Reply with quote".
   const store = useApp();
-  const quoteReply = () => {
+  const [picking, setPicking] = useState(false);
+  const quoteReply = (selection: ReplyQuote) => {
     flushSync(() => onOpenChange(false));
-    store.setDraft(ctx.conv, { ...store.draft(ctx.conv), replyTo: m.id, quote: quote! });
+    store.setDraft(ctx.conv, { ...store.draft(ctx.conv), replyTo: m.id, quote: selection });
     window.getSelection()?.removeAllRanges();
     focusComposer(root, ctx.conv);
   };
   const react = useReact(m, ctx);
   const mine = useReactionView(m, ctx).list.filter((r) => r.mine).map((r) => r.emoji);
+  const canPick = open && can.reply && selectableText && !m.deleted;
+  useEffect(() => { if (!canPick) setPicking(false); }, [canPick]);
+  if (picking && canPick) return <QuotePicker key={contentVersion(m)} body={shownText(m)}
+    onCancel={() => onOpenChange(false)} onQuote={q => quoteReply({ to: m.id, ...q })} />;
   const snippet = plain(maskSpoilers(mediaWords(replyText(shownText(m))))).split("\n")[0];
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title={title || (who === "You" ? "Your message" : who + "’s message")}
@@ -294,8 +301,9 @@ export function ActionSheet({ open, onOpenChange, m, ctx, can, acts, who, onMore
         </div>
       )}
       <div className="flex flex-col">
-        {can.reply && quote && <SheetItem icon={<IconQuote size={20} />} label="Quote" onClick={quoteReply} />}
+        {can.reply && quote && <SheetItem icon={<IconQuote size={20} />} label="Quote" onClick={() => quoteReply(quote)} />}
         {can.reply && <SheetItem icon={<IconArrowBackUp size={20} />} label="Reply" onClick={reply} />}
+        {canPick && !quote && <SheetItem icon={<IconQuote size={20} />} label="Select text" onClick={() => setPicking(true)} />}
         <Items can={can} acts={{ ...acts, copy: close(acts.copy), copyLink: acts.copyLink && (href => { onOpenChange(false); acts.copyLink!(href); }), unread: acts.unread && close(acts.unread), unreadFrom: acts.unreadFrom && close(acts.unreadFrom), edit: close(acts.edit), del: close(acts.del), details: close(acts.details), select: acts.select && close(acts.select), remind: acts.remind && close(acts.remind), move: acts.move && close(acts.move), assign: acts.assign && close(acts.assign), drive: acts.drive && close(acts.drive) }} m={m}
           render={(icon, label, onClick, danger, detail) => <SheetItem key={detail ? "link " + detail : label} icon={icon} label={detail ? <LinkLabel label={label} href={detail} /> : label} onClick={onClick} danger={danger} />} />
       </div>

@@ -5,10 +5,10 @@
 // device shows today; spoilers are one masked leaf, never their words.
 import { type Token, type Tokens } from "marked";
 import { parseCollective } from "./collective-mentions.mjs";
-import { hiddenText, markdownText, markdownTokens, spoilerFallback } from "./linkText";
+import { hiddenText, markdownText, markdownTokens, shortLinkLabel, spoilerFallback } from "./linkText";
 import { parseQuote } from "./reply-quote.mjs";
 
-export type QuoteLeaf = { text: string; kind: "text" | "mention" | "spoiler" | "break" | "gap"; marks?: string[] };
+export type QuoteLeaf = { text: string; kind: "text" | "mention" | "spoiler" | "break" | "gap"; marks?: string[]; shortLabel?: string };
 
 const mentionHref = /^agentnet:(person|guest|agent)\/([A-Za-z0-9_-]{1,64})$/;
 
@@ -34,7 +34,13 @@ export function quoteLeaves(body: string): QuoteLeaf[] {
       case "link": {
         const l = t as Tokens.Link;
         if ((parseCollective(l.href) || mentionHref.test(l.href)) && l.text.startsWith("@")) { leaf(l.text, marks, "mention"); return; }
-        inline(l.tokens || [], marks); return;
+        const first = out.length;
+        inline(l.tokens || [], marks);
+        // The picker must show only the same shortened label as the bubble.
+        // Retain every original leaf and offset for quotes after the link.
+        const label = shortLinkLabel(l.text, l.href);
+        if (label !== l.text) for (let i = first; i < out.length; i++) out[i].shortLabel = i === first ? label : "";
+        return;
       }
       case "image": leaf(spoilerFallback((t as Tokens.Image).text || (t as Tokens.Image).href), marks); return;
       default: leaf(spoilerFallback(t.raw), marks);

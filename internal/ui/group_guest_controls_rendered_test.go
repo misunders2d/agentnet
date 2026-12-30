@@ -232,6 +232,9 @@ func TestReplyQuoteRendered(t *testing.T) {
 	t.Setenv("AGENTNET_TEST_SKINS", "comic,office")
 	t.Setenv("AGENTNET_REPLY_QUOTE", "1")
 	out := browserCheck(t, "testdata/group_guest_controls_rendered.cjs")
+	if n := strings.Count(out, "touch quote PASS"); n != 4 {
+		t.Fatalf("completed %d of 4 touch cases:\n%s", n, out)
+	}
 	if n := strings.Count(out, "reply quote rendered PASS"); n != 8 {
 		t.Fatalf("completed %d of 8 rendered cases:\n%s", n, out)
 	}
