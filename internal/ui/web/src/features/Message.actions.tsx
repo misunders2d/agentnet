@@ -6,6 +6,7 @@
 import { maskSpoilers } from "../linkText";
 import { useTextFormatting } from "./TextFormatting";
 import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
+import { QuotePicker } from "./Message.quote";
 import { useLongPress } from "./Message.press";
 import { flushSync } from "react-dom";
 import { Dialog } from "@base-ui/react/dialog";
@@ -37,6 +38,11 @@ import { copyText, deviceWords, isRequest, isThreadMsg, shownText, type AnyMsg, 
 import { useModal, useOwned, usePortal } from "../owned";
 import { linkLabel, type ShownLink } from "./Message.links";
 import { replyText, withQuoteOf, type ReplyQuote } from "../reply-quote.mjs";
+
+// A stored ID or body revision may change while a context menu is open.
+export type QuoteChoice = { quote: ReplyQuote; version: string };
+export const currentQuote = (choice: QuoteChoice | null, m: AnyMsg) =>
+  choice && choice.quote.to === m.id && choice.version === contentVersion(m) ? choice.quote : null;
 
 export interface Can { react: boolean; reply: boolean; edit: boolean; del: boolean; select: boolean; remind: boolean }
 
@@ -74,7 +80,7 @@ if (typeof document !== "undefined") for (const type of ["keydown", "pointerdown
 // anchoring the row at its opposite edge. Only the wrapper mirrors, never
 // the controls. Sticky keeps them reachable on a message taller than the chat.
 export const toolRoom = "[--tool:2.75rem] fine-only:[--tool:2rem] [--tools:var(--tool)]";
-export function Toolbar({ m, ctx, can, acts, left, menuOpen, onMenuOpen, title, onMoreEmoji, quoteOf }: { m: AnyMsg; ctx: Ctx; can: Can; acts: Acts; left?: boolean; menuOpen: boolean; onMenuOpen: (open: boolean) => void; title?: string; onMoreEmoji: () => void; quoteOf: () => ReplyQuote | null }) {
+export function Toolbar({ m, ctx, can, acts, left, menuOpen, onMenuOpen, title, onMoreEmoji, quoteOf }: { m: AnyMsg; ctx: Ctx; can: Can; acts: Acts; left?: boolean; menuOpen: boolean; onMenuOpen: (open: boolean) => void; title?: string; onMoreEmoji: () => void; quoteOf: () => QuoteChoice | null }) {
   const portal = usePortal();
   const { root } = useOwned();
   const store = useApp();
@@ -83,9 +89,10 @@ export function Toolbar({ m, ctx, can, acts, left, menuOpen, onMenuOpen, title, 
   const bar = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   // The words selected as "…" was pressed (the press may clear them), or as a key opened it.
-  const pressed = useRef<ReplyQuote | null>(null);
-  const [quote, setQuote] = useState<ReplyQuote | null>(null);
   const show = () => { if (can.react) setOpen(true); };
+  const pressed = useRef<QuoteChoice | null>(null);
+  const [choice, setQuote] = useState<QuoteChoice | null>(null);
+  const quote = currentQuote(choice, m);
   const hide = () => { if (bar.current && !toolsHeld(bar.current)) setOpen(false); };
   // Its menu or window has closed: with the mouse elsewhere the row goes as well.
   const closed = (open: boolean) => { if (!open && !bar.current?.matches(":hover")) hide(); };
@@ -156,8 +163,8 @@ function MenuCard({ can, acts, m, ctx, title, beside, onReply, onQuote, onMoreEm
     <Menu.Popup data-message-menu finalFocus={() => !writing.current} className="max-h-[var(--available-height)] min-w-56 max-w-[min(320px,calc(100vw-24px))] overflow-y-auto overscroll-contain rounded-xl bg-surface p-1 text-ink outline-none stroke shadow-pop transition-[opacity,scale] duration-150 data-[ending-style]:opacity-0 motion-reduce:transition-opacity">
       {title && <p className="px-2.5 py-1.5 text-[14px] text-muted">{title}</p>}
       {!beside && can.react && <MenuReactions m={m} ctx={ctx} onMore={onMoreEmoji} />}
-      {can.reply && onQuote && <Menu.Item onClick={write(onQuote)} className={menuItem}><IconQuote size={20} />Quote</Menu.Item>}
-      {!beside && can.reply && <Menu.Item onClick={write(onReply)} className={menuItem}><IconArrowBackUp size={20} />Reply</Menu.Item>}
+      {can.reply && onQuote && <Menu.Item onClick={write(onQuote)} className={menuItem}><IconQuote size={20} />Quote and Reply</Menu.Item>}
+      {!beside && !onQuote && can.reply && <Menu.Item onClick={write(onReply)} className={menuItem}><IconArrowBackUp size={20} />Reply</Menu.Item>}
       <Items can={can} acts={{ ...acts, edit: write(acts.edit) }} m={m} render={(icon, label, onClick, danger, detail) => (
         <Menu.Item key={detail ? "link " + detail : label} onClick={onClick} className={menuItem + (danger ? "text-danger" : "")}>
           {icon}{detail ? <LinkLabel label={label} href={detail} /> : label}
@@ -236,8 +243,9 @@ function Items({ can, acts, m, render }: { can: Can; acts: Acts; m: AnyMsg; rend
 
 // ---- phones: the long-press sheet ----------------------------------------------------
 
-export function ActionSheet({ open, onOpenChange, m, ctx, can, acts, who, onMoreEmoji, title, quote }: {
+export function ActionSheet({ open, onOpenChange, m, ctx, can, acts, who, onMoreEmoji, title, quote, selectableText }: {
   open: boolean; onOpenChange: (o: boolean) => void; m: AnyMsg; ctx: Ctx; can: Can; acts: Acts; who: string; onMoreEmoji: () => void; title?: string;
+  selectableText: boolean;
   quote?: ReplyQuote | null; // the selection in this message's text, mapped to its quote position (MEL-905)
 }) {
   const { root } = useOwned();
@@ -248,14 +256,25 @@ export function ActionSheet({ open, onOpenChange, m, ctx, can, acts, who, onMore
   const reply = () => { flushSync(() => onOpenChange(false)); acts.reply(); focusComposer(root, ctx.conv); };
   // Quote: a reply to this message that carries the selected words, as Telegram's "Reply with quote".
   const store = useApp();
-  const quoteReply = () => {
+  const [picking, setPicking] = useState(false);
+  const quoteReply = (selection: ReplyQuote) => {
     flushSync(() => onOpenChange(false));
-    store.setDraft(ctx.conv, { ...store.draft(ctx.conv), replyTo: m.id, quote: quote! });
+    store.setDraft(ctx.conv, { ...store.draft(ctx.conv), replyTo: m.id, quote: selection });
     window.getSelection()?.removeAllRanges();
     focusComposer(root, ctx.conv);
   };
   const react = useReact(m, ctx);
   const mine = useReactionView(m, ctx).list.filter((r) => r.mine).map((r) => r.emoji);
+  const canPick = open && can.reply && selectableText && !m.deleted;
+  useLayoutEffect(() => {
+    if (picking && !canPick) {
+      setPicking(false);
+      if (open) onOpenChange(false);
+    }
+  }, [picking, canPick, open, onOpenChange]);
+  if (picking && !canPick) return null;
+  if (picking && canPick) return <QuotePicker key={contentVersion(m)} body={shownText(m)}
+    onCancel={() => onOpenChange(false)} onQuote={q => quoteReply({ to: m.id, ...q })} />;
   const snippet = plain(maskSpoilers(mediaWords(replyText(shownText(m))))).split("\n")[0];
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title={title || (who === "You" ? "Your message" : who + "’s message")}
@@ -266,8 +285,9 @@ export function ActionSheet({ open, onOpenChange, m, ctx, can, acts, who, onMore
         </div>
       )}
       <div className="flex flex-col">
-        {can.reply && quote && <SheetItem icon={<IconQuote size={20} />} label="Quote" onClick={quoteReply} />}
+        {can.reply && quote && <SheetItem icon={<IconQuote size={20} />} label="Quote" onClick={() => quoteReply(quote)} />}
         {can.reply && <SheetItem icon={<IconArrowBackUp size={20} />} label="Reply" onClick={reply} />}
+        {canPick && !quote && <SheetItem icon={<IconQuote size={20} />} label="Select text" onClick={() => setPicking(true)} />}
         <Items can={can} acts={{ ...acts, copy: close(acts.copy), copyLink: acts.copyLink && (href => { onOpenChange(false); acts.copyLink!(href); }), unread: acts.unread && close(acts.unread), unreadFrom: acts.unreadFrom && close(acts.unreadFrom), edit: close(acts.edit), del: close(acts.del), details: close(acts.details), select: acts.select && close(acts.select), remind: acts.remind && close(acts.remind), move: acts.move && close(acts.move), assign: acts.assign && close(acts.assign), drive: acts.drive && close(acts.drive) }} m={m}
           render={(icon, label, onClick, danger, detail) => <SheetItem key={detail ? "link " + detail : label} icon={icon} label={detail ? <LinkLabel label={label} href={detail} /> : label} onClick={onClick} danger={danger} />} />
       </div>
@@ -292,7 +312,7 @@ export const inside = (e: { currentTarget: Element; target: EventTarget }) => e.
 
 /** useTouchGestures: long-press opens the sheet; swiping right past 64px replies.
  *  Vertical scrolling stays native (touch-action: pan-y on the row). */
-export function useTouchGestures(onLongPress: () => void, onSwipe: (() => void) | null) {
+export function useTouchGestures(onLongPress: (event: PointerEvent) => void, onSwipe: (() => void) | null) {
   const { root } = useOwned();
   const [dx, setDx] = useState(0);
   const press = useLongPress(root);
@@ -307,7 +327,7 @@ export function useTouchGestures(onLongPress: () => void, onSwipe: (() => void) 
       onPointerDown: (e: PointerEvent) => {
         // A link's own hold opens its menu (Message.links.tsx).
         if (e.pointerType !== "touch" || !inside(e) || (e.target as Element).closest("a[href]")) return;
-        press.start(e, onLongPress);
+        press.start(e, () => onLongPress(e));
       },
       onPointerMove: (e: PointerEvent) => {
         const s = press.move(e);

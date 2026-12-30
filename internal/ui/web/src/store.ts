@@ -2253,7 +2253,7 @@ export class Store {
   private namesBackoff = new Map<string, { fails: number; until: number; agents: Set<string> }>();
 
   // ---- drafts, kept per workspace and conversation; File objects stay in memory
-  private draftOwner() { return draftOwner(this.host, this.draftHandle, this.state.overview); }
+  draftOwner() { return draftOwner(this.host, this.draftHandle, this.state.overview); }
   private draftStorageChanged = (event: StorageEvent) => {
     if(this.alive && this.savedDrafts.isStorageKey(event.key)){
       // Every older write is recorded (a reload trusts only the last one seen); the notice shows once.

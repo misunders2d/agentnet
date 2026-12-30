@@ -8,7 +8,8 @@ import { parseCollective } from '../collective-mentions.mjs';
 import { type Token, type Tokens } from "marked";
 import { createContext, Fragment, memo, useContext, useMemo, useState, type ReactNode } from "react";
 import { hasSpoilerPlaceholder, hiddenText, markdownInlineTokens, markdownText, markdownTokens, portableLink, shortLinkLabel, spoilerFallback } from "../linkText";
-import { mediaFromText, mediaText, type MediaItem } from "./media-pack.mjs";
+import { mediaLines } from "./media-lines";
+import { mediaText } from "./media-pack.mjs";
 import { mediaLabel } from "./media-text.mjs";
 import { PackMedia } from "./PackMedia";
 import { imageLink, InteractiveMarkdownLinks, Link, sourceHref, webLink } from "./Message.links";
@@ -47,28 +48,6 @@ function Spoiler({ text, mention }: { text: string; mention?: RenderMention }) {
 }
 
 type Media = "show" | "sending" | "words";
-
-// A paragraph's lines, with each whole line that is exactly an item of the
-// built-in GIF and sticker pack taken out (media-pack.mjs, lookup only).
-function mediaLines(t: Tokens.Generic): (Token[] | MediaItem)[] | null {
-  if (!t.tokens || !String(t.text || "").split("\n").some(mediaFromText)) return null;
-  const out: (Token[] | MediaItem)[] = [];
-  let line: Token[] = [], words: Token[] = [], gap: Token | undefined;
-  const flush = () => { if (words.length) out.push(words); words = []; gap = undefined; };
-  const end = () => {
-    const item = mediaFromText(line.map((token) => token.raw).join(""));
-    if (item) { flush(); out.push(item); }
-    else if (line.length) words.push(...(gap ? [gap] : []), ...line);
-    line = [];
-  };
-  for (const token of t.tokens) {
-    if (token.type !== "br") { line.push(token); continue; }
-    end();
-    if (words.length) gap = token;
-  }
-  end(); flush();
-  return out;
-}
 
 /** Markdown renders text; tail (a message's time) sits at the end of its last line when that line is text.
  *  media: a message bubble shows its GIFs and stickers; elsewhere they read as words. */

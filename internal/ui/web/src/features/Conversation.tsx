@@ -11,6 +11,8 @@ import { useStore, type Open, type State } from "../store";
 import { MOTION, Swap, useLeaving } from "../ui/Motion";
 import { Button } from "../ui/Button";
 import { Composer } from "./Composer";
+import { Stashes } from "./Composer.stashes";
+import { savedReadOnly } from "../saved-storage";
 import { SavedDraft } from "./Composer.saved";
 import { InviteSheet } from "./InviteSheet";
 import { bringIn, PendingInvitations, RoomSheet } from "./RoomPanel";
@@ -175,6 +177,7 @@ function Loading({ o }: { o: NonNullable<Open> }) {
   const overview = useStore(store, (s) => s.overview);
   const groupPending = useStore(store, (s) => s.groupContextPending === o.id);
   const names = useAgentNames();
+  const field = useRef<HTMLTextAreaElement>(null);
   const failed = useStore(store, s => s.failedOpen === o), gone = useStore(store, s => s.failedOpen === o && !!s.goneOpen);
   // Its messages are part of another chat now. That chat opens only when asked, and a draft here is not carried into it.
   // Until the chat list has it, it has no name to give and is not opened; asking for this one again changes nothing.
@@ -233,6 +236,8 @@ function Loading({ o }: { o: NonNullable<Open> }) {
           </p>
         )}
       </div>
+      {failed && !savedReadOnly() && <Stashes key={o.id} conv={o.id} draft={store.draft(o.id)} field={field}
+        sending={false} manageOnly restored={() => {}} />}
       <SavedDraft conv={o.id} />
     </section>
   );

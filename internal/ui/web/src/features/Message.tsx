@@ -15,6 +15,8 @@ import { mediaWords } from "./media-text.mjs";
 import { mediaFromText } from "./media-pack.mjs";
 import { parseQuote, quoteMatches, replyText, sliceQuote, type ReplyQuote as Picked } from "../reply-quote.mjs";
 import { quoteLeaves } from "../quote-source";
+import { InlineQuote, touchText, type StartQuote } from "./Message.inline-quote";
+import { contentVersion } from "../message-changes";
 import { QuoteFragment } from "./Markdown";
 import { requestResultText } from "../requestResult";
 import { forwardName, parseForward, type ForwardItem } from "../forwarded.mjs";
@@ -38,7 +40,7 @@ import { AssignMessage } from "./Message.assign";
 import { ReportSheet } from "./Report";
 import { MessageFiles, fileIndexes, hasFiles, picturesOnly } from "./Message.files";
 import { EmojiDialog, Reactions, ReactionTargets } from "./Message.reactions";
-import { ActionSheet, DeleteMessage, DetailsSheet, EditBox, MessageMenu, Toolbar, inside, toolRoom, toolsHeld, useTouchGestures, discardEditDraft, type Acts, type Can } from "./Message.actions";
+import { ActionSheet, DeleteMessage, DetailsSheet, EditBox, MessageMenu, Toolbar, inside, toolRoom, toolsHeld, useTouchGestures, discardEditDraft, currentQuote, type QuoteChoice, type Acts, type Can } from "./Message.actions";
 import {
   adjacentMessage, agentLabel, agentOf, agentReplied, answerTo, ev, excerpt, historicalTargetLabel, isReply, isRequest, isThreadMsg, lower, problem, referenceParent, requestLabel, requestState, shownText, whoWrote, working,
   type AnyMsg, type Ctx, type Who,
@@ -91,9 +93,9 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
   // Sheets and menus mount on first use: a long conversation keeps none of them around unopened.
   const [sheet, setSheet] = useState<boolean | null>(null);
   // Text selected in this message when its actions open: offered as Quote (MEL-905).
-  const [picked, setPicked] = useState<Picked | null>(null);
+  const [picked, setPicked] = useState<QuoteChoice | null>(null);
   const [holdSheet, setHoldSheet] = useState(false);
-  const beforeHold = useRef<Picked | null>(null);
+  const beforeHold = useRef<QuoteChoice | null>(null);
   const openHoldSheet = () => {
     if (sheet) return;
     // The browser may start selecting the pressed word after our sheet
@@ -174,7 +176,11 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
     remind: () => setRemind(true),
     reminded: !!reminder,
   };
-  const touch = useTouchGestures(() => (readOnly ? undefined : openHoldSheet()), can.reply ? acts.reply : null);
+  const [armed, setArmed] = useState<{ version: string; y: number } | null>(null);
+  const beginQuote = useRef<StartQuote | null>(null);
+  const touch = useTouchGestures(e => {
+    if (!readOnly && !beginQuote.current?.(e)) openHoldSheet();
+  }, can.reply ? acts.reply : null);
   // Rendering mentions depends on author/participant metadata, not unrelated
   // messages or the overview's change counter. Keep text subtrees reusable.
   const mention = useMemo(() => mentionFor(ctx), [ctx.overview?.person, ctx.dm?.guests, ctx.dm?.agents, ctx.dm?.peer, ctx.dm?.members, ctx.names]);
@@ -201,6 +207,12 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
   const output=isReply(m)||(isThreadMsg(m)&&m.status==="progress")||(!isThreadMsg(m)&&m.verified_agent&&m.kind==="message");
   const link=output&&request&&!adjacentMessage(all,request,m);
   const approved = m.kind === "task" && !!m.proposal?.proposal_id;
+  const selectableText = !compact && !approved && !forward && !editing && !!text;
+  const canArm = can.reply && selectableText && !selecting && !sheet && !menuAt && !menuOpen &&
+    typeof document.caretPositionFromPoint === "function" && typeof Intl.Segmenter === "function";
+  const version = () => JSON.stringify([ctx.conv, m.id, "topic" in m ? m.topic : "", contentVersion(m)]);
+  const inline = armed && canArm && armed.version === version();
+  useLayoutEffect(() => { if (armed && !inline) setArmed(null); }, [armed, inline]);
   const proposal = approved ? referenceParent(all, m.proposal!.proposal_id) : undefined;
 
   const shape = who.agent ? "rounded-xl bg-agent text-ink"
@@ -244,8 +256,12 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
   const face = <Face who={who} ctx={ctx} />;
   const body = (
     <div ref={bubbleRef} data-bare-gif={bare ? "" : undefined} data-message-bubble data-part="bubble" tabIndex={(wide || tabStop !== undefined) && (menu || attention) && !selecting ? tabStop === false ? -1 : 0 : undefined} role={(wide || tabStop !== undefined) && (menu || attention) ? "group" : undefined} aria-label={(wide || tabStop !== undefined) && (menu || attention) ? who.name + ", " + formatTime(m.at) : undefined}
+      onClick={canArm ? e => {
+        if ((e.nativeEvent as PointerEvent).pointerType !== "touch" || (!touchText(e.target) && e.target !== e.currentTarget)) return;
+        setArmed(armed ? null : { version: version(), y: e.clientY });
+      } : undefined}
       style={editing && editWidth ? { width: Math.max(editWidth, 260) } : undefined}
-      className={"relative min-w-0 " + (sheet && holdSheet ? "select-none " : "") + (pictures ? pictureMeasure + (bare ? "" : "min-w-[min(100%,200px)] ") : measure) + "focus-visible:outline-offset-2 " + (bare ? "rounded-[var(--an-bubble-radius,18px)]" : "stroke px-3.5 py-2 " + shape) + editClass + (selected ? " ring-[3px] ring-agent-ink ring-offset-2 ring-offset-canvas" : "")}>
+      className={"relative min-w-0 " + (inline ? "select-none ring-2 ring-agent-ink " : sheet && holdSheet ? "select-none " : "") + (pictures ? pictureMeasure + (bare ? "" : "min-w-[min(100%,200px)] ") : measure) + "focus-visible:outline-offset-2 " + (bare ? "rounded-[var(--an-bubble-radius,18px)]" : "stroke px-3.5 py-2 " + shape) + editClass + (selected ? " ring-[3px] ring-agent-ink ring-offset-2 ring-offset-canvas" : "")}>
       {tools && (hot || menuOpen) && (menu || attention) && !selecting && !editing && <Toolbar m={m} ctx={ctx} can={can} acts={acts} left={who.mine && !roomy} menuOpen={menuOpen} onMenuOpen={setMenuOpen} onMoreEmoji={() => setEmoji(true)} quoteOf={() => selectedQuote(bubbleRef.current, m, text)} title={outcomeOnly ? exactRequestLabel(m, ctx) : undefined} />}
       {!roomy && last && !who.mine && !inRun && <span className="absolute -left-10 bottom-0">{face}</span>}
       {link && <button type="button" className={"mb-1 block truncate text-left text-[14px] text-muted " + (bare ? "rounded-lg px-2 py-1 " + overBare : "max-w-full")} onClick={()=>onJump?.(request!.id)}>↳ {m.kind==="message"?"update on":"answer to"} {plain(maskSpoilers(mediaWords(replyText(shownText(request!))))).split("\n")[0]}</button>}
@@ -282,6 +298,9 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
           : m._change.status === "saved" ? "Saved here · updating view…" : m._change.action === "edit" ? "Saving edit…" : "Deletion pending…"}
       </p>}
 	  {!readOnly&&!isThreadMsg(m)&&m.verified_agent&&m.topic_event?.request&&m.origin==="agent:organization"&&ctx.dm&&(ctx.dm.role||"member")==="member"&&ctx.canReply&&<UndoTopicMove m={m} conv={ctx.dm.id} />}
+      {inline && <InlineQuote bubble={bubbleRef} y={armed.y} begin={beginQuote} cancel={() => setArmed(null)}
+        read={range => rangeQuote(bubbleRef.current, m, text, range)}
+        conv={ctx.conv} />}
       {bareGif && onPicture}
       {(!text || compact) && !bare && !m.deleted && !editing && <div className="flow-root">{time}</div>}
     </div>
@@ -308,6 +327,7 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
           if (!inside(e) || (e.target as Element).closest(editing ? "a[href], textarea" : "a[href]")) return;
           if (!menu && !attention) return;
           e.preventDefault();
+          if (inline && touchText(e.target) && (touch.releasing() || (e.nativeEvent as globalThis.PointerEvent).pointerType === "touch")) return;
           if ((e.nativeEvent as globalThis.PointerEvent).pointerType === "touch" || touch.releasing()) { openHoldSheet(); return; }
           const at = bubbleRef.current?.getBoundingClientRect();
           setPicked(selectedQuote(bubbleRef.current, m, text));
@@ -348,8 +368,8 @@ function Bubble({ m, ctx, all, first = true, last = true, status, compact, group
             {hoverPointer ? "More actions" : "Message actions"}
           </button>
         )}
-        {sheet !== null && <ActionSheet open={sheet} onOpenChange={setSheet} m={m} ctx={ctx} can={can} acts={acts} who={who.name} onMoreEmoji={() => setEmoji(true)} title={outcomeOnly ? exactRequestLabel(m, ctx) : undefined} quote={can.reply ? picked : null} />}
-        {menuAt && <MessageMenu at={menuAt} onClose={() => setMenuAt(null)} m={m} ctx={ctx} can={can} acts={acts} onMoreEmoji={() => setEmoji(true)} title={outcomeOnly ? exactRequestLabel(m, ctx) : undefined} quote={can.reply ? picked : null} />}
+        {sheet !== null && <ActionSheet open={sheet} onOpenChange={setSheet} m={m} ctx={ctx} can={can} acts={acts} who={who.name} onMoreEmoji={() => setEmoji(true)} title={outcomeOnly ? exactRequestLabel(m, ctx) : undefined} quote={can.reply ? currentQuote(picked, m) : null} selectableText={selectableText} />}
+        {menuAt && <MessageMenu at={menuAt} onClose={() => setMenuAt(null)} m={m} ctx={ctx} can={can} acts={acts} onMoreEmoji={() => setEmoji(true)} title={outcomeOnly ? exactRequestLabel(m, ctx) : undefined} quote={can.reply ? currentQuote(picked, m) : null} />}
         {emoji !== null && <EmojiDialog open={emoji} onOpenChange={setEmoji} m={m} ctx={ctx} />}
         {details !== null && <DetailsSheet open={details} onOpenChange={setDetails} m={m} ctx={ctx} who={who.name} />}
         {confirm !== null && <DeleteMessage open={confirm} onOpenChange={setConfirm} m={m} ctx={ctx} />}
@@ -494,7 +514,7 @@ function Meta({ m, who, shared, targets, answered, formatTime }: { m: AnyMsg; wh
 // that root shows (the body with any ask chip), shown the message's own text.
 // The skin renders in a shadow root: Chromium reads its selection there
 // (ShadowRoot.getSelection); WebKit and Firefox expose it as composed ranges.
-function selectedQuote(bubble: HTMLElement | null, m: AnyMsg, rendered: string): Picked | null {
+function selectedQuote(bubble: HTMLElement | null, m: AnyMsg, rendered: string): QuoteChoice | null {
   if (!bubble || m.deleted || typeof window === "undefined") return null;
   const root = bubble.getRootNode() as (Node & { getSelection?: () => Selection | null });
   const host = bubble.querySelector("[data-quote-root]");
@@ -515,7 +535,13 @@ function selectedQuote(bubble: HTMLElement | null, m: AnyMsg, rendered: string):
     range.setStart(r.startContainer, r.startOffset); range.setEnd(r.endContainer, r.endOffset);
     break;
   }
-  if (!range) return null;
+  const quote = range && rangeQuote(bubble, m, rendered, range);
+  return quote ? { quote, version: contentVersion(m) } : null;
+}
+
+function rangeQuote(bubble: HTMLElement | null, m: AnyMsg, rendered: string, range: Range): Picked | null {
+  const host = bubble?.querySelector("[data-quote-root]");
+  if (!host || m.deleted || !host.contains(range.commonAncestorContainer)) return null;
   for (const el of host.querySelectorAll("[data-spoiler]")) if (range.intersectsNode(el)) return null;
   const view = quoteLeaves(rendered);
   const starts: number[] = [];

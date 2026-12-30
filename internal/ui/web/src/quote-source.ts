@@ -5,10 +5,13 @@
 // device shows today; spoilers are one masked leaf, never their words.
 import { type Token, type Tokens } from "marked";
 import { parseCollective } from "./collective-mentions.mjs";
-import { hiddenText, markdownText, markdownTokens, spoilerFallback } from "./linkText";
+import { mediaLines } from "./features/media-lines";
+import { mediaText } from "./features/media-pack.mjs";
+import { mediaLabel } from "./features/media-text.mjs";
+import { hasSpoilerPlaceholder, hiddenText, markdownText, markdownTokens, shortLinkLabel, spoilerFallback } from "./linkText";
 import { parseQuote } from "./reply-quote.mjs";
 
-export type QuoteLeaf = { text: string; kind: "text" | "mention" | "spoiler" | "break" | "gap"; marks?: string[] };
+export type QuoteLeaf = { text: string; kind: "text" | "mention" | "spoiler" | "break" | "gap"; marks?: string[]; pickerLabel?: string };
 
 const mentionHref = /^agentnet:(person|guest|agent)\/([A-Za-z0-9_-]{1,64})$/;
 
@@ -34,16 +37,33 @@ export function quoteLeaves(body: string): QuoteLeaf[] {
       case "link": {
         const l = t as Tokens.Link;
         if ((parseCollective(l.href) || mentionHref.test(l.href)) && l.text.startsWith("@")) { leaf(l.text, marks, "mention"); return; }
-        inline(l.tokens || [], marks); return;
+        const first = out.length;
+        inline(l.tokens || [], marks);
+        // The picker must show only the same shortened label as the bubble.
+        // Retain every original leaf and offset for quotes after the link.
+        const label = hasSpoilerPlaceholder(l.text + l.href + (l.title || "")) ? l.text : shortLinkLabel(l.text, l.href);
+        if (label !== l.text) for (let i = first; i < out.length; i++) out[i].pickerLabel = i === first ? label : "";
+        return;
       }
       case "image": leaf(spoilerFallback((t as Tokens.Image).text || (t as Tokens.Image).href), marks); return;
       default: leaf(spoilerFallback(t.raw), marks);
     }
   }
-  function block(t: Tokens.Generic) {
+  function block(t: Tokens.Generic, top = false) {
     switch (t.type) {
       case "space": case "def": case "hr": return;
-      case "paragraph": case "heading": inline(t.tokens || [], []); break;
+      case "paragraph": {
+        // Only top-level paragraph lines become pictures in Markdown.
+        const parts = top && mediaLines(t);
+        if (!parts) inline(t.tokens || [], []);
+        else for (const part of parts) {
+          if (Array.isArray(part)) inline(part, []);
+          else out.push({ text: mediaText(part), kind: "text", pickerLabel: mediaLabel(part) });
+          brk();
+        }
+        break;
+      }
+      case "heading": inline(t.tokens || [], []); break;
       case "text": if (t.tokens) inline(t.tokens, []); else leaf(markdownText(spoilerFallback(t.text)), []); break;
       case "code": for (const [i, line] of spoilerFallback((t as Tokens.Code).text).split("\n").entries()) { if (i) brk(); leaf(line, ["code"]); } break;
       case "blockquote": for (const c of t.tokens || []) block(c as Tokens.Generic); break;
@@ -57,7 +77,7 @@ export function quoteLeaves(body: string): QuoteLeaf[] {
     }
     brk();
   }
-  for (const t of markdownTokens(text, "reveal")) block(t as Tokens.Generic);
+  for (const t of markdownTokens(text, "reveal")) block(t as Tokens.Generic, true);
   while (out.length && out[out.length - 1].kind === "break") out.pop();
   return out;
 }

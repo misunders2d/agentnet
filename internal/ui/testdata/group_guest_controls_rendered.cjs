@@ -143,6 +143,9 @@ if(variant.startsWith('reply-quote-')){
   {id:'oob-quote',lid:'oob-quote',from:me,dir:'out',kind:'message',body:'> words\\n> [](agentnet:quote/v1/'+'6'.repeat(32)+'/6/50)\\n\\nPast the end',reply_to:'7'.repeat(32),quote:'7'.repeat(32),at:'2026-10-05T10:03:55Z',state:'delivered'},
   // A quote sent with files and no text.
   {id:'file-only-quote',lid:'file-only-quote',from:me,dir:'out',kind:'message',body:'> **drain the relay**, then ask\\n'+mark(9,25),reply_to:src,quote:src,at:'2026-10-05T10:04:00Z',state:'delivered'});
+ const topic='1'.repeat(32);
+ fixture.thread.topics=[{id:topic,title:'Warehouse',state:'active',count:1,last_at:'2026-10-05T10:05:00Z'}];
+ fixture.thread.messages.push({id:'topic-reply',lid:'topic-reply',topic,from:me,dir:'out',kind:'message',body:'> **drain the relay**, then ask\\n'+mark(9,25)+'\\n\\nWhich relay? Check the relay again.',quote:src,reply_to:src,at:'2026-10-05T10:05:00Z',can:['edit','reply']});
  if(variant.endsWith('-dm')){fixture.thread.kind='dm';fixture.thread.peer=fixture.thread.members[1];fixture.thread.members=[];Object.assign(fixture.overview.dms[0],{kind:'dm',peer:fixture.thread.peer});}
 }
 if(variant.startsWith('reply-agent-tag-')){
@@ -597,6 +600,21 @@ const server=http.createServer((req,res)=>{if(req.url==='/native-result'&&req.me
   const openCase=async (variant,platform,touch)=>{const phone=width===390;const context=await browser.newContext({viewport:{width,height:900},isMobile:phone,hasTouch:phone||!!touch,reducedMotion:process.env.AGENTNET_GUI_INVITE_LABELS==='1'?'no-preference':'reduce'});await context.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());if(platform)await context.addInitScript(p=>Object.defineProperty(navigator,'platform',{get:()=>p}),platform);if(process.env.AGENTNET_EMOJI_LAYOUT==='1')await context.addInitScript(()=>{window.pixelReads=0;const read=CanvasRenderingContext2D.prototype.getImageData;CanvasRenderingContext2D.prototype.getImageData=function(...a){window.pixelReads++;return read.apply(this,a);};});const page=await context.newPage();page.setDefaultTimeout(8000);page.on('pageerror',e=>errors.push(skin+': '+e.stack));if(process.env.AGENTNET_GUI_INVITE_LABELS==='1'||process.env.AGENTNET_GUEST_EVENTS==='1')page.on('console',m=>{if(m.type()==='error')errors.push(skin+': '+m.text());});if(process.env.AGENTNET_GUI_INVITE_LABELS==='1'||process.env.AGENTNET_GUEST_EVENTS==='1'){page.on('response',r=>{if(r.status()>=400)errors.push(skin+': HTTP '+r.status()+' '+r.url());});page.on('requestfailed',r=>errors.push(skin+': '+r.url()+' '+r.failure()?.errorText));}await page.goto(origin+'/?skin='+skin+'&case='+variant);try{await page.waitForFunction(()=>window.ready);}catch(e){console.error(JSON.stringify({skin,width,variant,errors,text:await page.locator('body').innerText()}));throw e;}if(variant.startsWith('v32-direct-')||variant==='completion'||variant==='direct-files'||variant==='device-oks'||variant.startsWith('delivery-')||variant.startsWith('decline-invite-'))return {page,context};await page.evaluate(()=>openGroup());if(variant.startsWith('guest-events-')){await page.getByRole('log',{name:'Messages',exact:true}).waitFor();return {page,context};}try{await page.getByText(variant==='oks'?'Main flow conversation':'Selected warehouse context',{exact:false}).first().waitFor();}catch(e){console.error(JSON.stringify({errors,text:await page.locator('#skin').evaluate(e=>e.shadowRoot.innerText||e.shadowRoot.textContent)}));throw e;}return {page,context};};
 
 if(process.env.AGENTNET_REPLY_QUOTE==='1'){
+ const touch=require('./touch_quote.cjs');
+ if(width===390){
+  for(const [variant,check] of [['device-oks',touch.deviceQuote],['reply-quote-group',touch.pickerChecks],['reply-quote-dm',touch.longQuotes]]){
+   const {page,context}=await openCase(variant);
+   try{await check(page,skin);}finally{await context.close();}
+  }
+ }
+ if(width===390)for(const room of ['group','dm']){
+  const {page,context}=await openCase('reply-quote-'+room);
+  try{await touch.inlineQuotes(page,skin,room);}finally{await context.close();}
+ }
+ if(width===390)for(const room of ['group','dm']){
+  const {page,context}=await openCase('reply-quote-'+room);
+  try{await touch.touchQuotes(page,skin,room);}finally{await context.close();}
+ }
  for(const room of ['group','dm']){
   const {page,context}=await openCase('reply-quote-'+room);
   try{
@@ -655,8 +673,8 @@ if(process.env.AGENTNET_REPLY_QUOTE==='1'){
     }
     return width===390?page.getByRole('dialog'):page.locator('[data-message-menu]');
    };
-   const item=width===390?'button':'menuitem'; // a phone's sheet, or the small menu where the mouse clicked
-   const offered=async()=>{const sheet=await actions();await sheet.getByRole(item,{name:'Reply',exact:true}).waitFor();const n=await sheet.getByRole(item,{name:'Quote',exact:true}).count();await page.keyboard.press('Escape');await sheet.waitFor({state:'hidden'});return n;};
+   const item=width===390?'button':'menuitem', quoteLabel=width===390?'Quote':'Quote and Reply'; // a phone's sheet, or the small menu where the mouse clicked
+   const offered=async()=>{const sheet=await actions();await sheet.getByRole(item,{name:/^(Reply|Quote and Reply)$/}).first().waitFor();const n=await sheet.getByRole(item,{name:quoteLabel,exact:true}).count();await page.keyboard.press('Escape');await sheet.waitFor({state:'hidden'});return n;};
    // Masked spoiler text is not even rendered; a selection touching the revealed spoiler is never a quote,
    // even though the same words also appear in plain text.
    assert.equal(await row(src).getByText('secret word',{exact:true}).count(),0);
@@ -677,9 +695,10 @@ if(process.env.AGENTNET_REPLY_QUOTE==='1'){
     document.getSelection().setBaseAndExtent(a,'drain the '.length,b,2);
    },{src});
    const sheet=await actions();
+   if(width!==390)assert.equal(await sheet.getByRole(item,{name:'Reply',exact:true}).count(),0);
    const chip=form.getByText('relay, then ask @Brinny',{exact:true});
    const start=performance.now();
-   await sheet.getByRole(item,{name:'Quote',exact:true}).click();
+   await sheet.getByRole(item,{name:quoteLabel,exact:true}).click();
    await chip.waitFor({timeout:1100});
    const feedback=Math.round(performance.now()-start);
    assert(feedback<1100,'quote local feedback took '+feedback+' ms');
@@ -721,16 +740,16 @@ if(process.env.AGENTNET_REPLY_QUOTE==='1'){
       if(desktop){const r=bubble.getBoundingClientRect();bubble.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,composed:true,cancelable:true,clientX:r.x+4,clientY:r.y+4,button:2}));}
      },{...selection,desktop:!button});
      if(button)await button.press('Enter');
-     const sheet=button?page.getByRole('dialog'):page.locator('[data-message-menu]');await sheet.getByRole(button?'button':'menuitem',{name:'Reply',exact:true}).waitFor();return sheet;
+     const sheet=button?page.getByRole('dialog'):page.locator('[data-message-menu]');await sheet.getByRole(button?'button':'menuitem',{name:/^(Reply|Quote and Reply)$/}).first().waitFor();return sheet;
     };
     assert.equal(await row(lsrc).locator('a[data-quote-link]').innerText(),'example.test/…');
     pick('example.test/…','example.test/…',0);
     let sheet=await sheetFor();
-    assert.equal(await sheet.getByRole(width===390?'button':'menuitem',{name:'Quote',exact:true}).count(),0,'a shortened link label is never quoted');
+    assert.equal(await sheet.getByRole(item,{name:quoteLabel,exact:true}).count(),0,'a shortened link label is never quoted');
     await page.keyboard.press('Escape');await sheet.waitFor({state:'hidden'});
     const sendQuoted=async(text)=>{
      sheet=await sheetFor();
-     await sheet.getByRole(width===390?'button':'menuitem',{name:'Quote',exact:true}).click();
+     await sheet.getByRole(item,{name:quoteLabel,exact:true}).click();
      await page.evaluate(()=>{fixture.requests.length=0;});
      await field.fill(text);await send.click();
      await page.waitForFunction(()=>fixture.requests.some(r=>r.path==='/api/dm/send'));
@@ -746,10 +765,19 @@ if(process.env.AGENTNET_REPLY_QUOTE==='1'){
     for (const text of ['Second column','Open task','After the task']) {
      pick(text,text,0);
      sheet=await sheetFor();
-     await sheet.getByRole(width===390?'button':'menuitem',{name:'Quote',exact:true}).click();
+     await sheet.getByRole(item,{name:quoteLabel,exact:true}).click();
      await page.locator('[data-part=composer]').getByText(text,{exact:true}).waitFor();
      await page.locator('[data-part=composer]').getByRole('button',{name:'Cancel reply',exact:true}).click();
     }
+   }
+   if(width!==390){
+    await select('relay');
+    const menu=await actions();
+    await menu.getByRole(item,{name:quoteLabel,exact:true}).waitFor();
+    await page.evaluate(src=>{fixture.thread.messages.find(m=>m.id===src).revision=2;reloadFixture();},src);
+    await menu.getByRole(item,{name:'Reply',exact:true}).waitFor({timeout:1100});
+    assert.equal(await menu.getByRole(item,{name:quoteLabel,exact:true}).count(),0,'selection belongs to the previous revision');
+    await page.keyboard.press('Escape');
    }
    console.log('reply quote rendered PASS',skin,room,width,feedback);
   }finally{await context.close();}
@@ -764,6 +792,13 @@ if(process.env.AGENTNET_REPLY_QUOTE==='1'){
    const row=id=>page.locator('[data-mid="'+id+'"]');
    const calls=()=>page.evaluate(()=>fixture.requests.filter(r=>['/api/dm/agent/ask','/api/dm/send','/api/request/followup'].includes(r.path)));
    const quoteIn=async(id,text)=>{
+    if(width===390){
+     await touch.openPicker(page,id);
+     for(const word of text.split(' '))await touch.tapWord(page,word);
+     await touch.button(page,'Quote').tap();
+     await form.getByText(text,{exact:true}).waitFor({timeout:1100});
+     return;
+    }
     await row(id).evaluate(e=>e.scrollIntoView({block:'center'}));
     await page.evaluate(({id,text})=>{
      const bubble=document.querySelector('#skin').shadowRoot.querySelector('[data-mid="'+id+'"] [data-message-bubble]');
@@ -771,9 +806,9 @@ if(process.env.AGENTNET_REPLY_QUOTE==='1'){
      if(!n)throw Error('text not rendered: '+text);
      document.getSelection().setBaseAndExtent(n,n.data.indexOf(text),n,n.data.indexOf(text)+text.length);
     },{id,text});
-    if(width===390){const b=row(id).getByRole('button',{name:/^(Message|More) actions$/});await b.focus();await b.press('Enter');}
-    else{const r=await page.evaluate(()=>{const b=[...document.getSelection().getRangeAt(0).getClientRects()].find(x=>x.width>4);return {x:b.x+b.width/2,y:b.y+b.height/2};});await page.mouse.click(r.x,r.y,{button:'right'});}
-    await (width===390?page.getByRole('dialog').getByRole('button',{name:'Quote',exact:true}):page.locator('[data-message-menu]').getByRole('menuitem',{name:'Quote',exact:true})).click();
+    const r=await page.evaluate(()=>{const b=[...document.getSelection().getRangeAt(0).getClientRects()].find(x=>x.width>4);return {x:b.x+b.width/2,y:b.y+b.height/2};});
+    await page.mouse.click(r.x,r.y,{button:'right'});
+    await page.locator('[data-message-menu]').getByRole('menuitem',{name:'Quote and Reply',exact:true}).click();
     await form.getByText(text,{exact:true}).waitFor({timeout:1100});
    };
    await quoteIn('foreign-answer','someone else');

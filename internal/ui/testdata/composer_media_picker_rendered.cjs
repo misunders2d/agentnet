@@ -99,7 +99,7 @@ async function check(browser, skin, phone, {mediaPack, mediaText}) {
       const after = mixed.getByText('After the picture');
       const box = await after.evaluate(el => { const r = document.createRange(), t = el.firstChild; r.setStart(t, 0); r.setEnd(t, 5); const s = getSelection(); s.removeAllRanges(); s.addRange(r); const b = r.getBoundingClientRect(); return {x: b.x + 8, y: b.y + 8}; });
       await page.mouse.click(box.x, box.y, {button: 'right'});
-      await page.getByRole('menuitem', {name: 'Quote', exact: true}).click();
+      await page.getByRole('menuitem', {name: 'Quote and Reply', exact: true}).click();
       await composer.getByText('After', {exact: true}).waitFor();
       await composer.getByRole('button', {name: 'Cancel reply', exact: true}).click();
     }

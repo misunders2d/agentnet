@@ -87,8 +87,8 @@ export function composerReplyFollowup(dm: T.DMThread | undefined, pid: string, t
 
 // A pending outgoing message may have been selected by its local id.
 // Never bind an incoming copy by that id or prefer it over an exact match.
-export function composerReply(dm: T.DMThread, id: string) {
-  return dm.messages?.find(m => m.id === id) || dm.messages?.find(m => m.dir === "out" && m.lid === id);
+export function composerReply(dm: T.DMThread | null | undefined, id: string) {
+  return dm?.messages?.find(m => m.id === id) || dm?.messages?.find(m => m.dir === "out" && m.lid === id);
 }
 
 // A standard Reply continues only an exact request bound by stored ancestry.

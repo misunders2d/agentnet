@@ -216,7 +216,7 @@ Slack's choices. DECISIONS.md, December 26, says what each mark means.
 | Mark of a message sent on another own device | As that device knew it | Follows by encrypted own-device sync, both ways between computer and browser | `deliverysync_test.go`, `TestBrowserOwnSyncReceipts`, `TestDeliveryVectorsMatch` |
 | Corner button (MEL-966) | One round button on hover or focus. Hover it for 👍 ❤️ 😂, all emoji, Reply, "…" across the bottom edge, anchored to the opposite edge on short messages | The reaction shows at once and reverts with a reason if refused | `interaction_rendered.cjs`, `message_layout_rendered.cjs` |
 | Corner button where reacting is not allowed | It is "…" itself | as the menu | `group_guest_controls_rendered.cjs` |
-| "…" Quote | The selected words, as right-click | Shown in the message box | `message_layout_rendered.cjs` |
+| "…" Quote and Reply | The selected words, as right-click | Shown in the message box | `message_layout_rendered.cjs` |
 | "…" Save to Google Drive | Opens the dialog | as before | `review_unread_rendered.cjs`, `comic_setup_parity_check.cjs` |
 | Picture, album, video | Fills the bubble; without words, no bubble and the time on its corner | A picture that cannot be drawn returns to an ordinary file in a bubble | `message_images_rendered.cjs` |
 
@@ -287,9 +287,9 @@ The same suite confirms that an existing selected range can still be quoted
 from desktop message actions. Chromium phone-width checks and the Android 16
 WebView emulator (Comic and dark Pulp) showed one sheet with Copy text and no
 stray Quote or visible handles on both the baseline and candidate. Neither
-setup reproduced the original handles. In Chromium, long-press and double-tap
-did not establish a touch-only route to intentionally select and quote part
-of a message on either build. The reporting phone remains unverified.
+setup reproduced the original handles. On those builds, long-press and
+double-tap alone did not establish a touch-only route to an intentional
+quote. MEL-905 adds tap → hold and drag, with **Select text** as a fallback. The reporting phone remains unverified.
 
 ## Editing or deleting your guest message in a DM
 
@@ -9134,6 +9134,88 @@ fixture. The encrypted envelope format and permission checks still apply.
 Opus measured 73–274 ms from Quote to the chip in the Chromium fixture.
 Physical Android text selection and native WebKit selection remain unverified.
 
+### MEL-905 inline selection, December 30, 2026
+
+[Telegram’s gesture](https://telegram.org/blog/reply-revolution) starts
+with a tap. On Telegram Android at `6121048fa20114a8a44534ffad0758a5587be63d`,
+[ChatMessageCell.checkTextSelection](https://github.com/DrKLO/Telegram/blob/6121048fa20114a8a44534ffad0758a5587be63d/TMessagesProj/src/main/java/org/telegram/ui/Cells/ChatMessageCell.java#L5474-L5580)
+checks the selected message, supplies the text coordinates and delegates
+to TextSelectionHelper. The helper and ChatActivity paths are linked below.
+In Comic and Office the tap outlines the original bubble. The existing
+200 ms hold now starts a word range there. A drag extends it in either
+direction. Moving either handle adjusts the corresponding endpoint.
+Quote uses the desktop range mapper, then opens the existing reply draft.
+A drag before the hold scrolls. Tapping outside, scrolling, Cancel,
+Escape, a new revision or loss of reply permission dismisses selection.
+Use the sheet below for offscreen ranges or engines without shadow-aware
+caret lookup. Link gestures and unarmed holds keep their own actions.
+
+[Telegram Desktop e3301c2](https://github.com/telegramdesktop/tdesktop/blob/e3301c2cd7f70ef20f6bcd39d5c7231b30f84928/Telegram/SourceFiles/history/view/history_view_context_menu.cpp#L848-L864)
+chooses one reply action by selection and passes the quote and offset to
+the reply handler. Right-click and More show **Quote and Reply** for a
+valid selection. Without a selection, right-click shows **Reply**. More
+leaves that action on the unchanged MEL-966 hover bar.
+
+| Interaction | Evidence |
+| --- | --- |
+| Tap, hold and drag, adjust, Quote | `touch_quote.cjs` uses Chromium touch input at 390 px in groups and DMs. It checks scrolling before the hold, a multiline drag across a spoiler, Cancel, dragging in both directions, the end handle, preserved draft, zero automatic sends and the exact formatted fragment at 19/11 on explicit Send. |
+| Incoming changes | The same fixture changes only the revision or freezes the chat while a selection is active. The desktop case checks that a changed revision removes the quote choice in an open right-click menu. |
+| Both desktop menus | `group_guest_controls_rendered.cjs` checks right-click. `message_layout_rendered.cjs` checks More with and without selection and the unchanged hover controls. |
+| Android | Android 16 emulator `an14test`, WebView 133, disposable Comic group fixture. Trusted touch drag highlighted “relay, then”. Dragging the end handle extended it to “relay, then as”. Quote showed the reply with zero sends. Explicit Send captured the bold first word, offset 19, length 14, logical parent in the marker and stored parent in both reply fields. |
+
+On December 30 the four trusted Chromium touch cases took 50–74 ms from
+Quote to the visible reply chip. The handles use WebView caret positions
+and DOM ranges. The gesture uses the existing 200 ms AgentNet hold instead
+of Android’s system long-press timeout. No physical phone, shipping APK,
+TalkBack, WebKit or external skin was checked for this gesture.
+
+### MEL-905 fallback selection from message actions
+
+Telegram Android at `6121048fa20114a8a44534ffad0758a5587be63d`,
+[TextSelectionHelper.java](https://github.com/DrKLO/Telegram/blob/6121048fa20114a8a44534ffad0758a5587be63d/TMessagesProj/src/main/java/org/telegram/ui/Cells/TextSelectionHelper.java#L237-L275)
+starts with one word, adjusts the two endpoints (lines 1056–1142), then
+passes the selected message and range to Quote (lines 1810–1826).
+[ChatActivity.java](https://github.com/DrKLO/Telegram/blob/6121048fa20114a8a44534ffad0758a5587be63d/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java#L3589-L3628)
+builds a reply from those offsets. AgentNet keeps the MEL-900 hold and
+uses this word → range → reply flow inside its existing sheet. Tapping
+the first and last words and stepping either edge replaces native handles
+that a WebView may not expose. Only Quote writes the existing reply draft.
+
+| Control or state | Rendered check |
+| --- | --- |
+| Hold, Select text, first/last word, Start and End arrows, Quote, Send | `TestReplyQuoteRendered` uses Chromium touch events and taps at 390 px. Checks the exact formatting, offsets, logical ID, stored parent and pending fragment. |
+| Scroll, Cancel, Edit, hidden words, shortened links | Moving the finger scrolls without a menu. Cancel keeps typed text. Holding inside Edit leaves the editor active. The picker omits spoiler contents and disables Quote across masked spans and shortened links. |
+| Topic reply, repeated words | Tap the second occurrence inside a reply, trim one character and send. Assert the selected topic, parent and exact position, excluding the earlier quote. |
+| Keyboard and assistive technology | Open message actions with Enter. Tab to the single Word slider, move with arrow keys and select with Enter, Space or Select word. Check the accessible word, position, excerpt and updated endpoints after adjustment. |
+| Incoming changes | An edit replaces the text and resets selection. Delete, a files-only edit and loss of reply permission close the picker without a draft or empty sheet. |
+| Limits and offsets | Step over one shortened multi-leaf link. Reject masked and media ranges. Select identical sticker and GIF text in code. Send after those items and check the exact signed-body position. Accept 1,024 trimmed UTF-16 units, reject more or whitespace alone. |
+| Long messages | Use 30 KB of dispatch notes with 120 history entries, then 100 KB of notes and a dense 100 KB single paragraph with 1,200. Check touch scroll inside the picker, tap at the end, adjust and Quote. The timeline keeps its normal paging. |
+| Device answer | Answer a received device request through the picker. Verify the exact request ID and plain blockquote on the captured reply. |
+| Agent answer and follow-up | Touch in a DM and a group. Verify the ask target, follow-up execution reference, display parent and recovery when a held request fails. |
+| Existing menu and desktop controls | `TestMessageLayoutRendered` checks one sheet through release. `TestLongLinkLabelsRendered` checks link holds and taps. Desktop mouse selections and keyboard actions stay covered by `TestReplyQuoteRendered`. |
+
+December 30, 2026, initial candidate `661647c1`, Chromium at 390 px. Quote to visible
+reply chip took 74–131 ms across Comic and Office and 100–161 ms in Pulp
+(overlay from agentnet-skins `82d82e45`). A separate dark-theme check in
+each skin showed the highlight, then confirmed an incoming edit resets
+selection and disables Quote. These checks use simulated hosts.
+
+Corrected Comic and Office builds, 390 px Chromium, December 30. The
+four short touch cases took 70–94 ms from Quote to chip. Across the six
+long cases the slowest observed actions were 225 ms to open, 366 ms for
+the touch scroll, 101 ms to tap, 193 ms to adjust and 542 ms to confirm.
+The picker text used 77 child elements for 30 KB, 257 for 100 KB of
+formatted prose and 853 for the dense single paragraph. The keyboard
+check inspected the slider and live status in the accessibility snapshot.
+
+On Android 16 emulator `an14test`, a disposable WebView loaded the corrected
+Comic bundle from localhost with a synthetic group. Hold → Select text →
+tap “relay” and “ask” → move End earlier → Quote showed “relay, then as”.
+Send produced the expected formatted fragment at 19 with length 14 and
+the distinct logical and stored parent IDs in the fixture. No real send.
+The shipping APK, TalkBack speech, physical phones, WebKit, Classic and
+the corrected Pulp overlay were not tested here.
+
 ## Desktop chat edit after the run started (MEL-901)
 
 A Claude or Codex Desktop chat request edited after its run started used to
@@ -9604,7 +9686,7 @@ flips it), in every chat kind and skin:
 |---|---|
 | Read | All messages on the left with picture, name and time on top; the picture stays in view along a long message. Own messages differ by colour. Text stops at `--an-bubble-max` (40rem); a message with a table or code uses the whole column |
 | Point at a message | Small bar beside the message, level with its top; only “…” where the chat is narrow. Every message leaves room for it, so it covers no words. A following message shows its time in the left gutter |
-| "…" and right-click | The same small menu: quick reactions, More reactions, Quote (with selected text), Reply, then the other actions. Right-click opens it at the pointer |
+| "…" and right-click | The same reply choice in both menus. A valid selection changes Reply to Quote and Reply. Right-click opens it at the pointer |
 | Latest | Arrow button at the bottom right, with the count of new messages |
 
 A narrower window and phones keep own messages on the right and the sheet on
@@ -9704,3 +9786,50 @@ read only (DECISIONS.md, December 28).
 
 The page draws these through the existing guest view. No rendered or latency
 check covers this state on the second device yet.
+
+## MEL-973 · Stashed messages, December 30, 2026
+
+Inspected installed T3 Code 0.1.18, `ownerWindow-yERPV0Qm.js`
+(`mod+s` → `composer.stash`), `ChatView-C7QGXF8Z.js` (SHA-256
+`18134442ae2fe7a85bb198f8ea551ef8c585855c4947f87388fe001a596a278a`,
+`hG` captures prompt, reply and files, suppresses duplicate input and checks
+durability), and `ChatMarkdown-BcFG7Ecq.js` (restore and delete drawer).
+Reused the shortcut and multiple-entry picker. Empty input always opens the
+list, even for one entry. Also inspected Telegram Desktop
+[`a8de5f92` StashManager](https://github.com/telegramdesktop/tdesktop/blob/a8de5f928ba68197195e6e752293af39d4db8e6c/Telegram/SourceFiles/history/view/controls/history_view_compose_stash.cpp#L101-L252).
+Reused its history and topic selection, file and reply capture, and
+applicability check. AgentNet offers no direct send or single-slot swap.
+Restore copies to an empty draft. Only confirmed deletion removes a stash.
+
+| Control or state | Local response | Completion or recovery |
+| --- | --- | --- |
+| Composer Ctrl+S / Cmd+S, Stash current draft | Stashing status, draft still editable | Only committed, unchanged input clears. A failed copy or transaction keeps the draft. Repeats during the write do nothing. |
+| Empty shortcut, archive button, Close / Escape | Open the chat or topic list, or dismiss it | Newest first, text and filenames. Display storage errors. |
+| Restore | Restoring status, or disabled with Stash current draft first | Recheck live membership, keys, reply target and empty composer. Restore local Files and encoded text with reply context. |
+| Delete, Cancel, Confirm delete | Show or dismiss confirmation, then Deleting status | Remove metadata and files together. Failure keeps the row. |
+
+`TestComposerStashesRendered` uses isolated Chromium profiles, inert host
+routes and the Comic and Office builds. It checks keyboard and touch, no
+send or schedule, a process restart after removing the source file, actual
+restored bytes, mentions, quote, reply, active draft conflict, cancellation,
+deletion, blocked and aborted transactions, identity changes, read-only
+mode, DM, group, topic and agent thread separation.
+
+The storage key identifies the workspace, local owner and device, chat
+and topic. Recipient checks run separately on restore. A new linked device
+or unrelated helper leaves the list intact. A changed audience, missing
+reply or replaced agent blocks restoration while keeping the entry and its
+files available to the same owner for deletion. A missing DM recipient
+blocks opening the editor. On the failed chat screen, the same owner can
+still list or delete saved entries. One frozen member cannot
+prevent an ordinary group stash. A reply matches its stored ID first, then
+only an outgoing logical ID. The rendered check covers these changes and
+`TestComposerOwnGroupCurrentAttempt` checks both ID paths.
+
+Stashes stay in the web view's IndexedDB. The browser uses its site origin.
+Desktop reuses the home’s saved loopback port when available
+(`cmd/agentnet/app.go`, `appRunner.listen`). Android remembers and requires
+its port (`AgentNetApp.kt`, `mobile/core/app.go`). A different origin or
+browser profile cannot open the earlier store. Clearing site data removes it.
+The renderer test simulates Android host settings. Native app restarts and
+the release responsiveness matrix remain separate checks.

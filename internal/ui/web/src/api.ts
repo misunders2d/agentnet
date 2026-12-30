@@ -62,13 +62,20 @@ export type NotificationSound = T.NotificationSound & { source: "system" | "chim
 const q = (path: string, params: Record<string, string>) =>
   path + "?" + Object.entries(params).map(([k, v]) => k + "=" + encodeURIComponent(v)).join("&");
 
+// A browser missing its peer record can omit the view (personView(undefined)).
+// Use the native empty display shape. It carries no recipient identity.
+// Never normalize the loaded thread. A missing DM peer must fail the open.
+const withPeer = (d: T.DMSummary): T.DMSummary =>
+  d.peer ? d : {...d, peer:{address:"", label:"", state:""}};
+
 export function api(host: Host) {
   const get = <R>(path: string) => host.api<R>(path);
   const post = <R>(path: string, body: unknown) => host.api<R>(path, body);
   return {
     host,
     // topics=1: archived topics are counted, not listed (they are paged through topics below).
-    overview: () => get<T.Overview>("/api/overview?topics=1"),
+    overview: () => get<T.Overview>("/api/overview?topics=1").then(o =>
+      o.dms?.some(d => !d.peer) ? {...o, dms:o.dms.map(withPeer)} : o),
     unread: (p: { after?: string; limit?: number } = {}) => get<T.UnreadPage>(q("/api/unread", Object.fromEntries(Object.entries(p).filter(([,v])=>v!==undefined&&v!=="").map(([k,v])=>[k,String(v)])))),
     schedules: (conv = "", all = false) => get<T.ScheduledSend[]>(q("/api/schedules", { conv, all: all ? "1" : "0" })),
     schedule: (id: string) => get<T.ScheduledSend>(q("/api/schedules", { id })),
