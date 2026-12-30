@@ -4656,6 +4656,7 @@ export class Engine {
         await put(this.store, "pins", d.address, { ...pin, pending: { json: d.json, fingerprint: d.fingerprint } });
       }
     }
+    if (this.connected) this.syncNotify().catch(() => {});
   }
 
   // The person whose current devices include address (with fingerprint fp, if given).
@@ -5040,6 +5041,7 @@ export class Engine {
     if (p.state === "self") return p;
     const f = { ...p, state: "conflict" };
     await put(this.store, "persons", p.person, f);
+    if (this.connected) this.syncNotify().catch(() => {});
     this.changed();
     return f;
   }
@@ -7452,7 +7454,7 @@ export class Engine {
       copies.push(await this.groupCarrierCopy(packet.root,wire.SubGroupContext,{v:1,seq:packet.state.seq,hash:await wire.groupStateHash(packet.state)},wire.groupContextJSON(update),target.device,{pid:target.pid},true));
     }
     await this.store.write([{s:"kv",k:"group/"+conv,v:next},...copies.map(v=>({s:"outbox",k:v.id,v}))],checks);this.changed();
-    if (this.connected) this.notifyState().then(st => st.enabled ? this.syncNotify() : undefined).catch(() => {});
+    if (this.connected) this.syncNotify().catch(() => {});
     if(this.connected)for(const rec of copies)await this.post(rec);
     return {queued:true};
   }
@@ -7779,7 +7781,7 @@ export class Engine {
     for(const resourceTurn of resourceTurns)ops.push(...await this.sharedTopicTitleOps(resourceTurn,this.fp,finalChecks));
     if(invitation) {const k="group-invitation/out/"+invitation,row=await this.groupRead(finalChecks,"kv",k);if(!row || row.status!=="accepted") throw Error("Exact accepted invitation missing.");const {last_error,...done}=row;void last_error;ops.push({s:"kv",k,v:{...done,status:"published"}});}
     await this.store.write(ops,finalChecks);this.changed();this.syncInvitations().catch(()=>{});
-    if (this.connected) this.notifyState().then(st => st.enabled ? this.syncNotify() : undefined).catch(() => {});
+    if (this.connected) this.syncNotify().catch(() => {});
     for(const rec of copies) if(rec.state==="queued") await this.post(rec);
     return packet;
   }
@@ -9189,7 +9191,7 @@ export class Engine {
       if (ops.some(o => o.s === "inbox" && o.v?.conv && !o.v.control && !o.v.sub && ["question", "task"].includes(o.v.kind))) { this.retryHeld().catch(() => {}); this.retryPendingReceives().catch(() => {}); }
       if (ops.groupCarrier) this.recoverGroupIntents().catch(() => {});
       if (this.connected && ops.some(o => o.s === "convs" || o.s === "kv" && o.k.startsWith("group/") && o.v?.context || o.s === "inbox" && o.v?.sub === "event")) {
-        this.notifyState().then(st => st.enabled ? this.syncNotify() : undefined).catch(() => {});
+        this.syncNotify().catch(() => {});
       }
       this.reminderWake();if(ops.reminderSync||ops.some(o=>o.s==="kv"&&o.k.startsWith("reminder-mark/")))this.syncReminders().catch(()=>{});if(ops.blockSync)this.syncBlocks().catch(()=>{});
       if(ops.topicSync)this.syncTopicTitles().catch(()=>{});
@@ -14658,9 +14660,9 @@ export class Engine {
     const out = new Map();
     if (group) { out.group=packet;out.epochs=new Map();out.groupInvites=new Set();out.roomEvents=new Set();out.roomAuthors=new Map();out.historyTaskEpochs=historyTaskEpochs||this.historyTaskEpochs?.get(currentPacket); }
     const aliases=group?await this.logicalPersons():null;
-    for (const member of group ? await this.logicalGroupMembers(packet) : root.members) {
+    for (const member of group ? await this.logicalGroupMembers(packet,aliases) : root.members) {
       let p = group ? await this.groupRead(checks, member.person === this.me?.person ? "kv" : "persons", member.person === this.me?.person ? "person" : member.person) : member.person === this.me?.person ? this.me : await this.store.get("persons", member.person);
-      if (p && p.state !== "conflict" && p.hashes.includes(group ? member.roster : wire.rootMember(root, p.person))) {
+      if (p && p.state !== "conflict" && p.hashes?.includes(group ? member.roster : wire.rootMember(root, p.person))) {
         if(group){const id=aliases.get(p.person)||p.person;if(id!==p.person)p=await this.groupRead(checks,id===this.me?.person?"kv":"persons",id===this.me?.person?"person":id);}
         if(!p||!["pinned","self"].includes(p.state))continue;
         out.set(p.person,p);
@@ -15487,7 +15489,7 @@ export class Engine {
     this.changed();
     try {
       await this.syncNotify();
-      return true;
+      return (await this.notifyState()).synced >= st.rev;
     } catch (e) {
       return false;
     }
@@ -15511,14 +15513,17 @@ export class Engine {
     for (const g of view?.groups || await this.store.prefix("kv","group/")) if (g?.root && g.context && Array.isArray(g.records)) {
       try {
         const conv = wire.parseGroupContext(g.context).state.conv, packet = await this.groupCurrent(conv);
-        if (!wire.groupMember(packet.state, this.me?.person)) continue;
-        // A frozen member loses only their own eligibility, as for group sends.
-        for (const p of await this.groupPeople(packet, [], [])) if (p.person !== this.me.person) eligible.add(p.person);
-        chats.push({id:conv,kind:"group",root:g.root});
+        // groupCurrent checks the reader's logical admission and latest head.
+        // Resolve each signed member independently, as for participation.
+        const chat = {id:conv,kind:"group",root:g.root};
+        const members = await this.dmMembers(chat, [], [], packet);
+        if (!members.has(this.me.person)) continue;
+        for (const person of members.keys()) if (person !== this.me.person) eligible.add(person);
+        chats.push(chat);
       } catch (_) { /* unavailable/current membership is not a notification grant */ }
     }
     const people = view?.persons || await this.store.all("persons");
-    const devices = people.filter(p => eligible.has(p.person) && p.state !== "conflict").flatMap(p => p.devices);
+    const devices = people.filter(p => eligible.has(p.person) && p.state === "pinned").flatMap(p => p.devices);
     const pins = devices.length ? await this.store.getMany("pins", devices.map(d => d.address)) : [];
     for (const [i,d] of devices.entries()) {
       const pin = pins[i];
@@ -15536,27 +15541,31 @@ export class Engine {
     return [...exact.values()];
   }
 
-  // Reconnect and incoming membership changes can overlap. Serialize the
-  // entire snapshot + PUT, combining a burst into one fresh read after the
-  // current attempt, even when that attempt failed.
+  // One writer. A change during a read discards that snapshot. A change
+  // during a PUT follows it. All callers wait for the final relay response.
   syncNotify() {
-    if (this.notifyQueued) return this.notifyQueued;
-    const send = () => {
-      this.notifyQueued = null;
-      return this.sendNotifyPrefs();
-    };
-    this.notifyQueued = (this.notifySending || Promise.resolve()).then(send, send);
-    this.notifySending = this.notifyQueued;
-    return this.notifyQueued;
+    this.notifyAgain = true;
+    if (!this.notifySending) this.notifySending = Promise.resolve().then(async () => {
+      try {
+        while (this.notifyAgain) {
+          this.notifyAgain = false;
+          try { await this.sendNotifyPrefs(); }
+          catch (e) { if (!this.notifyAgain) throw e; }
+        }
+      } finally { this.notifySending = null; }
+    });
+    return this.notifySending;
   }
 
   // Confirm only what this attempt sent. A later change stays pending.
   async sendNotifyPrefs() {
     const st = await this.notifyState();
-    if (!(await this.notifyInfo())) return;
+    if ((!st.enabled && st.synced >= st.rev) || !(await this.notifyInfo())) return;
     const mutes = [];
     for (const conv of await this.effectiveNotifyMutes(st)) mutes.push(await wire.notifyChannel(conv, this.fp));
-    await this.call("PUT", "/v1/notify/prefs", { enabled: st.enabled, senders: await this.notifySenders(st), mutes });
+    const senders = await this.notifySenders(st);
+    if (this.notifyAgain) return;
+    await this.call("PUT", "/v1/notify/prefs", { enabled: st.enabled, senders, mutes });
     const now = await this.notifyState();
     if (now.synced < st.rev) {
       await put(this.store, "kv", "notify", { ...now, synced: st.rev });

@@ -17,7 +17,7 @@ import { skin as brand } from "./skin/brand";
 import { share } from "./structural";
 import { scheduleSaves, type ScheduleSave } from "./schedule-saves";
 import { chatPreferences } from "./chat-preferences";
-import { checkMoved, deletedMessage, exactLanding, failedLanding, failedOpen, leaveUnloaded, nothingOpen, startLanding, viewRequests } from "./exact-landing";
+import { checkMoved, deletedMessage, exactLanding, failedOpen, leaveUnloaded, nothingOpen, startLanding, viewRequests } from "./exact-landing";
 import { clearScheduledDraft, type ScheduleAttempt } from "./features/Composer.schedule-model";
 import { replyText } from "./reply-quote.mjs";
 import { canRetireMessageChange, contentVersion, messageChangeKey, messageVersion, messageMatches, changeConfirmed, presentMessage, queuedRev, type MessageChange } from "./message-changes";
@@ -122,11 +122,12 @@ export class Store {
   private toastSeq = 0;
   private focusSeq = 0;
   private topicFocusSeq = 0;
-  private messageRefresh: { target: MessageLanding["target"]; again: boolean; manual: boolean; promise: Promise<void> } | null = null;
   private alive = true;
   private unreadReturn: Open = null;
   private landing = exactLanding({
     api: () => this.api, cached: id => this.state.views[id], self: () => this.state.overview?.me.fingerprint,
+    alive: () => this.alive, get: () => this.state, set: patch => this.set(patch), errorText,
+    resolve: (target, current, automatic) => this.resolveMessageLanding(target, current, automatic),
     publish: () => { for (const fn of this.subs) fn(); },
     enter: ({ open, row, topic }, view) => {
       this.unreadReturn = row ? open : null;
@@ -1649,20 +1650,16 @@ export class Store {
         if (!this.alive) return;
         try {
           this.namesRead.clear();
-          // A notification can miss its row just before disconnect. Finish
-          // the exact landing from the fresh chat while the list catches up.
-          // Legacy searches and unresolved targets still retry after reload.
-          const target = this.state.messageLanding?.target, conv = target?.context?.conv;
-          const chat = this.refreshOpen().then(loaded => {
-            const landing = this.state.messageLanding;
-            if (loaded && target && conv && landing?.target === target && !landing.busy && this.state.open?.id === conv &&
-                messageProof(this.state.views[conv], target.id, target.context?.dir) === "here") {
-              return this.retryMessageLanding(true);
-            }
-          });
-          await Promise.all([this.reload(false), chat]);
+          // A bound tap never waits for the list or an unrelated chat.
+          const target = this.landing.recoveryTarget(), conv = !target?.reminder && target?.context?.conv;
+          const open = this.state.open;
+          const same = conv && open?.kind === "dm" && open.id === conv;
+          const chat = same ? this.loadOpen(open, true) : this.refreshOpen();
+          const tap = conv && !same ? this.retryMessageLanding(true) : undefined;
+          await Promise.all([this.reload(false), chat, tap]);
           this.listen();
-          await this.retryMessageLanding();
+          // Legacy lookup needs the refreshed list. Never retry a later tap.
+          if (target && this.state.messageLanding?.target === target) await this.retryMessageLanding();
           return;
         } catch (e) {
           // The daemon was replaced under a workspace of this computer: the
@@ -1872,7 +1869,7 @@ export class Store {
     }
     const previous = this.state.messageLanding;
     if (previous?.busy && !!previous.target.reminder === !!source && previous.target.id === id && previous.target.context?.conv === context?.conv && previous.target.context?.dir === context?.dir) {
-      await (this.messageRefresh?.promise || this.retryMessageLanding()); return;
+      await (this.landing.messageRequest || this.retryMessageLanding()); return;
     }
     this.dismissMessageLanding();
     const reminder = source && this.landing.reminder(id, context?.conv, this.threadPeer(id), source.from, this.state.overview?.me.address);
@@ -1884,30 +1881,7 @@ export class Store {
 
   dismissMessageLanding() { this.landing.cancel(); if (this.state.messageLanding) this.set({ messageLanding: null }); }
 
-  retryMessageLanding(automatic = false, asked = false): Promise<void> {
-    const landing = this.state.messageLanding;
-    if (!landing || !this.alive || landing.deleted || landing.final || landing.returned && !asked) return Promise.resolve();
-    if (this.messageRefresh?.target === landing.target) {
-      this.messageRefresh.again = true;
-      this.messageRefresh.manual ||= !automatic;
-      return this.messageRefresh.promise;
-    }
-    const run = { target: landing.target, again: false, manual: !automatic, promise: Promise.resolve() };
-    const current = () => this.alive && this.state.messageLanding?.target === run.target;
-    run.promise = Promise.resolve().then(async () => {
-      do {
-        run.again = false;
-        if (!current()) return;
-        const pendingAutomatic = !run.manual;
-        run.manual = false;
-        this.set({ messageLanding: { ...this.state.messageLanding!, returned: false, opening: !pendingAutomatic && !!run.target.reminder, busy: true, error: "" } });
-        try { await this.resolveMessageLanding(run.target, current, pendingAutomatic); }
-        catch (e) { if (current()) this.set(failedLanding(this.state, errorText(e), e)); }
-      } while (current() && run.again && !this.state.messageLanding?.deleted && !this.state.messageLanding?.final && !this.state.messageLanding?.returned);
-    }).finally(() => { if (this.messageRefresh === run) this.messageRefresh = null; });
-    this.messageRefresh = run;
-    return run.promise;
-  }
+  retryMessageLanding = this.landing.retryMessage;
 
   private async resolveMessageLanding(target: MessageLanding["target"], current: () => boolean, automatic = false) {
     const { id, context } = target;
@@ -2003,6 +1977,7 @@ export class Store {
   private async loadOpen(o: Open = this.state.open, fresh = false): Promise<boolean> {
     if (!o) return false;
     const visit = this.readAcknowledged;
+    const target = this.recovering ? this.state.messageLanding?.target : undefined;
     const wanted = () => this.alive && (this.state.open === o || this.state.pending === o);
     const { result: ahead, seq: fetchSeq } = this.views.read(this.api, o, fresh);
     try {
@@ -2042,6 +2017,11 @@ export class Store {
       const group = o.kind === "thread" ? this.archivedRead(v) : undefined;
       if (this.confirmedReads.has(group ? "archived:" + group.group : JSON.stringify([o.kind, o.id]))) this.confirmReadOverview(o, v);
       if (newHost) void this.loadAgentNames();
+      // A newer view may finish before the recovery read it superseded.
+      // Only the applied view can prove the bound row or its deletion.
+      if (applied && target && !target.reminder && target.context?.conv === o.id &&
+          this.state.messageLanding?.target === target && messageProof(v, target.id, target.context.dir) !== "unknown")
+        void this.retryMessageLanding(true);
       this.markOpenRead();
       if (o.kind === "dm") void this.loadTyping();
       return applied;

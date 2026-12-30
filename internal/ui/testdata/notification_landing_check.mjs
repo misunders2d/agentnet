@@ -25,6 +25,7 @@ function fixture(workspace = 'default') {
       if (path.startsWith('/api/agents')) return { agents: [] };
       if (path.startsWith('/api/dm?')) { const id = new URL(path,'https://fixture.test').searchParams.get('id'), view = f.views.get(id), gate = f.dmGates.get(id); if (gate) await gate.promise; if (!view) throw Error('Scope unavailable'); return view; }
       if (path.startsWith('/api/thread?')) { const id=new URL(path,'https://fixture.test').searchParams.get('id'); if(!f.threads.has(id))throw Error('Not a device thread');return f.threads.get(id); }
+      if (path==='/api/act' && body?.do==='read') return {};
       if (path.startsWith('/api/typing') || path === '/api/refresh') return {};
       throw Error('Unexpected route: ' + path);
     } };
@@ -189,6 +190,79 @@ assert(backStart>=0,'actual native Back callback remains registered');
 const backEnd=main.indexOf('\n  });',backStart);
 assert(backEnd>backStart,'extract only the registered callback, before later mount setup');
 const backSource=stripTypeScriptTypes(main.slice(backStart+'const stopBack = host.onBack?.('.length,backEnd)+'\n  }');
+// Recovery must finish the exact local lookup even when the list, an
+// unrelated pane or the superseded read has not returned.
+for (const mode of ['cold','other','deleted','superseded','wrong-direction','focused','busy']) {
+  const f=fixture(), gate=deferred(), old=deferred();
+  f.failOverview=mode==='cold';
+  await f.store.start();
+  f.failOverview=false;
+  if(mode==='other'){
+    f.views.set(other,{id:other,messages:[]});
+    await f.store.open({kind:'dm',id:other});
+    f.dmGates.set(other,old);
+  }
+  if(['cold','other','busy'].includes(mode))f.views.delete(conv);
+  else f.views.set(conv,{id:conv,messages:[]});
+  if(mode==='busy')f.dmGates.set(conv,old);
+  const initial=f.store.openMessage(mid,{conv,dir:'in'});
+  if(mode==='busy'){await tick();f.dmGates.delete(conv);}else await initial;
+  assert(f.store.get().messageLanding);
+  const row={id:mid,kind:'message',dir:mode==='wrong-direction'?'out':'in',topic,unread:true,deleted:mode==='deleted'};
+  const arrived={id:conv,messages:[row,{id:next,kind:'message',dir:'in',unread:true}]};
+  f.views.set(conv,arrived);
+  if(mode==='superseded'){f.dmGates.set(conv,old);f.views.set(conv,{id:conv,messages:[]});}
+  f.calls.length=0;f.overviewGate=gate;
+  f.env.document.hasFocus=()=>mode==='focused';
+  const recovery=f.store.recover([0]);
+  try {
+    await tick();
+    if(mode==='superseded'){
+      f.dmGates.delete(conv);f.views.set(conv,arrived);
+      await f.store.loadOpen(f.store.get().open,true);await tick();
+    }
+    assert(f.calls.some(c=>c.path.startsWith('/api/overview')));
+    assert(!f.calls.some(c=>c.path.startsWith('/api/thread?')),'never guess a device thread');
+    assert.equal(f.calls.filter(c=>c.path.startsWith('/api/dm?')&&c.path.includes(conv)).length,mode==='superseded'?2:1,mode+' reads the exact target once');
+    const state=f.store.get();
+    if(mode==='deleted'||mode==='wrong-direction'){
+      assert.equal(state.open?.focus,undefined);
+      assert.equal(!!state.messageLanding?.deleted,mode==='deleted');
+      assert(state.messageLanding?.error);
+    } else {
+      assert.equal(state.open?.focus,mid,mode+' resolves before overview');
+      assert.equal(state.messageLanding,null);assert.equal(f.store.draft(conv).topic,topic);
+      assert(!f.calls.some(c=>c.body),'opening alone reads nothing');
+      f.store.reportVisible(state.readVisit,[row]);
+      const reads=f.calls.filter(c=>c.body?.do==='read');
+      assert.equal(reads.length,mode==='focused'?1:0,'only a focused visible row is read');
+      if(reads.length)assert.deepEqual([...reads[0].body.ids],[mid]);
+    }
+  } finally {old.resolve();gate.resolve();await Promise.all([recovery,initial]);await tick();f.store.stop();}
+}
+
+for (const cancel of ['back','chat','tap']) {
+  const f=fixture();await f.store.start();f.views.delete(conv);
+  await f.store.openMessage(mid,{conv,dir:'in'});
+  f.views.set(conv,{id:conv,messages:[{id:mid,dir:'in'}]});
+  f.views.set(other,{id:other,messages:[{id:next,dir:'in'}]});
+  const held=deferred();f.dmGates.set(conv,held);f.overviewGate=deferred();
+  const recovery=f.store.recover([0]);await tick();
+  try {
+    assert(f.store.get().messageLanding?.busy,'exact retry in flight');
+    if(cancel==='back'){
+      const back=runInNewContext(backSource,{store:f.store,root:{getRootNode:()=>({activeElement:null}),querySelectorAll:()=>[]},app:{querySelector:()=>null}});
+      assert.equal(back(),true);
+    }else if(cancel==='chat')await f.store.open({kind:'dm',id:other});
+    else await f.store.openMessage(next,{conv:other,dir:'in'});
+    held.resolve();await tick();
+    assert.equal(f.store.get().messageLanding,null);
+    assert.equal(f.store.get().open?.id,cancel==='back'?undefined:other);
+    if(cancel==='tap')assert.equal(f.store.get().open.focus,next);
+  } finally {held.resolve();f.overviewGate.resolve();await recovery;f.store.stop();}
+}
+console.log('PASS bound recovery under held overview: cold/offline, other pane, supersession, deletion, direction, focus, Back, navigation and second tap');
+
 // A normal row carries last_id as a topic preview, never an exact jump past
 // the first unread. A native tap still binds its original message exactly.
 {

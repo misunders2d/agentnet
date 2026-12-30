@@ -513,25 +513,26 @@ Reused the Telegram Android account recovery flow recorded under MEL-911
 sender list from verified local membership. Its signed withdrawals, device
 pins and per-device sender list are AgentNet-specific.
 
-Two reopens over the same store exposed a group-only difference. A frozen
-member caused every other sender in that group to disappear from the
-preferences sent to the relay. The existing group-send check now skips just
-that person. A local withdrawal also left the group's senders eligible until
-a new group state arrived. The browser checks the reader's current admission
-and refreshes preferences on leave and on reconnect. A separate delayed
-reconnect could replace a newer sender list with an empty one. The browser
-now completes one preference write at a time and combines waiting changes
-into one fresh snapshot.
+Two reopens over the same store showed that one frozen or unproved roster
+could clear every sender in the group. The browser now uses the existing
+participation resolver to check each signed admission separately, including
+the reader's verified account recovery. It still requires the current
+group head and exact device pins. A local withdrawal removes group-only
+senders immediately, preserving independent DMs. Connected roster pins and
+freezes refresh preferences too.
 
-- `TestBrowserGroupCarrierEngineMatchesGo` (935 checks) and
-  `TestBrowserGroupCarrierRealIndexedDB/carriers` (291 Chromium checks)
-  passed, including signed group send hints, channel resolution, visible
-  suppression, two reopens, connected withdrawal and reconnect.
-- `TestBrowserNotifyReconnect` failed with the stale write before the fix
-  and passes with delayed and failed reads. `TestBrowserEngineNotify`
-  checks DM preferences with a local relay. Hub `TestNotify` cases for
-  eligibility, grace, dispatch and rechecks and `TestServiceWorker` passed
-  with synthetic delivery.
+- `TestBrowserGroupCarrierEngineMatchesGo` and
+  `TestBrowserGroupCarrierRealIndexedDB/carriers` cover reopens, missing
+  and stale rosters, pending and mismatched pins, recovered self, a head
+  gap, an active outside agent, connected withdrawal and reconnect.
+- `TestBrowserNotifyReconnect` holds the sender read and relay response
+  separately. A queued change discards an unsent snapshot. A PUT already
+  in flight finishes before the next starts. Original and queued callers
+  wait for the fresh response, including failure. A missing relay offer
+  leaves the revision pending. `TestBrowserEngineNotify` checks DM
+  preferences with a local relay.
+- Earlier Hub `TestNotify` cases for eligibility, grace, dispatch and
+  rechecks and `TestServiceWorker` passed with synthetic delivery.
 - First-batch realm, newest-first participation and Recent order checks
   passed. No old refusals were released. These fixtures do not identify the
   cause of the reported missing banner. A locked iPhone still needs separate
@@ -8598,6 +8599,13 @@ prompt up past 1,100 ms with the overview blocked, even after the row was
 available. A successful chat refresh now completes the same pending tap
 when the chat, message and direction match. The legacy search still gets
 the refreshed list. An unfocused refresh sends no read acknowledgement.
+
+`TestComicNotificationLanding` also holds the overview after an offline
+miss with no chat or another chat open. It checks a superseding view,
+a stalled first lookup, deletion, wrong direction, Back, navigation and
+a second tap. Only a visible row in a focused visit is acknowledged.
+These are Store checks. The rendered measurements below predate this
+extended recovery coverage.
 
 `TestComicNotificationLandingRendered` ran against freshly bundled source in
 390 px Chromium with the Android host fixture. Times in ms from navigation

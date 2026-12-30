@@ -478,14 +478,51 @@ export async function checks(v, realIDB=false, requireWarmRecovery=false, contro
     const senders=prefs.at(-1).senders;
     check(senders.some(s=>s.address===bobPub.address)&&!senders.some(s=>s.address===alicePub.address),'reopening keeps the verified group sender when another member is frozen');
    }
+   const senders=async()=>new Set((await phone.e.notifySenders(await phone.e.notifyState())).map(s=>s.address));
+   for(const partial of [undefined,{...alice,hashes:[]},{...alice,hashes:undefined}]){
+    await phone.st.write([{s:'persons',k:alice.person,v:partial}]);
+    const current=await senders();
+    check(current.has(bobPub.address)&&!current.has(alicePub.address),'absent or stale roster excludes only the unproved member');
+   }
    await phone.st.write([{s:'persons',k:alice.person,v:alice}]);
+   const pin=await phone.st.get('pins',alicePub.address);
+   for(const changed of [{...pin,pending:{fingerprint:'b'.repeat(64)}},{...pin,fingerprint:'b'.repeat(64)}]){
+    await phone.st.write([{s:'pins',k:alicePub.address,v:changed}]);
+    const current=await senders();
+    check(current.has(bobPub.address)&&!current.has(alicePub.address),'pending or mismatched pin cannot alert');
+   }
+   await phone.st.write([{s:'pins',k:alicePub.address,v:pin}]);
+   const head='group-head/'+conv,prior=await phone.st.get('kv',head);
+   await phone.st.write([{s:'kv',k:head,v:{seq:states[0].seq+1,hash:'f'.repeat(64)}}]);
+   check(!(await senders()).size,'head ahead of verified group state supplies no grant');
+   await phone.st.write([{s:'kv',k:head,v:prior}]);
    phone.e.connected=true;
    phone.e.post=async()=>{};
-   await phone.e.leaveGroup(conv);
-   for(let i=0;i<100&&prefs.length===2;i++)await new Promise(r=>setTimeout(r,5));
-   check(prefs.length===3&&!prefs.at(-1).senders.length,'connected withdrawal refreshes group-only senders');
+   await phone.e.freeze(alice);await phone.e.notifySending;
+   check(prefs.length===3&&prefs.at(-1).senders.some(s=>s.address===bobPub.address)&&!prefs.at(-1).senders.some(s=>s.address===alicePub.address),'connected freeze removes only that sender');
+   // Simulate a later first pin from the signed chain, never unfreeze a fork.
+   await phone.st.write([{s:'persons',k:alice.person}]);
+   phone.e.chain=async person=>{check(person===alice.person,'exact roster request');return [await wire.parseRoster(v.challenge.rosters[0])];};
+   await phone.e.pinChain(alice.person);await phone.e.notifySending;
+   check(prefs.length===4&&prefs.at(-1).senders.some(s=>s.address===alicePub.address),'connected roster pin restores verified sender');
+   const dm=await wire.newRoot(keys,{person:phone.e.me.person,roster:phone.e.me.hash,address,fingerprint:phone.e.fp},{person:alice.person,roster:alice.hash}),id=await wire.rootID(dm);
+   await phone.st.write([{s:'convs',k:id,v:{id,kind:'dm',peer:alice.person,root:wire.rootJSON(dm),creator:address}}]);
+   await phone.e.leaveGroup(conv);await phone.e.notifySending;
+   check(prefs.length===5&&prefs.at(-1).senders.length===1&&prefs.at(-1).senders[0].address===alicePub.address,'connected withdrawal removes group-only senders and retains DM');
    await phone.e.reconcileNotify();
-   check(prefs.length===4&&!prefs.at(-1).senders.length,'reconnect respects withdrawal before the next signed group update');
+   check(prefs.length===6&&prefs.at(-1).senders.length===1&&prefs.at(-1).senders[0].address===alicePub.address,'reconnect respects withdrawal before the next signed group update');
+   await phone.close();
+  }
+  {
+   const phone=await world();await phone.receive(c.proof);await phone.receive(c.context);
+   const old={...phone.e.me,state:'pinned',email:'reader@example.test'},fresh=await wire.newKeys(),addr='browser/recovered';
+   const own={...await phone.e.personRecord([await wire.newRoster(fresh,addr,'Reader')],'self',null),email:old.email};
+   phone.e.me=own;phone.e.address=addr;phone.e.fp=own.devices[0].fingerprint;phone.e.keys=fresh;
+   await phone.st.write([{s:'kv',k:'person',v:own},{s:'persons',k:old.person,v:old},{s:'kv',k:'continuity-head/'+old.person,v:{person:old.person,hash:old.hash}}]);
+   check(!(await phone.e.notifySenders({})).length,'matching email alone does not admit a reader');
+   await phone.st.write(old.devices.map(d=>({s:'kv',k:'revoked-device/'+d.address+'/'+d.fingerprint,v:d})));
+   const senders=await phone.e.notifySenders({});
+   check(senders.some(s=>s.address===bobPub.address)&&senders.some(s=>s.address===alicePub.address)&&!senders.some(s=>s.address===address),'verified recovered reader inherits logical admission without old self alerts');
    await phone.close();
   }
   w=await world();await w.receive(c.proof);await w.receive(c.context);
@@ -722,6 +759,13 @@ export async function checks(v, realIDB=false, requireWarmRecovery=false, contro
   check(!await w.st.get('kv','room-memberships/'+conv),'rejected carrier installs no membership metadata');
   await w.receive(c['p6-memberships']);
   for(const pid of [v.participations['p6-source'],v.participations['p6-target']])check((await w.e.agentConv(pid)).info.member&&(await w.e.agentConv(pid)).info.state==='active','quiet original membership carrier restores same accepted PID');
+  {
+   const bob=await w.st.get('persons',v.challenge.rosters[1].person);
+   await w.st.write([{s:'persons',k:bob.person,v:{...bob,hashes:[]}}]);
+   const senders=await w.e.notifySenders({});
+   check(senders.some(s=>s.address==='dana/desk')&&!senders.some(s=>s.address===bobPub.address),'active outside agent remains eligible with an unrelated missing member proof');
+   await w.st.write([{s:'persons',k:bob.person,v:bob}]);
+  }
   check((await w.e.groupThread(conv)).messages.length===0,'membership carrier supplies no earlier body');
   await w.reload();
   check((await w.e.agentConv(v.participations['p6-target'])).info.member,'membership proof survives reload');
