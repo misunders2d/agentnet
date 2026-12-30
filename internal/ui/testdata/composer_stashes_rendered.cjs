@@ -313,6 +313,11 @@ async function empty() {
     await trigger.tap(); await button("Restore").tap();
     await value("plain device draft");
     await page.getByRole("list",{name:"Files to send"}).getByText("device.png").waitFor();
+    // A restored draft does not make a legacy device thread writable.
+    await page.locator('form[data-conv] button[type=submit]').tap();
+    await page.getByText(/Old device conversations are read only now/).first().waitFor();
+    assert.equal(await field.inputValue(),"plain device draft");
+    assert(await page.getByRole("list",{name:"Files to send"}).getByText("device.png").isVisible());
     await noSend();
     console.log("Restart, file bytes, quote, targets, keyboard, touch, unseen draft revisions, storage failures, held/aborted writes, read-only, device pins, identity and chat scopes passed. No sends.");
   } catch (error) {

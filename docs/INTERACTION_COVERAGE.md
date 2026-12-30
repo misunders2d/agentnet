@@ -68,7 +68,10 @@ checks pending, duplicate, stale, Stop and refused changes. Simulated
 Android visibility and service callbacks after denial keep the reason
 visible. Restoring permission clears the warning without enabling the
 service. A failed start remains visible after a stopped callback and
-clears on retry. In `notifychoices`,
+clears on retry. On Android 16 emulator `an14test` at `16e8ef34`, denying
+notification permission left the switch off and the refusal visible
+through Home and return. Activity logs confirmed pause and resume.
+In `notifychoices`,
 64 shortcut and switch actions at normal and 10× history, normal and held
 callbacks, gave local feedback within 31 ms. Simulated results took up to
 1,139 ms. A refusal initially appeared below the fold at 320 px. The error
@@ -9236,6 +9239,7 @@ leaves that action on the unchanged MEL-966 hover bar.
 | Incoming changes | The same fixture changes only the revision or freezes the chat while a selection is active. The desktop case checks that a changed revision removes the quote choice in an open right-click menu. |
 | Both desktop menus | `group_guest_controls_rendered.cjs` checks right-click. `message_layout_rendered.cjs` checks More with and without selection and the unchanged hover controls. |
 | Android | Android 16 emulator `an14test`, WebView 133, disposable Comic group fixture. Trusted touch drag highlighted “relay, then”. Dragging the end handle extended it to “relay, then as”. Quote showed the reply with zero sends. Explicit Send captured the bold first word, offset 19, length 14, logical parent in the marker and stored parent in both reply fields. |
+| Android Back | On the same emulator at `16e8ef34`, Back after tapping a message dismissed the selection prompt and kept the chat and draft open. This offline check stopped before dragging or submitting a quote. |
 
 On December 30 the four trusted Chromium touch cases took 50–74 ms from
 Quote to the visible reply chip. The handles use WebView caret positions
@@ -9917,7 +9921,13 @@ The offline device-history fixture rejected a stash on that build. Its
 plain thread names the local device as the original host. The corrected
 renderer checks the host and peer pins separately. The Chromium test
 restores the text and file with both pins intact and refuses a change
-to either. This case has not been rerun on Android.
+to either. On Android 16 emulator `an14test` at `16e8ef34`, stashing
+cleared the composer and restoring returned the exact text with the
+two distinct pins unchanged. The 100 existing outbox rows stayed
+identical and SQLite integrity passed. Send was visible and was not
+pressed on the emulator. In the separate Chromium test, tapping Send
+after restore showed the read-only notice, kept the text and file and
+made no send request.
 
 The same test changes the persisted draft revision while IndexedDB is
 busy, without notifying the open window. Save keeps the committed stash
