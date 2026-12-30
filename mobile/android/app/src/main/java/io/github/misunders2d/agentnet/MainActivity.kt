@@ -79,6 +79,17 @@ class MainActivity : Activity() {
     private var destination = ""
     private val observer: (HostState) -> Unit = { showHost(it) }
 
+    private val connectionChanged: () -> Unit = {
+        val page = web
+        if (resumed && page != null && policy?.internal(page.url.orEmpty()) == true) {
+            page.evaluateJavascript("window.agentnetNativeConnectionChanged && window.agentnetNativeConnectionChanged()", null)
+        }
+    }
+
+    private fun launchConnection() {
+        checkNotNull(startForegroundService(Intent(this, ConnectionService::class.java)))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         updatePreferences.registerOnSharedPreferenceChangeListener(updateResultListener)
@@ -93,11 +104,12 @@ class MainActivity : Activity() {
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         destination = intentDestination(intent)
         showOpening()
+        host.connection.observers.add(connectionChanged)
         host.observe(observer)
     }
     override fun onStart() {
         super.onStart(); host.foreground(true)
-        if (host.keepConnected()) startForegroundService(Intent(this, ConnectionService::class.java))
+        host.connection.start(false, ::launchConnection)
     }
     override fun onResume() {
         super.onResume(); resumed = true; showHost(host.state)
@@ -110,6 +122,7 @@ class MainActivity : Activity() {
     override fun onPause() { resumed = false; hideCustomView(); applyVisibility(); web?.onPause(); super.onPause() }
     override fun onStop() { resumed = false; applyVisibility(); web?.visibility = View.INVISIBLE; host.foreground(false); super.onStop() }
     override fun onDestroy() {
+        host.connection.observers.remove(connectionChanged)
         destroyed = true; hideCustomView(); updatePreferences.unregisterOnSharedPreferenceChangeListener(updateResultListener); host.remove(observer)
         chosenFiles?.onReceiveValue(null); chosenFiles = null
         scanReply = null
@@ -337,16 +350,19 @@ class MainActivity : Activity() {
             saved.callback.onCustomViewHidden()
         } finally { hidingFullscreen = false }
     }
-    private fun permitted(): Boolean = host.notificationsPermitted()
-    private fun askPermission(done: (Boolean) -> Unit) {
-        if (permitted()) { done(true); return }
+    private fun askAppPermission(done: (Boolean) -> Unit) {
+        // Only alert requests check Chat activity. A muted category has no
+        // bearing on a separate request to keep the connection open.
+        if (host.notificationAppPermitted()) { done(true); return }
         if (Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
-            // The app or activity channel was disabled in Android settings.
+            // App notifications were disabled in Android settings.
             // Runtime permission cannot re-enable it, and we never change it.
             done(false); return
         }
         if (permissionReply != null) { done(false); return }
-        permissionReply = done; requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFICATIONS)
+        permissionReply = done
+        try { requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFICATIONS) }
+        catch (e: Exception) { permissionReply = null; throw e }
     }
     private fun bridge(raw: String, proxy: JavaScriptReplyProxy) {
         if (raw.length > 800 * 1024) return
@@ -438,36 +454,32 @@ class MainActivity : Activity() {
                     reply()
                 }
                 "open:step" -> { host.openStep(request.getString("step")); reply() }
-                "connection:get" -> reply(connectionStatus(host.keepConnected()))
+                "connection:get" -> reply(connectionStatus(host))
                 "connection:settings", "connection:app-settings" -> {
                     require(resumed && request.keys().asSequence().all { it == "id" || it == "type" })
                     val opened = runCatching {
                         if (type == "connection:app-settings") startActivity(connectionAppSettings(packageName))
                         else {
                             // A first visit can precede service start. Never replace a saved OS choice.
-                            val manager = getSystemService(android.app.NotificationManager::class.java)
-                            if (manager.getNotificationChannel(CONNECTION_CHANNEL) == null)
-                                manager.createNotificationChannel(connectionNotificationChannel())
+                            ensureConnectionChannel()
                             startActivity(connectionNotificationSettings(packageName))
                         }
                     }.isSuccess
                     reply(JSONObject().put("opened", opened))
                 }
                 "connection:set" -> {
-                    require(request.get("enabled") is Boolean)
-                    val enabled = request.getBoolean("enabled")
-                    if (enabled) askPermission { granted ->
+                    require(resumed && request.get("enabled") is Boolean)
+                    if (request.getBoolean("enabled")) {
                         try {
-                            if (granted) {
-                                host.setKeepConnected(true)
-                                try { startForegroundService(Intent(this, ConnectionService::class.java)) }
-                                catch (e: Exception) { host.setKeepConnected(false); host.background(false); throw e }
+                            askAppPermission { granted ->
+                                host.connection.enable(granted, ::launchConnection)
+                                reply(connectionStatus(host))
                             }
-                            reply(JSONObject().put("enabled", host.keepConnected()))
-                        } catch (_: Exception) { reply(error = "Android could not start the background connection. Try again from Connection settings.") }
+                        } catch (_: Exception) { reply(error = "Could not check app notification permission. Try again.") }
                     } else {
-                        host.setKeepConnected(false); stopService(Intent(this, ConnectionService::class.java)); host.background(false)
-                        reply(JSONObject().put("enabled", false))
+                        host.connection.stop()
+                        stopService(Intent(this, ConnectionService::class.java))
+                        reply(connectionStatus(host))
                     }
                 }
                 "notifications:status" -> reply(host.notificationStatus())
@@ -477,12 +489,13 @@ class MainActivity : Activity() {
                     startActivity(activityNotificationSettings(packageName))
                     reply(JSONObject().put("opened", true))
                 }
-                "notifications:request" -> askPermission { granted ->
+                "notifications:request" -> askAppPermission { appGranted ->
                     try {
+                        val granted = appGranted && host.notificationsPermitted()
                         if (granted) host.prepareNotificationChannel()
-                        host.afterNotificationConsent(granted) { startForegroundService(Intent(this, ConnectionService::class.java)) }
+                        host.afterNotificationConsent(granted, ::launchConnection)
                         reply(host.notificationStatus())
-                    } catch (_: Exception) { reply(error = "Android allowed notifications, but could not start the background connection. Try again from Connection settings.") }
+                    } catch (_: Exception) { reply(error = "Could not check Android notification settings. Try again.") }
                 }
                 "export:start", "clipboard:image:start" -> {
                     require(!imageCopy || resumed)
@@ -636,7 +649,7 @@ class MainActivity : Activity() {
     }
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, results)
-        if (requestCode == NOTIFICATIONS) { val callback = permissionReply; permissionReply = null; callback?.invoke(permitted()) }
+        if (requestCode == NOTIFICATIONS) { val callback = permissionReply; permissionReply = null; callback?.invoke(runCatching { host.notificationAppPermitted() }.getOrDefault(false)) }
     }
     companion object { private const val PICK_FILES = 10; private const val SAVE_FILE = 11; private const val NOTIFICATIONS = 12; private const val SCAN_QR = 13; private const val INSTALL_PERMISSION = 14
         private const val STORE_UPDATES = "This app updates through Google Play." }

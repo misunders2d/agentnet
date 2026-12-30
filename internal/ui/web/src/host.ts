@@ -92,6 +92,8 @@ export interface AndroidConnectionStatus {
   badging?: boolean;
   restricted?: boolean;
   ignoring_optimizations?: boolean;
+  service?: "starting" | "active" | "stopped" | "failed";
+  channel_registered?: boolean;
   channel_enabled?: boolean;
   app_notifications?: boolean;
 }
@@ -133,9 +135,10 @@ export interface Host {
   /** Android OS actions only, scoped to the trusted local main frame. */
   android?: {
     connection(): Promise<AndroidConnectionStatus>;
+    onConnectionChange?(fn: () => void): () => void;
     connectionAppSettings?(): Promise<{ opened: boolean }>;
     connectionSettings?(): Promise<{ opened: boolean }>;
-    setConnection(enabled: boolean): Promise<{ enabled: boolean }>;
+    setConnection(enabled: boolean): Promise<AndroidConnectionStatus>;
     requestNotifications(): Promise<AndroidNotificationStatus>;
     notificationStatus(): Promise<AndroidNotificationStatus>;
     notificationSettings?(): Promise<{ opened: boolean }>;

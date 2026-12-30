@@ -31,6 +31,12 @@ bridge.onmessage({data:JSON.stringify({id:sent.at(-1).id,ok:false,error:'Release
 await assert.rejects(updateFailure,/APK is unavailable/);
 // Keep the existing exact-correlation assertions independent of added calls.
 sent.length=0;
+const changes=[];
+const offChange=window.__agentnetAndroid.onConnectionChange(()=>changes.push(sent.length));
+window.agentnetNativeConnectionChanged();
+offChange();
+window.agentnetNativeConnectionChanged();
+assert.deepEqual(changes,[0],'one refresh signal until unsubscribed, no implicit reads or writes');
 const first=window.__agentnetAndroid.connection(), second=window.__agentnetAndroid.notificationStatus();
 bridge.onmessage({data:JSON.stringify({id:sent[1].id,ok:true,granted:true,app_granted:true,channel:{importance:3,sound:true,vibration:false}})});
 const actualStatus=await second;
@@ -38,9 +44,11 @@ assert.equal(actualStatus.granted,true);
 assert.deepEqual(JSON.parse(JSON.stringify(actualStatus.channel)),{importance:3,sound:true,vibration:false},'legacy channel choices reach the skin unchanged');
 bridge.onmessage({data:'bad-json'});
 bridge.onmessage({data:JSON.stringify({id:'unknown',ok:true})});
-bridge.onmessage({data:JSON.stringify({id:sent[0].id,ok:true,enabled:false,badging:true})});
+bridge.onmessage({data:JSON.stringify({id:sent[0].id,ok:true,enabled:false,badging:true,service:"failed",channel_registered:false})});
 const connectionStatus=await first;
 assert.equal(connectionStatus.enabled,false,'out-of-order replies keep exact call identity');
+assert.equal(connectionStatus.service,'failed');
+assert.equal(connectionStatus.channel_registered,false);
 assert.equal(connectionStatus.badging,true,'saved connection badging reaches the skin without changing it');
 const connectionSettings=window.__agentnetAndroid.connectionSettings();
 assert.equal(sent.at(-1).type,'connection:settings');

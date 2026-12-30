@@ -21,22 +21,36 @@ export function notifySummary(n: T.NotifyView | undefined): string {
 function useNativeNotificationStatus() {
   const android = useApp().host.android;
   const [status, setStatus] = useState<AndroidNotificationStatus | null>(null);
+  const [failed, setFailed] = useState(false);
+  const read = useRef(0);
+  const apply = (value: AndroidNotificationStatus) => {
+    read.current++;
+    setFailed(false);
+    setStatus(value);
+  };
   useEffect(() => {
     if (!android) return;
     let alive = true;
-    const refresh = () => { void android.notificationStatus().then(v => { if (alive) setStatus(v); }, () => { if (alive) setStatus(null); }); };
+    const refresh = () => {
+      const ticket = ++read.current;
+      void android.notificationStatus().then(v => {
+        if (alive && ticket === read.current) apply(v);
+      }, () => {
+        if (alive && ticket === read.current) { setStatus(null); setFailed(true); }
+      });
+    };
     refresh();
     window.addEventListener("focus", refresh);
     document.addEventListener("visibilitychange", refresh);
     const off = android.onVisibility(refresh);
     return () => { alive = false; window.removeEventListener("focus", refresh); document.removeEventListener("visibilitychange", refresh); off(); };
   }, [android]);
-  return [android ? status : undefined, setStatus] as const;
+  return [android ? status : undefined, apply, failed] as const;
 }
 
 export function NotificationSummary({ n }: { n: T.NotifyView | undefined }) {
-  const [status] = useNativeNotificationStatus();
-  if (n?.enabled && status !== undefined) return <>{status === null ? "Checking…" : status.granted ? "On" : "Blocked by Android"}</>;
+  const [status, , failed] = useNativeNotificationStatus();
+  if (n?.enabled && status !== undefined) return <>{failed ? "Unavailable" : status === null ? "Checking…" : status.granted ? "On" : "Blocked by Android"}</>;
   return <>{notifySummary(n)}</>;
 }
 
@@ -102,8 +116,13 @@ function Typing() {
   );
 }
 
-function AndroidSettingsButton({ label, open, failure }: { label: string; open: () => Promise<{ opened: boolean }>; failure: string }) {
+function AndroidSettingsButton({ label, open, failure }: { label: string; open?: () => Promise<{ opened: boolean }>; failure: string }) {
   const [state, setState] = useState<"idle" | "opening" | "failed">("idle");
+  const android = useApp().host.android;
+  useEffect(() => android?.onVisibility(visible => {
+    if (visible !== false) setState(old => old === "failed" ? "idle" : old);
+  }), [android]);
+  if (!open) return <Hint className="mt-2">{failure}</Hint>;
   const show = async () => {
     setState("opening");
     try { setState((await open()).opened ? "idle" : "failed"); }
@@ -128,7 +147,7 @@ function NotifyBody({ n }: { n: T.NotifyView }) {
   useEffect(() => { if (intent?.phase === "checking" && intent.source !== n) setIntent(null); }, [n, intent]);
   const iphone = !n.native && /iPhone|iPad/.test(navigator.userAgent) && !matchMedia("(display-mode: standalone)").matches;
   const android = store.host.android;
-  const [nativeStatus, setNativeStatus] = useNativeNotificationStatus();
+  const [nativeStatus, setNativeStatus, statusFailed] = useNativeNotificationStatus();
   const nativeGranted = nativeStatus?.granted ?? (android ? null : undefined);
   const blocked = android ? nativeGranted === false : !n.native && permission() === "denied";
   const channel = nativeStatus?.channel;
@@ -153,7 +172,9 @@ function NotifyBody({ n }: { n: T.NotifyView }) {
           setNativeStatus(status);
           const { granted } = status;
           if (!granted) {
-            store.toast("Allow notifications in Android settings to receive alerts.", "error");
+            store.toast(status.app_granted && status.channel?.importance === 0
+              ? "Allow Chat activity in Android settings to receive alerts."
+              : "Allow notifications in Android settings to receive alerts.", "error");
             setIntent(null); return;
           }
         } catch { store.toast("Android could not enable notifications. Try again.", "error"); setIntent(null); return; }
@@ -189,18 +210,19 @@ function NotifyBody({ n }: { n: T.NotifyView }) {
         <div className="flex items-center gap-3">
           <div className="min-w-0 flex-1">
             <p className="font-semibold">{n.native && !store.host.android ? "Alerts on this computer" : "Notifications on this device"}</p>
-            <Hint>{store.host.android ? "Android shows alerts while AgentNet is connected. The first time you allow notifications, it also keeps AgentNet connected in the background. Your saved connection choice is respected." : n.native ? "Shown while AgentNet runs here, even with this page closed." : "Your browser shows them, even with this page closed."}</Hint>
+            <Hint>{store.host.android ? "Android shows alerts while AgentNet is connected. First consent also requests a background connection unless you already chose a setting below." : n.native ? "Shown while AgentNet runs here, even with this page closed." : "Your browser shows them, even with this page closed."}</Hint>
           </div>
           <Toggle label="Notifications" checked={shown.enabled && !blocked} disabled={busy || !!intent || (!!android && nativeGranted === null) || (!android && blocked && !n.enabled)} onChange={turn} />
         </div>
-        {blocked && <Hint className="mt-3">{android && nativeStatus?.app_granted && channel?.importance === 0 ? "Chat activity notifications are blocked in Android settings." : `Notifications are blocked in ${android ? "Android settings" : "this browser’s settings"}.`} Everything else works without them.</Hint>}
+        {android && statusFailed && <Hint className="mt-3">Could not read Android alert settings. Reopen this panel to check again.</Hint>}
+        {blocked && <Hint className="mt-3">{android && nativeStatus?.app_granted && channel?.importance === 0 ? "Chat activity notifications are blocked in Android settings." : `Notifications are blocked in ${android ? "Android settings" : "this browser’s settings"}.`} {!android && "Everything else works without them."}</Hint>}
         {android && channelQuiet && <Hint className="mt-3">
           {channel.importance < 3 ? "Chat activity is set to silent in Android. " : !channel.sound ? "Chat activity sound is off in Android. " : ""}
           {!channel.vibration ? "Chat activity vibration is off in Android. " : ""}
           Keep this choice or change it in Android notification settings. Android’s sound mode and Do Not Disturb also control alerts.
         </Hint>}
-        {android?.notificationSettings && <AndroidSettingsButton label="Android notification settings" open={android.notificationSettings}
-          failure="Android notification settings could not open. Open AgentNet’s Chat activity channel in Android settings." />}
+        {android && <AndroidSettingsButton label="Android notification settings" open={android.notificationSettings}
+          failure="Open Android Settings → Apps → AgentNet → Notifications → Chat activity channel." />}
         {n.pending && <Hint className="mt-3">Your server is told about this change when this page reconnects.</Hint>}
         {intent && <p role="status" className="mt-3 text-sm text-muted">{intent.phase === "permission" ? "Waiting for notification permission…" : intent.phase === "checking" ? "Notification preference saved; checking current state…" : "Saving notification preference…"}</p>}
         {intent?.phase === "checking" && <button type="button" className="mt-2 underline" disabled={busy} onClick={() => void check()}>
@@ -243,23 +265,28 @@ function AndroidConnection() {
   const [readFailed, setReadFailed] = useState(false);
   const [pending, setPending] = useState<boolean | null>(null), [error, setError] = useState("");
   const write = useRef<object | null>(null), read = useRef(0);
-  const refreshCurrent = useRef<(() => void) | null>(null);
+  const refreshCurrent = useRef<((preserveError?: boolean) => void) | null>(null);
   useEffect(() => {
     if (!android) return;
     let alive = true;
-    const refresh = () => {
+    const refresh = (preserveError = false) => {
       if (write.current) return;
       const ticket = ++read.current;
+      if (!preserveError) setError("");
+      const failed = () => {
+        if (alive && ticket === read.current) { setStatus(null); setReadFailed(true); }
+      };
       void android.connection().then(v => {
+        if (typeof v?.enabled !== "boolean") return failed();
         if (alive && ticket === read.current) { setStatus(v); setReadFailed(false); }
-      }, () => { if (alive && ticket === read.current) setReadFailed(true); });
+      }, failed);
     };
     refreshCurrent.current = refresh;
-    refresh();
     const off = android.onVisibility(visible => { if (visible !== false) refresh(); });
-    return () => { alive = false; read.current++; write.current = null; refreshCurrent.current = null; off(); };
+    const offService = android.onConnectionChange?.(() => refresh());
+    return () => { alive = false; read.current++; write.current = null; refreshCurrent.current = null; off(); offService?.(); };
   }, [android]);
-  useEffect(() => { refreshCurrent.current?.(); }, [notificationsEnabled]);
+  useEffect(() => { refreshCurrent.current?.(); }, [android, notificationsEnabled]);
   if (!android) return null;
   const turn = async (on: boolean) => {
     if (write.current || !status) return;
@@ -269,47 +296,69 @@ function AndroidConnection() {
     try {
       const result = await android.setConnection(on);
       if (write.current === work) {
-        setStatus({ ...status, enabled: result.enabled });
-        if (on && !result.enabled) setError("Connection stayed off. Allow AgentNet notifications and Chat activity in Android settings, then try again.");
+        setStatus(result);
+        if (on && !result.enabled && result.service !== "failed") {
+          setError(result.app_notifications === false
+            ? "Connection stayed off. Allow app notifications in Android settings and try again."
+            : "Connection stayed off. Check Android app permissions and try again.");
+        }
       }
     } catch (e) {
       if (write.current === work) setError(e instanceof Error ? e.message : "Could not change the background connection.");
     } finally {
-      if (write.current === work) { write.current = null; setPending(null); refreshCurrent.current?.(); }
+      if (write.current === work) { write.current = null; setPending(null); refreshCurrent.current?.(true); }
     }
   };
+  const service = status?.service;
+  const serviceText = !status ? (readFailed ? "" : "Checking background connection…")
+    : service === "failed" ? (status.enabled
+      ? "The switch is on, but Android couldn’t start the service. Turn it off and on to retry."
+      : "Android couldn’t start the service. Check App info and try turning it on again.")
+    : !status.enabled ? "Background connection is off. Messages may wait until you reopen AgentNet."
+    : service === "starting" ? "Starting the background service…"
+    : service === "active" ? "Background service is running. Delivery also depends on network access and Android."
+    : service === "stopped" ? "The switch is on, but the service stopped. Turn it off and on to retry."
+    : "The switch is on. Service status is unavailable.";
   return <section className="mt-6"><GroupLabel>Connection</GroupLabel><Card className="p-4">
     <div className="flex items-center gap-3"><div className="min-w-0 flex-1">
       <p className="font-semibold">Stay connected in the background</p>
-      <Hint>Receive messages with the screen locked or while using other apps. After a force stop, reopen AgentNet to resume.</Hint>
+      <Hint>Keep receiving messages with the screen locked or while using other apps. After a force stop, reopen AgentNet.</Hint>
     </div><Toggle label="Background connection" checked={pending ?? !!status?.enabled} disabled={pending !== null || !status} onChange={turn} /></div>
-    {pending !== null && <p role="status" className="mt-2 text-sm text-muted">Changing background connection…</p>}
+    {pending !== null ? <p role="status" className="mt-2 text-sm text-muted">Changing background connection…</p>
+      : serviceText && <p role="status" className={service === "failed" ? "mt-2 text-danger" : "mt-2 text-sm"}>{serviceText}</p>}
     {error && <p role="alert" className="mt-2 text-danger">{error}</p>}
-    {readFailed && <p role="alert" className="mt-2 text-danger">Could not read current Android settings.</p>}
+    {readFailed && <div role="alert" className="mt-2 text-danger">Could not read current Android settings.{" "}
+      <button type="button" className="underline" onClick={() => { setReadFailed(false); refreshCurrent.current?.(); }}>Retry connection check</button>
+    </div>}
     <div className="mt-3 border-t border-hairline pt-3">
-      {!readFailed && status && <div role="status">
+      {status && <div role="status">
         <p className={status.restricted ? "font-semibold text-danger" : "font-semibold"}>
           {status.restricted ? "Android restricts background activity. Messages may wait until you reopen AgentNet."
-            : status.restricted === false ? "Android reports no background restriction." : "Android doesn’t report background restrictions on this device."}
+            : status.restricted === false ? "Android reports no background restriction." : "Android background restriction status is unavailable."}
         </p>
         {status.ignoring_optimizations !== undefined && <Hint>{status.ignoring_optimizations
           ? "Battery optimization is off for AgentNet."
           : "Battery optimization is on. Android may delay messages while idle."}</Hint>}
       </div>}
-      <Hint>In App info, open App battery usage and turn on Allow background usage. If messages still arrive late, try Unrestricted. Names vary by phone.</Hint>
-      {android.connectionAppSettings && <AndroidSettingsButton label="Open Android app info" open={android.connectionAppSettings}
-        failure="Open Android Settings → Apps → AgentNet → App battery usage." />}
+      <Hint>{status?.restricted ? "In App info, open App battery usage and turn on Allow background usage."
+        : "If messages arrive late, check Allow background usage under App battery usage in App info."}
+        {status?.ignoring_optimizations === false && " If delays persist, you can try Unrestricted."} Names vary by phone.</Hint>
+      <AndroidSettingsButton label="Open Android app info" open={android.connectionAppSettings}
+        failure="Open Android Settings → Apps → AgentNet → App battery usage." />
     </div>
     <div className="mt-3 border-t border-hairline pt-3">
-      {!readFailed && status && <p role="status" className="font-semibold">
-        {status.app_notifications === false && "App notifications are off. "}
-        {status.channel_enabled === false && "Background connection notifications are off."}
-        {status.app_notifications && status.channel_enabled && "Background connection notifications are on."}
-      </p>}
-      <Hint>Background connection shows a Stop button. Hiding it doesn’t turn off sync. Chat activity controls message alerts.</Hint>
-      {!readFailed && status?.badging && <Hint>Android allows the background connection to show a notification dot. You can change it in this category.</Hint>}
-      {android.connectionSettings && <AndroidSettingsButton label="Background notification settings" open={android.connectionSettings}
-        failure="Open Android Settings → Apps → AgentNet → Notifications and select the Background connection notification category." />}
+      {status && <div role="status" className="font-semibold">
+        {status.app_notifications === false && <p>App notifications are off. AgentNet requires them to enable the connection.</p>}
+        <p>{status.channel_registered === false ? "Android hasn’t created the Background connection category yet."
+          : status.channel_enabled === false ? "Background connection notifications are off."
+          : status.channel_enabled && status.app_notifications ? "Background connection notifications are on."
+          : status.channel_enabled ? "The Background connection category is enabled."
+          : "Background notification settings are unavailable."}</p>
+      </div>}
+      <Hint>The Background connection notification includes Stop. Hiding it doesn’t turn off sync. Chat activity controls message alerts separately.</Hint>
+      {status?.badging && <Hint>Android allows the background connection to show a notification dot. You can change it in this category.</Hint>}
+      <AndroidSettingsButton label="Background notification settings" open={android.connectionSettings}
+        failure="Open Android Settings → Apps → AgentNet → Notifications and select the Background connection notification category." />
     </div>
   </Card></section>;
 }

@@ -214,7 +214,15 @@ class UpdaterInstrumentation : Instrumentation() {
         check(!fresh.shouldVibrate()) // reading a legacy vibration-off channel never changes it
         val muted = android.app.NotificationChannel("fixture-muted", "Fixture", android.app.NotificationManager.IMPORTANCE_NONE)
         check(!activityNotificationStatus(true, muted).getBoolean("granted"))
-        check(activityNotificationStatus(true, muted).getBoolean("app_granted"))
+        val mutedStatus = activityNotificationStatus(true, muted)
+        check(mutedStatus.getBoolean("app_granted"))
+        var saved = false
+        val connection = ConnectionLifecycle({ saved }, { saved = it }, {})
+        connection.enable(mutedStatus.getBoolean("app_granted")) { starts++ }
+        check(saved && starts == 2 && connection.service == "starting")
+        connection.stop()
+        connection.enable(activityNotificationStatus(false, fresh).getBoolean("app_granted")) { starts++ }
+        check(!saved && starts == 2 && connection.service == "stopped")
         check(!activityNotificationStatus(false, fresh).getBoolean("granted"))
         check(!activityNotificationStatus(true, null).has("channel"))
         val settings = activityNotificationSettings(targetContext.packageName)
@@ -223,8 +231,9 @@ class UpdaterInstrumentation : Instrumentation() {
         val appInfo = connectionAppSettings(targetContext.packageName)
         check(appInfo.action == android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
         check(appInfo.dataString == "package:${targetContext.packageName}")
-        val status = targetContext.connectionStatus(true)
-        check(status.getBoolean("enabled"))
+        val status = targetContext.connectionStatus(host)
+        check(status.getBoolean("enabled") == host.keepConnected())
+        check(status.getString("service") == host.connection.service)
         check(status.getBoolean("ignoring_optimizations") ==
             targetContext.getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(targetContext.packageName))
         if (android.os.Build.VERSION.SDK_INT >= 28) check(status.getBoolean("restricted") ==
@@ -238,6 +247,8 @@ class UpdaterInstrumentation : Instrumentation() {
         val manager = targetContext.getSystemService(android.app.NotificationManager::class.java)
         check(status.getBoolean("app_notifications") == manager.areNotificationsEnabled())
         val registered = manager.getNotificationChannel(CONNECTION_CHANNEL)
+        check(status.getBoolean("channel_registered") == (registered != null))
+        check(status.has("badging") == (registered != null))
         check(status.has("channel_enabled") == (registered != null))
         if (registered != null) check(status.getBoolean("channel_enabled") ==
             (registered.importance != android.app.NotificationManager.IMPORTANCE_NONE))
