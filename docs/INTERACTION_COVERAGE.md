@@ -20,9 +20,9 @@ link to the CLI instructions. Verified the pages for
 | Control | Immediate result | Confirmation or recovery |
 |---|---|---|
 | Install for the displayed computer | External vendor link for missing CLI only | No setup write. The host's OS wins even on a different viewer OS. |
-| Check installed programs / Check again | Checking state, retains edits | Repeated GETs, missing becomes selectable when found on daemon PATH. Error allows retry. |
-| New folder / Discard name | Show focused name field / return to list | No filesystem write. Use is disabled while naming. |
-| Create folder / Enter | Show pending name once, keep navigation available | Enter returned child on success. Conflict keeps input editable. Up, Home, Close or other navigation supersede a late response. |
+| Check installed programs / Check again | Checking state, retains edits | Overview changes queue a follow-up read. Failed checks keep the picker open for retry. Later saves supersede older reads. |
+| New folder / Discard name / Escape while editing | Focus the name field or return focus to New folder | No filesystem write. Use is disabled while naming. |
+| Create folder / Enter | Show pending name once, keep navigation available | Enter returned child on success. Conflict refocuses the editable name. Up, Home, Close or other navigation supersede a late response. |
 | Use / Cancel | Select displayed folder or return unchanged | Neither saves the agent. |
 
 Linux Chromium, synthetic host, freshly built skins, using
@@ -30,10 +30,14 @@ Linux Chromium, synthetic host, freshly built skins, using
 `TestComicDefaultAgentSetupRendered`). Comic 1280 and Office 390 passed
 default, New agent and Connect link checks, a Windows host fixture,
 recheck, discard, conflict, held create, duplicate Enter, Up before late
-success, nested creation and explicit Use. Held creation feedback was 8 ms
-at both widths. Also exercised the standalone host setup link and recheck.
-`TestAgentInstallGuidance` covers all 15 mappings and rediscovery with an
-inert file. `TestAgentFolderCreation` covers local guards, demo refusal,
+success, nested creation and explicit Use. Held creation feedback was 19 ms
+and 9 ms respectively. Both passed keyboard-only naming, held checks across
+overview changes, retry after responder failure and save before a late read
+in Agents and Connect. Standalone setup passed the 44 px link height,
+visible keyboard focus, relaunch guidance and recheck.
+`TestAgentInstallGuidance` covers all 15 mappings, rediscovery on the current
+PATH and an inert executable in a new directory that becomes visible only
+after updating the process PATH. `TestAgentFolderCreation` covers local guards, demo refusal,
 invalid names, missing and read-only parents, duplicate file, directory and
 symlink conflicts. `TestBrowserEngineInvites` and
 `TestPhoneProviderRejectsLocalExecution` cover browser and phone refusals.

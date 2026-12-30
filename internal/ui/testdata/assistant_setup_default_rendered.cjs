@@ -28,7 +28,7 @@ if(picker){
  fixture.responder.harnesses=fixture.catalog.harnesses;
  fixture.tools.push({id:'agy',label:'Antigravity',detected:false,supported:false,state:'unsupported',install:fixture.catalog.harnesses.at(-1).install});
 }
-const host={version:1,platform:'daemon',workspace:{id:'default',name:'Default agent fixture',endpoint:location.origin,address:seed.local,realm:'',state:'enrolled'},workspaces:null,skins:[],onSkinsChange(){return()=>{};},onOpen(){},listen(){return()=>{};},api:async(p,body)=>{
+const host={version:1,platform:'daemon',workspace:{id:'default',name:'Default agent fixture',endpoint:location.origin,address:seed.local,realm:'',state:'enrolled'},workspaces:null,skins:[],onSkinsChange(){return()=>{};},onOpen(){},listen(fn){fixture.notify=fn;return()=>{};},api:async(p,body)=>{
 fixture.requests.push({path:p,body:structuredClone(body)});
 if(p.startsWith('/api/overview'))return structuredClone(fixture.overview);
 if(p==='/api/responder'&&body){
@@ -37,8 +37,18 @@ if(!body.manual&&!selected)throw Error('fixture: existing harness identity must 
 if(selected&&!body.agent_id)selected.responder={...selected.responder,dir:body.dir};
 if(fixture.managerMode&&selected&&body.agent_id)for(const a of fixture.catalog.agents)if(a!==selected&&a.record.harness===selected.record.harness){a.enabled=false;a.responder=null;}
 for(const a of fixture.catalog.agents)a.default=a===selected&&!body.manual;
-fixture.responder={...fixture.responder,...(selected?.responder||{}),chosen:true,manual:body.manual,agent_id:body.manual?'':selected.record.id,ready:!body.manual,harnesses:seed.responder.harnesses};fixture.overview.me.responder=fixture.responder.harness;fixture.overview.me.responder_dir=fixture.responder.dir;fixture.overview.seq++;return structuredClone(fixture.responder);}
-if(p==='/api/responder')return structuredClone(fixture.responder);
+fixture.responder={...fixture.responder,...(selected?.responder||{}),chosen:true,manual:body.manual,agent_id:body.manual?'':selected.record.id,ready:!body.manual,harnesses:fixture.catalog.harnesses};fixture.overview.me.responder=fixture.responder.harness;fixture.overview.me.responder_dir=fixture.responder.dir;fixture.overview.seq++;return structuredClone(fixture.responder);}
+if(p==='/api/responder'){
+ const snapshot=structuredClone(fixture.responder);
+ if(fixture.holdResponder){
+  fixture.holdResponder=false;
+  await new Promise((resolve,reject)=>fixture.resumeResponder=fail=>{
+   fixture.resumeResponder=null;
+   if(fail)reject(Error('Cannot check programs right now'));else resolve();
+  });
+ }
+ return snapshot;
+}
 if(p==='/api/agents'&&body){
 if(body.action==='publish'){if(fixture.gate)await fixture.gate;return {saved:true,published:!fixture.publishBlocked,note:''};}
 if(fixture.managerMode){const a=fixture.catalog.agents.find(a=>a.record.id===body.id);if(!a)throw Error('fixture: manager must retain the exact existing ID');
@@ -59,7 +69,7 @@ if(picker && p.startsWith('/api/folders')){
  return {path,home:'/work',parent:path.slice(0,path.lastIndexOf('/'))||'/',dirs:[],can_create:true};
 }
 if(p==='/api/folders')return {path:'/home/sergey/explicit-repair',parent:'/home/sergey',home:'/home/sergey',roots:['/'],dirs:[],truncated:false};
-if(p==='/api/groups/invitations')return [];if(p.startsWith('/api/typing/status'))return {send:false,scopes:[]};if(p.includes('/topics'))return {topics:[],placements:[]};if(p==='/api/permissions')return {questions:[],tasks:[]};return {};
+if(p==='/api/groups/invitations')return [];if(p.startsWith('/api/typing/status'))return {send:false,scopes:[]};if(p.includes('/topics'))return {topics:[],placements:[]};if(p==='/api/approvals')return {questions:[],tasks:[]};return {};
 }};
 const base=picker==='office'?'/assets/skins/office/':'/assets/skins/comic/',manifest=await(await fetch(base+'skin.json')).json();
 if(manifest.document){const css=new CSSStyleSheet();css.replaceSync(await(await fetch(base+manifest.document)).text());document.adoptedStyleSheets=[css];}
@@ -285,7 +295,28 @@ const server = http.createServer((req, res) => {
         assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       };
       await button('Agents',page.getByRole('navigation',{name:'Main'})).click();
+      const hint = page.getByText(/PATH AgentNet started with.*relaunch.*restart/);
+      const holdCheck = async scope => {
+        await page.evaluate(()=>fixture.holdResponder=true);
+        await button('Check installed programs',scope).click();
+        await page.waitForFunction(()=>!!fixture.resumeResponder);
+        await button('Checking programs…',scope).waitFor();
+      };
+      const releaseCheck = async fail => {
+        await page.evaluate(fail=>fixture.resumeResponder(fail),fail);
+        await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+      };
+      const changeOverview = async () => {
+        const before=await page.evaluate(()=>{
+          const before=fixture.requests.filter(r=>r.path==='/api/approvals').length;
+          fixture.notify({type:'change',seq:++fixture.overview.seq});
+          return before;
+        });
+        // Permissions and the agent catalog subscribe to the same overview sequence.
+        await page.waitForFunction(before=>fixture.requests.filter(r=>r.path==='/api/approvals').length>before,before);
+      };
       await button('Change default setting').click();
+      await hint.waitFor();
       await link.waitFor();
       assert.equal(await link.getAttribute('target'),'_blank');
       assert.match(await link.getAttribute('rel'),/noreferrer/);
@@ -294,13 +325,33 @@ const server = http.createServer((req, res) => {
       const sheet=page.getByRole('dialog',{name:'New agent',exact:true});
       await link.waitFor();
       await sheet.getByLabel('Name',{exact:true}).fill('My agent');
-      await button('Check installed programs',sheet).click();
+      await button('Choose folder: Works in',sheet).click();
+      await button('Use “work”').click();
+      await holdCheck(sheet);
+      await changeOverview();
+      assert(await button('Checking programs…',sheet).isDisabled());
+      await releaseCheck(true);
+      await sheet.getByRole('alert').filter({hasText:'Cannot check programs'}).waitFor();
+      await page.evaluate(()=>fixture.catalog.harnesses.at(-1).found=true);
+      await holdCheck(sheet);
+      await changeOverview();
+      assert(await button('Checking programs…',sheet).isDisabled());
+      // Hold the follow-up overview read. The explicit result must be usable first.
+      await page.evaluate(()=>fixture.holdResponder=true);
+      await releaseCheck(false);
+      await page.waitForFunction(()=>!!fixture.resumeResponder);
+      assert(await sheet.getByRole('radio',{name:/Antigravity/}).isEnabled());
+      await releaseCheck(false);
+      assert.equal(await sheet.getByRole('alert').count(),0);
       assert.equal(await sheet.getByLabel('Name',{exact:true}).inputValue(),'My agent');
+      await sheet.getByText('/work',{exact:true}).waitFor();
       await button('Cancel',sheet).click();
+      await page.evaluate(()=>fixture.catalog.harnesses.at(-1).found=false);
       await button('Connect an agent').click();
       const agy=page.getByRole('checkbox',{name:'Set up Antigravity'});
       assert(await agy.isDisabled());
       assert.equal(await link.getAttribute('href'),'https://antigravity.google/docs/getting-started/?app=antigravity&tab=cli');
+      await hint.waitFor();
       await link.scrollIntoViewIfNeeded(); await snap('install');
       await page.getByRole('checkbox',{name:'Set up Pi',exact:true}).uncheck();
       await page.evaluate(()=>{
@@ -316,16 +367,33 @@ const server = http.createServer((req, res) => {
       const picker=page.getByRole('dialog',{name:'Choose a folder',exact:true});
       const input=picker.getByLabel('Folder name');
       const writes=()=>page.evaluate(()=>fixture.requests.filter(r=>r.path==='/api/folders'&&r.body).map(r=>r.body));
-      await button('New folder').click();
+      const newFolder=button('New folder',picker);
+      const focused=locator=>locator.evaluate(el=>el.matches(':focus'));
+      for(let i=0;i<10 && !await focused(newFolder);i++) await page.keyboard.press('Tab');
+      assert(await focused(newFolder));
+      await page.keyboard.press('Enter');
       assert(await button('Create folder').isDisabled());
-      await button('Discard name').click();
+      await page.keyboard.type('Discard me');
+      await page.keyboard.press('Escape');
+      await newFolder.waitFor();
+      assert(await focused(newFolder),'Escape discards just the name and restores focus');
+      await page.keyboard.press('Enter');
+      assert.equal(await input.inputValue(),'');
+      await page.keyboard.press('Tab');
+      assert(await focused(button('Discard name')));
+      await page.keyboard.press('Enter');
+      assert(await focused(newFolder));
       assert.deepEqual(await writes(),[]);
-      await button('New folder').click();
-      await input.fill('Exists'); await button('Create folder').click();
+      await page.keyboard.press('Enter');
+      await page.keyboard.type('Exists');
+      await page.keyboard.press('Tab');
+      assert(await focused(button('Create folder')));
+      await page.keyboard.press('Enter');
       await picker.getByRole('alert').filter({hasText:'already exists'}).waitFor();
       assert.equal(await input.inputValue(),'Exists');
+      assert(await focused(input),'failed creation returns focus to the editable name');
       await snap('conflict');
-      await input.fill('Outer'); await input.press('Enter');
+      await page.keyboard.press('ControlOrMeta+a'); await page.keyboard.type('Outer'); await page.keyboard.press('Enter');
       await picker.getByText('/work/Outer',{exact:true}).waitFor();
       await button('New folder').click(); await input.fill('Late');
       await page.evaluate(()=>fixture.hold=true);
@@ -347,6 +415,43 @@ const server = http.createServer((req, res) => {
       await page.getByRole('region',{name:'Set up your agents'}).getByText('/work/Project/Nested',{exact:true}).waitFor();
       assert.deepEqual(await writes(),[{path:'/work',name:'Exists'},{path:'/work',name:'Outer'},{path:'/work/Outer',name:'Late'},{path:'/work',name:'Project'},{path:'/work/Project',name:'Nested'}]);
       assert.deepEqual(await page.evaluate(()=>fixture.requests.filter(r=>r.body&&['/api/agents','/api/assistant-setup','/api/responder'].includes(r.path))),[]);
+      // A failed read cannot remove the inline choice or its retry. An older
+      // responder snapshot must not roll back a later, confirmed default.
+      await page.evaluate(()=>{
+        const omp=fixture.catalog.harnesses.find(h=>h.name==='omp');
+        omp.found=false;
+        omp.install={os:'Windows',url:'https://github.com/can1357/oh-my-pi#install'};
+      });
+      await button('Check again').click();
+      const panel=page.getByRole('region',{name:'Default agent',exact:true});
+      await button('Change default agent',panel).click();
+      await panel.locator('label').filter({hasText:'Claude'}).click();
+      await holdCheck(panel);
+      await releaseCheck(true);
+      await panel.getByRole('alert').filter({hasText:'Cannot check programs'}).waitFor();
+      assert(await panel.getByRole('radio',{name:/Claude/}).isChecked());
+      await holdCheck(panel);
+      await releaseCheck(false);
+      assert.equal(await panel.getByRole('alert').count(),0);
+      assert(await panel.getByRole('radio',{name:/Claude/}).isChecked());
+      await holdCheck(panel);
+      await button('Save',panel).click();
+      await panel.getByText(new RegExp('Claude works in ' + other)).waitFor();
+      await button('Check again').waitFor();
+      await releaseCheck(false);
+      assert.match(await panel.innerText(),new RegExp('Claude works in ' + other));
+      await page.getByRole('region',{name:'Set up your agents'}).getByText('/work/Project/Nested',{exact:true}).waitFor();
+      assert.deepEqual(await page.evaluate(()=>fixture.requests.filter(r=>r.path==='/api/responder'&&r.body).map(r=>r.body)),[{manual:false,harness:'claude',dir:other}]);
+      await button('Back',page.getByRole('region',{name:'Set up your agents'})).click();
+      const card=page.getByText('Default for requests without an agent',{exact:true}).locator('../..');
+      await button('Change default setting',card).click();
+      await card.locator('label').filter({hasText:'Pi'}).click();
+      await holdCheck(card);
+      await button('Save',card).click();
+      await card.getByText(/^Pi · /).waitFor();
+      await releaseCheck(false);
+      assert.match(await card.innerText(),/Pi · /);
+      assert.equal(await page.evaluate(()=>fixture.responder.agent_id),ids.pi);
       // The host also serves a standalone setup module for native integrations.
       if (skin==='comic') {
         await page.evaluate(async()=>{
@@ -361,6 +466,12 @@ const server = http.createServer((req, res) => {
         });
         await button('Use AgentNet inside your tools').click();
         await link.waitFor();
+        await hint.waitFor();
+        await button('Check installed programs').focus();
+        await page.keyboard.press('Shift+Tab');
+        assert(await focused(link));
+        assert((await link.boundingBox()).height>=44);
+        assert(await link.evaluate(el=>el.matches(':focus-visible') && getComputedStyle(el).outlineWidth==='3px'));
         await page.evaluate(()=>fixture.catalog.harnesses.at(-1).found=true);
         await button('Check installed programs').click();
         await link.waitFor({state:'detached'});

@@ -112,7 +112,8 @@ export async function mountAssistantSetup({ root, api, isCurrent = () => true, i
     }
    }
    card.append(list, node('p', selected().length + ' selected', 'setup-count'));
-   if (view.harnesses?.some(h => !h.detected && h.install)) {
+   if (view.harnesses?.some(h => !h.detected && h.install && !managed(h.id))) {
+    card.append(node('p', 'Rechecking uses the PATH AgentNet started with. If you installed the program in a new folder, make sure it’s on PATH, then fully quit and relaunch AgentNet with the updated PATH. For a separate daemon, restart it with that PATH.', 'setup-description'));
     const refresh = button(busy ? 'Checking tools…' : 'Check installed programs', choose);
     refresh.disabled = busy; card.append(refresh);
    }

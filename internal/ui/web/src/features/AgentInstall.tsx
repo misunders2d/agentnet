@@ -11,6 +11,10 @@ export function InstallLink({ label, install }: { label: string; install: T.Harn
   </a>;
 }
 
+export function InstallHint() {
+  return <p className="text-[14px]">Rechecking uses the PATH AgentNet started with. If you installed the program in a new folder, make sure it’s on PATH, then fully quit and relaunch AgentNet with the updated PATH. For a separate daemon, restart it with that PATH.</p>;
+}
+
 export function InstallOptions({ harnesses, refresh, label }: {
   harnesses: T.HarnessView[]; refresh: () => Promise<void>; label: (name: string) => string;
 }) {
@@ -26,7 +30,7 @@ export function InstallOptions({ harnesses, refresh, label }: {
     finally { setChecking(false); }
   };
   return <div className="mt-3 space-y-2 rounded-2xl bg-sunken p-3">
-    <p className="text-[14px]">Open the official CLI instructions for this computer. After installing, check again. AgentNet looks on its own PATH.</p>
+    <InstallHint />
     <div className="flex flex-wrap gap-x-2">
       {missing.map(h => h.install && <InstallLink key={h.name} label={label(h.name)} install={h.install} />)}
     </div>

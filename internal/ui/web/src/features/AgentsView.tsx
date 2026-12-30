@@ -38,30 +38,53 @@ function agentData(store: Store) {
     value = { ...value, ...patch };
     for (const fn of listeners) fn();
   }
-  async function refresh(explicit = false) {
+  // An overview change during an explicit check needs one follow-up read.
+  // It must not cancel the check or absorb its error. Saves still win.
+  let checking: Promise<void> | undefined;
+  let queued = false;
+  function check() {
+    if (checking) return checking;
+    const read = ++generation;
+    checking = Promise.all([store.api.responder(), store.api.agents()]).then(([v, c]) => {
+      if (read === generation && store.isActive()) set({ responder: { v }, catalog: { v: c } });
+    }, error => {
+      if (read === generation && store.isActive()) throw error;
+    }).finally(() => {
+      if (read !== generation) return;
+      checking = undefined;
+      if (queued && store.isActive()) refresh();
+    });
+    return checking;
+  }
+  function refresh() {
+    if (checking) { queued = true; return; }
+    queued = false;
     const read = ++generation;
     const current = () => read === generation && store.isActive();
-    const responder = store.api.responder().then(
+    void store.api.responder().then(
       v => current() && set({ responder: { v } }),
       e => {
-        if (current() && explicit) throw e;
         if (current() && !value.responder.v) set({ responder: { error: errorText(e) } });
       });
-    const catalog = store.api.agents().then(
+    void store.api.agents().then(
       v => current() && set({ catalog: { v } }),
       e => {
-        if (current() && explicit) throw e;
         if (current() && !value.catalog.v) set({ catalog: { error: errorText(e) } });
       });
-    await Promise.all([responder, catalog]);
+  }
+  function catalogChanged() {
+    checking = undefined;
+    refresh();
   }
   function saved(v: T.ResponderView) {
     ++generation;
+    checking = undefined;
     const c = value.catalog.v;
     const catalog = c?.agents ? { v: { ...c, agents: c.agents.map(a => ({
       ...a, default: !v.manual && a.record.host === c.host && a.record.id === v.agent_id,
     })) } } : value.catalog;
     set({ responder: { v }, catalog, making: "" });
+    if (queued) refresh();
   }
   async function makeDefault(a: T.CatalogAgent) {
     if (value.making || value.turningOff.includes(a.record.id)) return;
@@ -78,7 +101,7 @@ function agentData(store: Store) {
     try { await write(); }
     finally { set({ turningOff: value.turningOff.filter(other => other !== id) }); }
   }
-  return { saved, makeDefault, turnOff, refresh, get: () => value,
+  return { saved, makeDefault, turnOff, refresh, check, catalogChanged, get: () => value,
     subscribe(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn); }; } };
 }
 const lastData = new WeakMap<Store, ReturnType<typeof agentData>>();
@@ -98,7 +121,7 @@ function useAgentData(o: T.Overview | null) {
   const browser = store.host.platform !== "daemon";
   const snapshot = useSyncExternalStore(data.subscribe, data.get);
   useEffect(() => { if (o && !browser) data.refresh(); }, [data, o?.seq, browser]);
-  return { ...snapshot, browser, refresh: () => data.refresh(true), saved: data.saved, makeDefault: data.makeDefault, turnOff: data.turnOff };
+  return { ...snapshot, browser, refresh: data.check, catalogChanged: data.catalogChanged, saved: data.saved, makeDefault: data.makeDefault, turnOff: data.turnOff };
 }
 
 export function AgentsView() {
@@ -195,6 +218,7 @@ function NamedAgents({ o, data }: { o: T.Overview; data: ReturnType<typeof useAg
     const r = await store.run((api) => api.changeAgents(body));
     if (publish) setSharing(false);
     if (!r) return false;
+    if (!publish) data.catalogChanged();
     setUnshared(!r.published);
     // The host publishes the whole catalog. A retry supersedes its earlier result.
     if (r.published) store.toast(ok, "ok", "agent-catalog");

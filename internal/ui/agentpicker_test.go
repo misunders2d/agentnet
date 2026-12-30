@@ -44,7 +44,8 @@ func TestAgentInstallGuidance(t *testing.T) {
 	if err != nil || view.Harnesses[0].Install == nil || view.Harnesses[1].Install != nil {
 		t.Fatalf("setup: %+v %v", view, err)
 	}
-	// Simulate a vendor adding a binary in a directory already on the daemon's PATH.
+	// Start with an isolated daemon PATH. A new directory created by an
+	// installer isn't visible until the daemon inherits the updated PATH.
 	bin := t.TempDir()
 	t.Setenv("PATH", bin)
 	check := func(found bool) {
@@ -59,6 +60,14 @@ func TestAgentInstallGuidance(t *testing.T) {
 		}
 		t.Fatal("codex missing from catalog")
 	}
+	check(false)
+	added := t.TempDir()
+	writeUIHarnessStub(t, added, "codex", "#!/bin/sh\nexit 1\n", "exit /b 1\r\n")
+	check(false)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+added)
+	check(true)
+	// A new binary in an existing PATH directory needs only a recheck.
+	t.Setenv("PATH", bin)
 	check(false)
 	writeUIHarnessStub(t, bin, "codex", "#!/bin/sh\nexit 1\n", "exit /b 1\r\n")
 	check(true)

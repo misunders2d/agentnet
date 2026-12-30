@@ -27,7 +27,7 @@ import {
 import { FolderField } from "./AssistantSetup.folders";
 import { Card, Details, Fact, Hint, input } from "./Settings.parts";
 import { BrowserAppSetup } from "./BrowserAppSetup";
-import { InstallLink } from "./AgentInstall";
+import { InstallLink, InstallHint } from "./AgentInstall";
 import { DefaultAgentPanel, harnessName } from "./DefaultAgent";
 import { AgentSetupManager } from "./AgentSetupManager";
 
@@ -76,7 +76,12 @@ export function AssistantSetup({ start = false, onDone }: { start?: boolean; onD
       if (!ready() || statusRead.current) return;
       statusRead.current = true;
       const generation = statusGeneration.current;
-      void readSetup(calls).then(({ view: v, catalog: c, responder: r, responderError }) => { if (ready() && generation === statusGeneration.current) { setView(v); setCatalog(c); if (r !== undefined) setResponder({ v: r, error: responderError }); } }).catch((e) => {
+      void readSetup(calls).then(({ view: v, catalog: c, responder: r, responderError }) => {
+        if (!ready() || generation !== statusGeneration.current) return;
+        if (responderError) throw new Error(responderError);
+        setView(v); setCatalog(c);
+        if (r !== undefined) setResponder({ v: r });
+      }).catch((e) => {
         if (ready() && generation === statusGeneration.current) setError("Setup status could not be refreshed: " + errorText(e) + " Check again.");
       }).finally(() => { statusRead.current = false; });
     });
@@ -87,28 +92,36 @@ export function AssistantSetup({ start = false, onDone }: { start?: boolean; onD
 
   const fail = (e: unknown) => { if (alive.current) { setBusy(""); setError(errorText(e)); } };
 
-  const read = async (mode: "open" | "refresh" | "sheet" = "open") => {
-    if (busy) return;
-    statusGeneration.current++;
+  const read = async (mode: "open" | "refresh" | "sheet" | "saved" = "open") => {
+    // A saved setup supersedes a check already in progress.
+    if (busy && !(mode === "saved" && busy === "read")) return;
+    const generation = ++statusGeneration.current;
+    const current = () => alive.current && store.isActive() && generation === statusGeneration.current;
     setBusy("read"); setError("");
     try {
       const { view: v, catalog: c, responder: r, responderError } = await readSetup(calls);
-      if (!alive.current) return;
+      if (!current()) return;
+      if ((mode === "sheet" || mode === "refresh") && responderError) throw new Error(responderError);
       setView(v); setBusy("");
       if (!v.local) return;   // this installation sets nothing up: its note is shown instead
       setCatalog(c); setResponder({ v: r || null, error: responderError });
       // Keep the exact current identity while this setup is reviewed.
-      if (mode === "open") { setPicks(firstPicks(v, c, r)); setChosen(startChosen(v, c)); }
+      if (mode === "open" || mode === "saved") { setPicks(firstPicks(v, c, r)); setChosen(startChosen(v, c)); }
       else setChosen(prev => new Set(tools(v).filter(h => prev.has(h.id) && selectable(h, c)).map(h => h.id)));
       setReview(null); setDone(null);
       setStage("choose");
-    } catch (e) { fail(e); if (mode === "sheet") throw e; }
+    } catch (e) {
+      if (!current()) return;
+      if (mode === "sheet") { setBusy(""); throw e; }
+      fail(e);
+    }
   };
   useEffect(() => { if (start && !browser) void read(); }, []);
 
   // A default change may select a newly saved configuration. Refresh both
   // views so the exact responder ID is not compared with an older catalog.
   const rereadDefault = (confirmed: T.ResponderView) => {
+    setBusy(action => action === "read" ? "" : action);
     setResponder({ v: confirmed });
     const generation = ++statusGeneration.current;
     Promise.all([store.api.responder(), store.api.agents()]).then(([v, c]) => {
@@ -211,8 +224,9 @@ export function AssistantSetup({ start = false, onDone }: { start?: boolean; onD
 
         {stage === "choose" && <>
           <DefaultAgentPanel refresh={() => read("sheet")} view={responder.v} error={responder.error} disabled={!!busy} onSaved={rereadDefault} />
-          <AgentSetupManager refresh={() => read("sheet")} catalog={catalog} onSaved={read}/>
+          <AgentSetupManager refresh={() => read("sheet")} catalog={catalog} onSaved={() => read("saved")}/>
           <p className="text-[15px] text-text-2">Their own settings, skills, plugins and sign-in stay as they are. Ready checks the installed program and folder; it does not test sign-in.</p>
+          {list.some(h => !h.detected && h.install && !canHaveAgent(catalog, h.id)) && <InstallHint />}
           <ChooseAll catalog={catalog} list={list} chosen={chosen} disabled={!!busy} onChange={setChosen} />
           <ul className="space-y-2.5">
             {list.map((h) => (
