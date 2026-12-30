@@ -231,7 +231,7 @@ export function exactLanding(d: {
       d.publish();
       let view: View;
       try {
-        view = await (open.kind === "dm" ? d.api().dm(open.id) : d.api().thread(open.id));
+        view = open.kind === "dm" ? requireRecipient(await d.api().dm(open.id)) : await d.api().thread(open.id);
         if (pending !== binding) return false;
         if (view.id !== open.id) throw Error("That exact conversation is not available on this device.");
         const cached = d.cached(open.id);

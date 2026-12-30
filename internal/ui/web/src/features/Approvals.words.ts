@@ -145,7 +145,8 @@ export function phaseOf(m: Req): Phase | null {
 
 /** Requests that wait for someone else's OK, as the executing device said. */
 export function waitsElsewhere(m: Req): boolean {
-  return isRequest(m) && !(m.actions || []).length && !!m.exec && ["awaiting", "held"].includes(m.exec.state) && !m.exec.stale;
+  return isRequest(m) && !(m.actions || []).length && !!m.exec && ["awaiting", "held"].includes(m.exec.state) &&
+    !m.exec.stale && !dismissedApproval(m);
 }
 
 export const requestText = (m: Req) => plain(mediaWords(m.deleted ? "" : m.edited ? m.text || "" : m.body));

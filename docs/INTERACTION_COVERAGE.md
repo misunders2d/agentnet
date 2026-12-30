@@ -64,7 +64,11 @@ notification does not establish that the service stopped.
 Chromium, freshly built Comic, 320 and 390 px. `TestAndroidComicRendered`
 checks restricted, allowed, missing status, permission and category changes
 on return, no-dot access and unavailable App info. `TestNotificationChangesRendered`
-checks pending, duplicate, stale, Stop and refused changes. In `notifychoices`,
+checks pending, duplicate, stale, Stop and refused changes. Simulated
+Android visibility and service callbacks after denial keep the reason
+visible. Restoring permission clears the warning without enabling the
+service. A failed start remains visible after a stopped callback and
+clears on retry. In `notifychoices`,
 64 shortcut and switch actions at normal and 10× history, normal and held
 callbacks, gave local feedback within 31 ms. Simulated results took up to
 1,139 ms. A refusal initially appeared below the fold at 320 px. The error
@@ -737,7 +741,8 @@ AgentNet also checks signed membership and the exact agent invitation.
   `TestBrowserRequestCompletionExactReply` checks later signed statuses.
   `TestDismissedApprovalRendered` runs the dismissal cases in
   `group_guest_controls_rendered.cjs`. It verifies “Not run: the agent left the
-  chat” once on live and stale host rows, the incoming host job and an
+  chat” once on live and stale host rows, the incoming host job with or
+  without an earlier approval status, the outgoing local job and an
   observer’s copy. A failed job keeps its failure label. Comic and Office
   run at 1280 and 390 CSS pixels in headless Chromium with synthetic data.
   No device run.
@@ -8907,6 +8912,9 @@ thread first, by the stored message id. The chat scan remains the fallback
 for older notices of conversation messages. A known device thread still
 never reads a chat. If the thread arrives during that fallback, the next
 content change coalesces one more exact read without repeating the scan.
+The legacy scan skips a person chat if its recipient is missing, even on
+an exact message ID match. Topic links and unread rows apply the same
+recipient check before opening. The tests retain the draft on refusal.
 
 Returning from the launcher refreshes the selected stored chat even before
 WebView focus arrives. After a stream drop, the first recovery read starts
@@ -9221,6 +9229,7 @@ leaves that action on the unchanged MEL-966 hover bar.
 | Interaction | Evidence |
 | --- | --- |
 | Tap, hold and drag, adjust, Quote | `touch_quote.cjs` uses Chromium touch input at 390 px in groups and DMs. It checks scrolling before the hold, a multiline drag across a spoiler, Cancel, dragging in both directions, the end handle, preserved draft, zero automatic sends and the exact formatted fragment at 19/11 on explicit Send. |
+| Selection limit and cancellation | Dragging past 1,024 characters keeps both handles and disables Quote. Moving back restores Quote. Hidden content gets a separate explanation. Escape dismisses selection alone. `android_comic_rendered.cjs` invokes the Android Back callback before and after a drag and verifies that the chat and existing draft stay open. |
 | Incoming changes | The same fixture changes only the revision or freezes the chat while a selection is active. The desktop case checks that a changed revision removes the quote choice in an open right-click menu. |
 | Both desktop menus | `group_guest_controls_rendered.cjs` checks right-click. `message_layout_rendered.cjs` checks More with and without selection and the unchanged hover controls. |
 | Android | Android 16 emulator `an14test`, WebView 133, disposable Comic group fixture. Trusted touch drag highlighted “relay, then”. Dragging the end handle extended it to “relay, then as”. Quote showed the reply with zero sends. Explicit Send captured the bold first word, offset 19, length 14, logical parent in the marker and stored parent in both reply fields. |
@@ -9902,6 +9911,13 @@ records were unchanged. This check did not cover a physical phone, other
 skins or the release responsiveness matrix.
 
 The offline device-history fixture rejected a stash on that build. Its
-plain thread names the local device as the original host. The host key
-matches the local pin and differs from the peer pin. This case needs
-separate coverage from the writable person DM.
+plain thread names the local device as the original host. The corrected
+renderer checks the host and peer pins separately. The Chromium test
+restores the text and file with both pins intact and refuses a change
+to either. This case has not been rerun on Android.
+
+The same test changes the persisted draft revision while IndexedDB is
+busy, without notifying the open window. Save keeps the committed stash
+and the newer draft. Restore refuses to overwrite the newer draft or
+an unseen clear. The revision check immediately precedes the write.
+The two localStorage operations are not an atomic transaction.

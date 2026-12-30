@@ -185,11 +185,12 @@ for (const disconnect of [false, true]) {
 
 // Back, deliberate navigation, topic selection and unmount cancel stale work.
 const main = await readFile(new URL('../web/src/main.tsx',import.meta.url),'utf8');
-const backStart=main.indexOf('const stopBack = host.onBack?.(() => {');
-assert(backStart>=0,'actual native Back callback remains registered');
-const backEnd=main.indexOf('\n  });',backStart);
-assert(backEnd>backStart,'extract only the registered callback, before later mount setup');
-const backSource=stripTypeScriptTypes(main.slice(backStart+'const stopBack = host.onBack?.('.length,backEnd)+'\n  }');
+const backStart=main.indexOf('const escape = (target: Element)');
+const backEnd=main.indexOf('const dismissOnEscape =',backStart);
+assert(backStart>=0 && backEnd>backStart,'extract native Back registration and its helpers');
+const backSource=stripTypeScriptTypes(main.slice(backStart,backEnd)+'\nstopBack');
+const nativeBack = store => runInNewContext(backSource,{store,host:{onBack:fn=>fn},
+  root:{getRootNode:()=>({activeElement:null}),querySelector:()=>null,querySelectorAll:()=>[]},app:{querySelector:()=>null}})();
 // Recovery must finish the exact local lookup even when the list, an
 // unrelated pane or the superseded read has not returned.
 for (const mode of ['cold','other','deleted','superseded','wrong-direction','focused','busy']) {
@@ -239,6 +240,18 @@ for (const mode of ['cold','other','deleted','superseded','wrong-direction','foc
       if(reads.length)assert.deepEqual([...reads[0].body.ids],[mid]);
     }
   } finally {old.resolve();gate.resolve();await Promise.all([recovery,initial]);await tick();f.store.stop();}
+}
+
+// A matching message ID cannot make a chat without its peer a destination.
+{
+  const f=fixture();
+  await f.store.start();
+  f.views.get(conv).peer=null;
+  await f.store.openMessage(mid,{dir:'in'});
+  assert.equal(f.store.get().open,null);
+  assert(f.store.get().messageLanding?.legacyMiss);
+  assert.equal(f.store.get().views[conv],undefined);
+  f.store.stop();
 }
 
 // A failed overview skips the usual post-reconnect retry. The retired tap
@@ -316,8 +329,7 @@ for (const cancel of ['back','chat','tap']) {
   try {
     assert(f.store.get().messageLanding?.busy,'exact retry in flight');
     if(cancel==='back'){
-      const back=runInNewContext(backSource,{store:f.store,root:{getRootNode:()=>({activeElement:null}),querySelectorAll:()=>[]},app:{querySelector:()=>null}});
-      assert.equal(back(),true);
+      assert.equal(nativeBack(f.store),true);
     }else if(cancel==='chat')await f.store.open({kind:'dm',id:other});
     else await f.store.openMessage(next,{conv:other,dir:'in'});
     held.resolve();await tick();
@@ -354,8 +366,7 @@ for (const cancel of ['back','chat','tab','topic','stop']) {
   const f=fixture(); await f.store.start(); const gate=deferred(); f.dmGates.set(conv,gate);
   const landing=f.store.openMessage(mid,{conv}); await tick();
   if(cancel==='back') {
-    const back=runInNewContext(backSource,{store:f.store,root:{getRootNode:()=>({activeElement:null}),querySelectorAll:()=>[]},app:{querySelector:()=>null}});
-    assert.equal(back(),true,'actual Android Back callback consumes the unresolved landing');
+    assert.equal(nativeBack(f.store),true,'actual Android Back callback consumes the unresolved landing');
   } else if(cancel==='chat') { f.views.set(other,{id:other,messages:[]}); await f.store.open({kind:'dm',id:other}); }
   else if(cancel==='tab') f.store.showTab('settings');
   else if(cancel==='topic') f.store.setDraft(conv,{text:'retained',topic:'selected'},true);

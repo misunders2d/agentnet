@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const { chromium } = require(process.env.AGENTNET_PLAYWRIGHT);
 const fs = require('node:fs');
+const { glyph, drag } = require('./touch_quote.cjs');
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.AGENTNET_CHROMIUM || '/usr/bin/chromium', headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
   try {
@@ -125,6 +126,27 @@ const fs = require('node:fs');
       assert.equal(attempts.length,2);assert.deepEqual(attempts[1],attempts[0],'retry must retain exact recipient, body and ID');
       await context.unroute('**/api/dm/send');
       await composer.waitFor();
+      // Route the wrapper's Back through the real host with both the hint
+      // and an active range. Only the next Back may leave this conversation.
+      const prose=page.locator('[data-quote-root]').filter({hasText:'Keep this exact mobile send'}).last();
+      const layer=page.locator('[data-inline-quote]');
+      await field.fill('Draft after retry');
+      for(const select of [false,true]){
+        await prose.scrollIntoViewIfNeeded();
+        const start=await glyph(prose,'Keep');
+        await page.touchscreen.tap(start.x,start.y);
+        await layer.waitFor({timeout:1100});
+        if(select){
+          await drag(page,start,await glyph(prose,'mobile'));
+          await layer.getByRole('button',{name:'Quote',exact:true}).waitFor({timeout:1100});
+        }
+        await back();
+        await layer.waitFor({state:'hidden',timeout:1100});
+        assert(await composer.isVisible());
+        assert.equal(await field.inputValue(),'Draft after retry');
+        assert.equal(await composer.getByRole('button',{name:'Cancel reply'}).count(),0);
+      }
+      await field.fill('');
       await back(); await page.locator('section[aria-label="Chats"]').waitFor();
 
       // The actual mobile tab navigation, without a replacement Kotlin menu.

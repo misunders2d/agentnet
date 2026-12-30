@@ -78,6 +78,18 @@ if (q.has('stash')) {
   host.workspace.id=q.get('workspace')||'default';
   if(q.has('device')) overview.me.fingerprint='other-key';
   if(q.has('owner')) me.person='other-person';
+  if(kind==='agent'&&q.has('plainDevice')){
+    delete thread.agent_id;
+    overview.agent_devices=[];
+    for(const topic of [thread.topic,overview.topics[0]]){
+      delete topic.agent_id;
+      topic.agent_host=me.address;
+      topic.agent_key=me.fingerprint;
+    }
+    for(const m of messages){delete m.agent_id;m.kind='message';}
+    thread.agent_host_key={pinned:q.get('devicePin')||me.fingerprint};
+    if(q.has('peerPin'))thread.key.pinned=q.get('peerPin');
+  }
   if(q.has('linked')) peer.devices.push({address:'vitalii/phone',fingerprint:'another-key'});
   if(q.has('absent')) thread.peer=overview.dms[0].peer=null;
   if(q.has('frozen')) thread.frozen='Identity check pending.';

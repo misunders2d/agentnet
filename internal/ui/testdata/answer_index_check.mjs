@@ -97,3 +97,9 @@ assert.deepEqual(requestState(dismissed, [dismissed], ctx), {text: 'Not run: the
 assert.equal(requestState(dismissed, [dismissed, {...clarification, status: 'done'}], ctx).text, 'Answered');
 const other = {...dismissed, exec: {state: 'not_run', detail: 'private detail'}};
 assert.equal(requestState(other, [other], ctx).text, 'Not run');
+const own = {...dismissed, job_detail: dismissed.exec.detail, exec: {state: 'not_run', attempt: 0}};
+assert.equal(requestState(own, [own], ctx).text, 'Not run: the agent left the chat');
+for (const row of [{...own, replica:true}, {...own, excerpt_pid:'excerpt'}, {...own, exec:other.exec},
+                   {...own, exec:{...own.exec, attempt:1}}]) {
+  assert.notEqual(requestState(row, [row], ctx).text, 'Not run: the agent left the chat');
+}

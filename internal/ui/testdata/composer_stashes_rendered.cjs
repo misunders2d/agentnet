@@ -24,12 +24,15 @@ async function launch(touch) {
   page.setDefaultTimeout(6000);
   page.on("pageerror", e => errors.push(e.message));
   await page.addInitScript(() => {
-    const url = URL.createObjectURL;
+    const url = URL.createObjectURL, revoke = URL.revokeObjectURL;
     window.restored = [];
+    window.fileURLs = new Set();
     URL.createObjectURL = file => {
-      if (file instanceof File) restored.push(file);
-      return url.call(URL, file);
+      const result = url.call(URL, file);
+      if (file instanceof File) { restored.push(file); fileURLs.add(result); }
+      return result;
     };
+    URL.revokeObjectURL = value => { fileURLs.delete(value); revoke.call(URL, value); };
   });
 }
 async function open(kind, args = {}) {
@@ -56,6 +59,90 @@ async function stash(text) {
   await field.fill(text);
   await field.press("Control+s");
   await value("");
+}
+async function unseenDrafts(bytes) {
+  const workspace = "cross-tab";
+  const suffix = ".drafts." + workspace + ".draft.v1." + "c".repeat(64);
+  const key = "agentnet.messenger" + suffix;
+  // Same-page storage writes deliver no event here. This reproduces the gap
+  // after another tab commits its record but before this Store sees it.
+  async function finishWithNewerDraft(text, recordKey = key) {
+    const record = await page.evaluate(({key,text}) => {
+      const token = () => crypto.randomUUID().replaceAll("-", "");
+      const record = JSON.stringify({text,__an_draft_revision:token(),__an_draft_write:token()});
+      localStorage.setItem(key,record);
+      window.releaseWrite = true;
+      return record;
+    }, {key:recordKey,text});
+    await list.getByRole("alert").filter({hasText:"The draft changed."}).waitFor();
+    assert.equal(await page.evaluate(k => localStorage.getItem(k), recordKey), record);
+    await list.getByText("local photo",{exact:true}).waitFor();
+    assert.equal(await button("Restore").count(),1);
+    await noSend();
+  }
+  await open("dm",{workspace});
+  await field.fill("local photo");
+  await page.locator('form[data-conv] input[type=file]').setInputFiles({name:"local.png",mimeType:"image/png",buffer:bytes});
+  await page.getByRole("list",{name:"Files to send"}).waitFor();
+  await trigger.tap();
+  await button("Stash current draft").waitFor();
+  await holdStorage();
+  await button("Stash current draft").tap();
+  await list.getByText("Stashing…").waitFor({timeout:1100});
+  await finishWithNewerDraft("other tab during save");
+  assert.match(await list.getByRole("alert").innerText(),/Message stashed. Draft not cleared/);
+  assert.equal(await field.inputValue(),"local photo");
+  assert.equal(await page.evaluate(() => fileURLs.size),1);
+
+  await open("dm",{workspace});
+  await value("other tab during save");
+  await field.fill("");
+  await trigger.tap();
+  await list.getByText("local.png").waitFor();
+  await holdStorage();
+  await button("Restore").tap();
+  await list.getByText("Restoring…").waitFor({timeout:1100});
+  await finishWithNewerDraft("other tab during restore");
+  assert.equal(await field.inputValue(),"");
+  assert.equal(await page.evaluate(() => fileURLs.size),0);
+
+  await open("dm",{workspace});
+  await value("other tab during restore");
+  await field.fill("");
+  await trigger.tap();
+  await list.getByText("local.png").waitFor();
+  for (const method of ["getItem","setItem"]) {
+    await page.evaluate(({key,method}) => {
+      const original = Storage.prototype[method];
+      Storage.prototype[method] = function(k,...args) {
+        if (k === key) throw new DOMException("refused","QuotaExceededError");
+        return original.call(this,k,...args);
+      };
+      window.allowStorage = () => { Storage.prototype[method] = original; };
+    }, {key,method});
+    await button("Restore").tap();
+    await list.getByRole("alert").filter({hasText:method === "getItem" ? "Storage unavailable" : "could not be saved"}).waitFor();
+    await page.evaluate(() => allowStorage());
+    assert.equal(await field.inputValue(),"");
+    assert.equal(await page.evaluate(() => fileURLs.size),0);
+  }
+  await button("Restore").tap();
+  await value("local photo");
+  assert.equal(await page.evaluate(() => fileURLs.size),1);
+  await noSend();
+
+  // Office shares the stash but has no draft yet. Even an unseen erase
+  // must win. Once loaded, that same empty revision permits restoration.
+  await open("dm",{workspace,skin:"office"});
+  await trigger.tap(); await list.getByText("local.png").waitFor();
+  await holdStorage();
+  await button("Restore").tap();
+  await list.getByText("Restoring…").waitFor({timeout:1100});
+  await finishWithNewerDraft("", "office" + suffix);
+  await open("dm",{workspace,skin:"office"});
+  await trigger.tap(); await button("Restore").tap();
+  await value("local photo");
+  await noSend();
 }
 async function blockedRestore() {
   await button("Restore").last().tap();
@@ -211,7 +298,23 @@ async function empty() {
     await empty(); await stash("agent thread");
     await trigger.tap(); await list.getByText("agent thread").waitFor();
     await button("Restore").tap(); await value("agent thread"); await noSend();
-    console.log("Restart, file bytes, quote, targets, keyboard, touch, conflicts, held/aborted writes, read-only, identity and chat scopes passed. No sends.");
+    await unseenDrafts(bytes);
+    const device = {workspace:"plain-device",platform:"android",plainDevice:1};
+    await open("agent",device);
+    await page.locator('form[data-conv] input[type=file]').setInputFiles({name:"device.png",mimeType:"image/png",buffer:bytes});
+    await page.getByRole("list",{name:"Files to send"}).waitFor();
+    await stash("plain device draft");
+    for (const change of [{devicePin:"changed"},{peerPin:"changed"}]) {
+      await open("agent",{...device,...change});
+      await trigger.tap(); await list.getByText("device.png").waitFor();
+      await blockedRestore();
+    }
+    await open("agent",device);
+    await trigger.tap(); await button("Restore").tap();
+    await value("plain device draft");
+    await page.getByRole("list",{name:"Files to send"}).getByText("device.png").waitFor();
+    await noSend();
+    console.log("Restart, file bytes, quote, targets, keyboard, touch, unseen draft revisions, storage failures, held/aborted writes, read-only, device pins, identity and chat scopes passed. No sends.");
   } catch (error) {
     console.error(errors, await page?.evaluate(()=>window.shadowRootEl?.textContent?.slice(-700)).catch(()=>null));
     throw error;

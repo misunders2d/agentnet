@@ -1929,7 +1929,7 @@ export class Store {
         for (const d of this.state.overview.dms || []) {
           if (!current()) return;
           try {
-            const v = await this.api.dm(d.id);
+            const v = this.landing.requireRecipient(await this.api.dm(d.id));
             if (v.id === d.id && !v.frozen && contains(v)) { view = v; break; }
             if (v.id === d.id && deletedIn(v)) { deletedTarget = true; break; }
           } catch { /* Legacy taps may belong to another admitted conversation. */ }
@@ -2299,6 +2299,7 @@ export class Store {
   });
 
   deleteDraft = this.recoveryDrafts.remove;
+  saveDraftIfCurrent = this.recoveryDrafts.saveIfCurrent;
 
   private captureQueuedSendDraft(conv: string, message: NonNullable<T.DMThread["messages"]>[number], prior?: PendingSendDraft): PendingSendDraft | undefined {
     const owner=this.draftOwner();if(!owner)throw Error("Current workspace identity is unavailable. The message was kept.");

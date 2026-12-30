@@ -19,6 +19,7 @@ export interface SavedDraftText {text:string;replyTo?:string;agent?:string;topic
 export interface SavedSendDraft {version:1;id:string;conversation:string;owner:SavedDraftOwner;draft:SavedDraftText;revision:string;hadFiles:boolean}
 export function sameRealm(before: string | undefined, now: string | undefined): boolean;
 export function savedSendDrafts(storage: Storage, draftsKey: string): {
+ readonly absentRevision:string;
  read(conv:string,owner?:SavedDraftOwner):{draft:SavedDraftText;revision:string};
  all(owner?:SavedDraftOwner):Record<string,{draft:SavedDraftText;revision:string}>;
  write(conv:string,draft:SavedDraftText,revision?:string,later?:(error:unknown)=>void):string;

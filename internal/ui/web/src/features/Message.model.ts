@@ -254,7 +254,10 @@ export function dismissedApproval(m: AnyMsg): boolean {
   // visible before any status was sent, or alongside the old approval.
   if (m.dir === "in" && !m.replica && m.state === "not_run" && m.job_detail === reason &&
       (!m.exec || m.exec.state === "awaiting")) return true;
-  return m.exec?.state === "not_run" && m.exec.detail === reason;
+  if (m.exec?.state !== "not_run") return false;
+  // For an outgoing request executed here, Live keeps the reason on
+  // the local job and projects just its state and attempt into exec.
+  return m.exec.detail === reason || (!m.exec.detail && m.dir === "out" && !m.replica && m.job_detail === reason);
 }
 
 /** requestState: how far a question or task got, only as its executor or the

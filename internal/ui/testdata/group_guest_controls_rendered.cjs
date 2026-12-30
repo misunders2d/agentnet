@@ -63,6 +63,8 @@ if(variant==='dismissed-approval'){
  const incoming={dir:'in',kind:'question',from:host.address,at:'2026-10-05T10:01:00Z',pid,actions:[],can:[]};
  fixture.thread.messages.push(
   {...incoming,id:'local-job',lid:'local-job',body:'Dismissed on host',target:fixture.overview.me,state:'not_run',detail,job_detail:detail},
+  {...incoming,id:'prior-approval',lid:'prior-approval',body:'Dismissed before status arrived',target:fixture.overview.me,state:'not_run',job_detail:detail,exec:{state:'awaiting',host:fixture.overview.me.address}},
+  {...incoming,id:'own-job',lid:'own-job',body:'Dismissed on own device',dir:'out',from:fixture.overview.me.address,target:fixture.overview.me,state:'delivered',job_detail:detail,exec:{state:'not_run',host:fixture.overview.me.address,attempt:0}},
   {...incoming,id:'observer',lid:'observer',body:'Dismissed for observer',target:host,exec:{state:'not_run',host:host.address,detail}},
   {...incoming,id:'failed-job',lid:'failed-job',body:'Actual failure',target:fixture.overview.me,state:'failed',job_detail:'Real failure'});
  for(const stale of [false,true]){
@@ -1049,11 +1051,11 @@ if(process.env.AGENTNET_REPLY_AGENT_TAG==='1'){
 if(process.env.AGENTNET_DISMISSED_APPROVAL==='1'){
  const {page,context}=await openCase('dismissed-approval');
  try {
-  for(const id of ['live-host','stale-host','local-job','observer']){
+  for(const id of ['live-host','stale-host','local-job','prior-approval','own-job','observer']){
    const row=page.locator('[data-mid="'+id+'"]');await row.waitFor();
    const caption=row.getByText('Not run: the agent left the chat',{exact:true});
    assert(await caption.isVisible(),skin+' '+width+' '+id+' '+await row.innerText());
-   assert.doesNotMatch(await row.innerText(),/Didn.t finish|Waiting for approval|Ask again/);
+   assert.doesNotMatch(await row.innerText(),/Didn.t finish|Waiting for |Ask again/);
    assert.match(await caption.getAttribute('class'),/text-muted/);
    assert.equal((await row.innerText()).match(/not run: the agent left the chat/gi)?.length,1);
   }

@@ -109,17 +109,21 @@ export function draftRecovery(d: {
   function check(conv: string, expected: Draft | undefined, owner: SavedDraftOwner | undefined) {
     if (!owner || savedReadOnly() || JSON.stringify(d.owner()) !== JSON.stringify(owner))
       throw Error("Drafts cannot be changed in this window.");
-    const saved = d.saved().read(conv, owner);
-    const revision = d.writes().get(conv);
-    if (d.state().drafts[conv] !== expected || (revision === undefined
-        ? Object.keys(saved.draft).some(k => k !== "text") || saved.draft.text
-        : saved.revision !== revision))
+    const records = d.saved();
+    // An unseen clear has its own revision, even if the editor was empty.
+    const revision = d.writes().get(conv) ?? records.absentRevision;
+    if (d.state().drafts[conv] !== expected || records.read(conv, owner).revision !== revision)
       throw Error("The draft changed. Check Drafts and try again.");
+  }
+  function saveIfCurrent(conv: string, expected: Draft | undefined, next: Draft) {
+    check(conv, expected, d.owner());
+    d.save(conv, next);
   }
   function release(draft: Draft) {
     for (const f of draft.files || []) if (f.url) URL.revokeObjectURL(f.url);
   }
   return {
+    saveIfCurrent,
     bind(o: NonNullable<Open>, selection: DraftOpen) {
       const s = d.state(), prior = (s.views[o.id] || (s.dm?.id === o.id ? s.dm : undefined)) as T.DMThread | undefined;
       intent.set(o, { owner: d.owner(), source: cachedRecipient(prior), ...selection });
@@ -132,8 +136,7 @@ export function draftRecovery(d: {
     retry: (o: NonNullable<Open>) => intent.get(o),
     remove(id: string, draft: Draft) {
       try {
-        check(id, draft, d.owner());
-        d.save(id, { text: "", topic: draft.topic });
+        saveIfCurrent(id, draft, { text: "", topic: draft.topic });
         release(draft);
       } catch (error) { d.warn(errorText(error)); }
     },
