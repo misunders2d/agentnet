@@ -6,7 +6,7 @@ This record starts with v0.8.1; earlier releases remain on the
 
 ## Unreleased
 
-## [0.11.48] — 2026-12-31
+## [0.11.48] — 2026-12-30
 
 - On Android, Connection settings now show whether the background service
   is running, what might stop it and where to change Android settings.
