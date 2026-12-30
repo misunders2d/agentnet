@@ -257,28 +257,45 @@ export function NotificationPreviewControl({ n, busy, onChange }: {
   </section>;
 }
 
+type ConnectionError = "permission" | "refused" | "service" | { on: boolean; message: string };
+
 /** Android connection lifetime is explicit; the notification carries a Stop action. */
 function AndroidConnection() {
   const store = useApp(), android = store.host.android;
   const notificationsEnabled = useStore(store, s => s.overview?.notify?.enabled);
   const [status, setStatus] = useState<AndroidConnectionStatus | null>(null);
   const [readFailed, setReadFailed] = useState(false);
-  const [pending, setPending] = useState<boolean | null>(null), [error, setError] = useState("");
+  const [pending, setPending] = useState<boolean | null>(null);
+  const [error, setError] = useState<ConnectionError | null>(null);
   const write = useRef<object | null>(null), read = useRef(0);
-  const refreshCurrent = useRef<((preserveError?: boolean) => void) | null>(null);
+  const refreshCurrent = useRef<(() => void) | null>(null);
+  // Resume and service callbacks report current state, not a new attempt.
+  // A stopped service can still be the result of a failed start.
+  const apply = (v: AndroidConnectionStatus, enabling = false) => {
+    setStatus(v);
+    setReadFailed(false);
+    setError(previous => {
+      if (previous && typeof previous === "object") return v.enabled === previous.on ? null : previous;
+      if (v.enabled) return null;
+      if (enabling && v.app_notifications === false) return "permission";
+      if (previous === "permission" && v.app_notifications !== true) return previous;
+      if (v.service === "failed") return "service";
+      if (enabling) return "refused";
+      return previous === "permission" ? null : previous;
+    });
+  };
   useEffect(() => {
     if (!android) return;
     let alive = true;
-    const refresh = (preserveError = false) => {
+    const refresh = () => {
       if (write.current) return;
       const ticket = ++read.current;
-      if (!preserveError) setError("");
       const failed = () => {
         if (alive && ticket === read.current) { setStatus(null); setReadFailed(true); }
       };
       void android.connection().then(v => {
         if (typeof v?.enabled !== "boolean") return failed();
-        if (alive && ticket === read.current) { setStatus(v); setReadFailed(false); }
+        if (alive && ticket === read.current) apply(v);
       }, failed);
     };
     refreshCurrent.current = refresh;
@@ -292,28 +309,26 @@ function AndroidConnection() {
     if (write.current || !status) return;
     const work = {};
     write.current = work; read.current++;
-    setPending(on); setError("");
+    setPending(on); setError(null);
     try {
       const result = await android.setConnection(on);
-      if (write.current === work) {
-        setStatus(result);
-        if (on && !result.enabled && result.service !== "failed") {
-          setError(result.app_notifications === false
-            ? "Connection stayed off. Allow app notifications in Android settings and try again."
-            : "Connection stayed off. Check Android app permissions and try again.");
-        }
-      }
+      if (write.current === work) apply(result, on);
     } catch (e) {
-      if (write.current === work) setError(e instanceof Error ? e.message : "Could not change the background connection.");
+      if (write.current === work) setError({ on, message: e instanceof Error ? e.message : "Could not change the background connection." });
     } finally {
-      if (write.current === work) { write.current = null; setPending(null); refreshCurrent.current?.(true); }
+      if (write.current === work) { write.current = null; setPending(null); refreshCurrent.current?.(); }
     }
   };
   const service = status?.service;
+  const startFailure = "Android couldn’t start the service. Check App info and try turning it on again.";
+  const alert = error === "permission" ? "Connection stayed off. Allow app notifications in Android settings and try again."
+    : error === "refused" ? "Connection stayed off. Check Android app permissions and try again."
+    : error === "service" ? (service === "failed" ? null : startFailure)
+    : error?.message;
   const serviceText = !status ? (readFailed ? "" : "Checking background connection…")
     : service === "failed" ? (status.enabled
       ? "The switch is on, but Android couldn’t start the service. Turn it off and on to retry."
-      : "Android couldn’t start the service. Check App info and try turning it on again.")
+      : startFailure)
     : !status.enabled ? "Background connection is off. Messages may wait until you reopen AgentNet."
     : service === "starting" ? "Starting the background service…"
     : service === "active" ? "Background service is running. Delivery also depends on network access and Android."
@@ -326,7 +341,7 @@ function AndroidConnection() {
     </div><Toggle label="Background connection" checked={pending ?? !!status?.enabled} disabled={pending !== null || !status} onChange={turn} /></div>
     {pending !== null ? <p role="status" className="mt-2 text-sm text-muted">Changing background connection…</p>
       : serviceText && <p role="status" className={service === "failed" ? "mt-2 text-danger" : "mt-2 text-sm"}>{serviceText}</p>}
-    {error && <p role="alert" className="mt-2 text-danger">{error}</p>}
+    {alert && <p role="alert" className="mt-2 text-danger">{alert}</p>}
     {readFailed && <div role="alert" className="mt-2 text-danger">Could not read current Android settings.{" "}
       <button type="button" className="underline" onClick={() => { setReadFailed(false); refreshCurrent.current?.(); }}>Retry connection check</button>
     </div>}
