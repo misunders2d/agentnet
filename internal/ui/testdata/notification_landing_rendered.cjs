@@ -228,8 +228,27 @@ async function visibleTarget(page,id){
   const chatAfterReleaseMs=coldMs-(releasedAt-coldStart);
   assert(chatAfterReleaseMs<1100&&foregroundMs<1100,JSON.stringify({previewMs,chatAfterReleaseMs,foregroundMs}));
   await page.locator('[data-notification-message]').waitFor({state:'hidden'});
+  release();
+  // A tap whose first chat read missed the row must finish as soon as the
+  // foreground read has it, even while an unrelated overview is stalled.
+  const late='7'.repeat(32);
+  await page.evaluate(value=>location.hash=value,hash(late));
+  const retry=page.getByRole('button',{name:'Try again',exact:true});
+  await retry.waitFor();
+  await page.evaluate(()=>window.fixtureVisibility(false));
+  fixture.views[conv].messages.push({id:late,lid:late,dir:'in',from:peer.address,kind:'message',body:'Stored before recovery',topic,at,unread:true,actions:[],reactions:[]});
+  fixture.holdOverview=true;
+  push('restart');
+  await page.getByText('AgentNet is restarting with its update…',{exact:true}).first().waitFor({state:'attached'});
+  const retryStart=Date.now();
+  await page.evaluate(()=>window.fixtureVisibility(true));
+  await retry.waitFor({state:'hidden',timeout:1100});
+  await visibleTarget(page,late);
+  const retryMs=Date.now()-retryStart;
+  assert(fixture.holdOverview&&retryMs<1100,JSON.stringify({retryMs}));
+  assert(!fixture.requests.some(r=>r.api==='/api/act'&&r.body?.ids?.includes(late)),'unfocused notification recovery never marks the row read');
   assert.deepEqual(errors,[]);
-  console.log(JSON.stringify({flow:'Android host fixture: exact direct and group previews and launcher resume before focus',count,previewMs,coldMs,groupPreviewMs,foregroundMs,result:'PASS'}));
+  console.log(JSON.stringify({flow:'Android host fixture: exact direct and group previews and launcher resume before focus',count,previewMs,coldMs,groupPreviewMs,foregroundMs,retryMs,result:'PASS'}));
   release();await page.close();for(const res of fixture.events)res.end();
  }
  reset();

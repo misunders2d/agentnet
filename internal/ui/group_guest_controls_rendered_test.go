@@ -200,6 +200,17 @@ func TestComicOrdinaryRequestFollowupRendered(t *testing.T) {
 	t.Logf("%s", out)
 }
 
+func TestDismissedApprovalRendered(t *testing.T) {
+	privateScreenshots(t)
+	t.Setenv("AGENTNET_TEST_SKINS", "comic,office")
+	t.Setenv("AGENTNET_DISMISSED_APPROVAL", "1")
+	out := browserCheck(t, "testdata/group_guest_controls_rendered.cjs")
+	if n := strings.Count(out, "Dismissed approval visible, live and stale"); n != 4 {
+		t.Fatalf("completed %d of 4 dismissal cases:\n%s", n, out)
+	}
+	t.Log(out)
+}
+
 func TestComicClosedRequestPresentationRendered(t *testing.T) {
 	if os.Getenv("AGENTNET_PLAYWRIGHT") == "" {
 		t.Skip("opt-in: installed Playwright required")

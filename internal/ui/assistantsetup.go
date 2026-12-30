@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"runtime"
 )
 
 // AssistantSetup uses the existing native installers. It never chooses a
@@ -14,17 +15,18 @@ type AssistantSetupRequest struct {
 	ReviewID  string   `json:"review_id,omitempty"`
 }
 type AssistantSetupHarness struct {
-	ID         string `json:"id"`
-	Label      string `json:"label"`
-	Detected   bool   `json:"detected"`
-	Configured bool   `json:"configured"`
-	Registered bool   `json:"registered"`
-	Supported  bool   `json:"supported"`
-	State      string `json:"state"`
-	Note       string `json:"note"`
-	Change     string `json:"change,omitempty"`
-	Next       string `json:"next,omitempty"`
-	Target     string `json:"target,omitempty"`
+	Install    *HarnessInstall `json:"install,omitempty"`
+	ID         string          `json:"id"`
+	Label      string          `json:"label"`
+	Detected   bool            `json:"detected"`
+	Configured bool            `json:"configured"`
+	Registered bool            `json:"registered"`
+	Supported  bool            `json:"supported"`
+	State      string          `json:"state"`
+	Note       string          `json:"note"`
+	Change     string          `json:"change,omitempty"`
+	Next       string          `json:"next,omitempty"`
+	Target     string          `json:"target,omitempty"`
 }
 type AssistantSetupView struct {
 	Local     bool                    `json:"local"`
@@ -44,7 +46,14 @@ func (l *Live) AssistantSetup(ctx context.Context, request AssistantSetupRequest
 	if l.assistantSetup == nil {
 		return AssistantSetupView{}, NotFound("Set up harnesses on a native AgentNet computer.")
 	}
-	return l.assistantSetup(ctx, request)
+	v, err := l.assistantSetup(ctx, request)
+	if err == nil && v.Local {
+		for i := range v.Harnesses {
+			h := &v.Harnesses[i]
+			h.Install = harnessInstall(runtime.GOOS, h.ID, h.Detected)
+		}
+	}
+	return v, err
 }
 func (s *Server) setupAssistants(w http.ResponseWriter, r *http.Request) {
 	p, ok := s.p.(AssistantSetupProvider)
@@ -67,4 +76,29 @@ func (s *Server) setupAssistants(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, view)
+}
+
+// HarnessInstall points to the vendor's CLI instructions, never an installer.
+// The pages group OS choices, so also name the execution computer's system.
+type HarnessInstall struct {
+	OS  string `json:"os"`
+	URL string `json:"url"`
+}
+
+func harnessInstall(system, name string, found bool) *HarnessInstall {
+	if found {
+		return nil
+	}
+	platform := map[string]string{"windows": "Windows", "darwin": "macOS", "linux": "Linux"}[system]
+	url := map[string]string{
+		"agy":    "https://antigravity.google/docs/getting-started/?app=antigravity&tab=cli",
+		"claude": "https://code.claude.com/docs/en/setup",
+		"codex":  "https://learn.chatgpt.com/docs/codex/cli#install-codex",
+		"omp":    "https://github.com/can1357/oh-my-pi#install",
+		"pi":     "https://pi.dev/download",
+	}[name]
+	if platform == "" || url == "" {
+		return nil
+	}
+	return &HarnessInstall{OS: platform, URL: url}
 }

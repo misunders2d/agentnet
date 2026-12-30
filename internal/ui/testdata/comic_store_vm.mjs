@@ -17,16 +17,24 @@ import * as topicChanges from '../web/src/topic-changes.ts';
 import * as invitationSends from '../web/src/invitation-sends.ts';
 import * as readVisit from '../web/src/read-visit.ts';
 import * as dismissProjection from '../web/src/dismiss-projection.ts';
-import { checkMoved, deletedMessage, exactLanding, failedLanding, failedOpen, leaveUnloaded, nothingOpen, startLanding, viewRequests } from '../web/src/exact-landing.ts';
+import { MovedChat, checkMoved, deletedMessage, exactLanding, failedOpen, leaveUnloaded, nothingOpen, startLanding, viewRequests } from '../web/src/exact-landing.ts';
 import { chatPreferences } from '../web/src/chat-preferences.ts';
 import { registerYouTubeMarkedFallback } from './youtube_marked_fixture.mjs';
 
 const editURL = new URL('../web/src/edit-attachments.ts', import.meta.url).href;
 const youtubeURL = new URL('../web/src/youtube.ts', import.meta.url).href;
 const linkTextURL = new URL('../skins/shared/link-text.mjs', import.meta.url).href;
+const sourceRoot = new URL('../web/src/', import.meta.url).href;
 registerYouTubeMarkedFallback(new URL('../', import.meta.url));
 registerHooks({
   resolve(specifier, context, nextResolve) {
+    // Draft recovery imports the same recipient and reply helpers as Composer.
+    if (context.parentURL?.startsWith(sourceRoot)) {
+      if (specifier === '../collective-mentions.mjs')
+        return nextResolve(new URL('../skins/shared/collective-mentions.mjs', import.meta.url).href, context);
+      if (['./api', './saved-storage', './model', '../model', './features/Composer.mentions', './features/Composer.followup', './features/Message.model', './Message.model'].includes(specifier))
+        return nextResolve(specifier + '.ts', context);
+    }
     if (context.parentURL === editURL && specifier === './youtube') {
       return nextResolve(youtubeURL, context);
     }
@@ -37,6 +45,7 @@ registerHooks({
   },
 });
 const editAttachments = await import(editURL);
+const draftRecovery = await import('../web/src/draft-recovery.ts');
 
 // store.ts saves drafts through savedStorage and listens on window; each
 // sandbox gets its own localStorage and a default window stub when omitted.
@@ -59,7 +68,8 @@ const baseBindings = {
   ...editAttachments,
   ...topicChanges,
   ...invitationSends,
-  checkMoved, deletedMessage, exactLanding, failedLanding, failedOpen, leaveUnloaded, nothingOpen, startLanding, viewRequests, chatPreferences,
+  ...draftRecovery,
+  MovedChat, checkMoved, deletedMessage, exactLanding, failedOpen, leaveUnloaded, nothingOpen, startLanding, viewRequests, chatPreferences,
   api,
   errorText,
   pendingSends,

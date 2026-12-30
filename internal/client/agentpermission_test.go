@@ -339,3 +339,159 @@ func TestRunForItsOwnPersonThroughTheirServer(t *testing.T) {
 		t.Fatal("an unapproved person reached the owner's other agents through the owner's server")
 	}
 }
+
+// MEL-964: the status can outlive the agent. Dismissal must retire only
+// the unanswered approval, even if no later status can reach the asker.
+func TestDismissedAgentAwaitingQuestion(t *testing.T) {
+	for _, scope := range []string{"dm", "group topic reply"} {
+		t.Run(scope, func(t *testing.T) {
+			stub := installAgentStub(t)
+			var w *world
+			var conv, topic string
+			var at *string
+			if scope == "dm" {
+				w, conv, _, _ = agentWorld(t)
+			} else {
+				var packet GroupContext
+				w, _, packet, _ = groupTurnsFixture(t)
+				conv, topic = packet.State.Conv, protocol.NewID()
+				at = &topic
+			}
+			setResponder(t, w.bob, "agentstub", stub.dir, time.Minute)
+			pid := bringOwn(t, w.bob, w.alice, conv, at)
+			if scope != "dm" {
+				eventually(t, "asker holds the public group scope", func() bool {
+					p := pollState(t, w.alice, pid)
+					return p.Claimable() && p.Scope != ""
+				})
+			}
+			ask := func(body, reply string) ConvSent {
+				t.Helper()
+				q, err := w.alice.askAgentInTopic(tctx(t), pid, envelope.KindQuestion, body, topic, reply, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				waitState(t, w.bob, q.ID, stateAwaiting)
+				eventually(t, "asker sees waiting for approval", func() bool {
+					_, e, err := w.alice.convReply(conv, q.LID)
+					return err == nil && e != nil && e.State == stateAwaiting
+				})
+				return q
+			}
+			done := ask("first", "")
+			if err := w.bob.Accept(done.ID); err != nil {
+				t.Fatal(err)
+			}
+			answer := replyAt(t, w.alice, conv, done.ID)
+			pending := ask("second", answer.LID)
+			by := w.bob
+			if scope == "dm" {
+				by = w.alice
+			}
+			if _, err := by.DismissParticipation(tctx(t), pid); err != nil {
+				t.Fatal(err)
+			}
+			eventually(t, "dismissal at host", func() bool { return pollState(t, w.bob, pid).State == PartDismissed })
+			eventually(t, "dismissal at asker", func() bool { return pollState(t, w.alice, pid).State == PartDismissed })
+			checkDismissedApproval(t, w.bob, conv, pending.ID)
+			if err := w.bob.Accept(pending.ID); err == nil {
+				t.Fatal("accepted after dismissal")
+			}
+			if v, err := standingVerdict(w.bob.store.db, pending.ID); err != nil || v != verdictStop || stub.runs() != 1 {
+				t.Fatalf("verdict %d runs %d: %v", v, stub.runs(), err)
+			}
+			if reply, e, err := w.alice.convReply(conv, pending.LID); err != nil || reply != nil || e == nil || e.State != "not_run" || e.Detail != "not run: the agent left the chat" {
+				t.Fatalf("after dismissal: %+v %+v %v", reply, e, err)
+			}
+			// A dismissed group host can no longer publish a status. Its
+			// caller must settle the prior approval from the signed end alone.
+			if scope == "dm" {
+				eventually(t, "signed not-run status with dismissal reason", func() bool {
+					self := w.alice.Self().Fingerprint()
+					rows, err := w.alice.store.convControls(conv, w.alice.Address, self, []string{pending.LID})
+					e := execViews(rows)[ControlRef{ID: pending.LID, Fingerprint: self}]
+					return err == nil && e.State == stateNotRun && e.Detail == dismissedApprovalDetail && e.Attempt == 0
+				})
+			}
+			if reply, _, err := w.alice.convReply(conv, done.LID); err != nil || reply == nil || reply.Body != answer.Body {
+				t.Fatalf("lost completed answer: %+v %v", reply, err)
+			}
+		})
+	}
+}
+
+func checkDismissedApproval(t *testing.T, host *Agent, conv, id string) {
+	t.Helper()
+	if inboxCount(t, host, `id=? AND state=? AND detail=? AND attempts=0`, id, stateNotRun, dismissedApprovalDetail) != 1 {
+		t.Errorf("dismissed host job lacks exact unstarted outcome: %s", jobState(t, host, id))
+	}
+	page, err := host.PageReview()
+	if err != nil || slices.ContainsFunc(page.Conv, func(r ConvReview) bool { return r.ID == id }) {
+		t.Errorf("still in review: %v", err)
+	}
+	if ids, _, err := host.store.unnotified(); err != nil || slices.Contains(ids, id) {
+		t.Errorf("still alerts: %v", err)
+	}
+	topics, err := host.ChatTopics(conv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msgs, err := host.ConversationMessages(conv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	main, err := host.ChatMainTopicForMessages(conv, msgs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if main != nil {
+		topics = append(topics, *main)
+	}
+	for _, topic := range topics {
+		if slices.Contains(topic.PendingIDs, id) {
+			t.Errorf("still pending in topic %s", topic.ID)
+		}
+	}
+}
+
+// Upgrade recovery is idempotent. Dismissal does not rewrite an admitted run,
+// a decision already made, a different target, or another not-run reason.
+func TestDismissedApprovalRecovery(t *testing.T) {
+	w, conv, _, stop := agentWorld(t)
+	pid := bringOwn(t, w.bob, w.alice, conv, nil)
+	stop()
+	if _, err := w.bob.DismissParticipation(tctx(t), pid); err != nil {
+		t.Fatal(err)
+	}
+	target := envelope.Target{Address: w.bob.Address, Fingerprint: w.bob.Self().Fingerprint()}
+	for _, tc := range []struct {
+		state    string
+		attempts int
+		other    bool
+	}{
+		{stateAccepted, 0, false}, {stateRunning, 1, false}, {stateAnswered, 1, false}, {stateNotRun, 0, false},
+		{stateAwaiting, 1, false}, {stateAwaiting, 0, true}, {stateAwaiting, 0, false},
+	} {
+		id := protocol.NewID()
+		dest := target
+		if tc.other {
+			dest.AgentID = protocol.NewID()
+		}
+		if _, err := w.bob.store.db.Exec(`INSERT INTO inbox(id,lid,sender,ts,kind,body,received_at,state,verified_by,conv,pid,target,attempts,detail)
+			VALUES(?,?,?,1,'question','x',1,?,?,?,?,?,?,'original')`, id, id, w.alice.Address, tc.state, w.alice.Self().Fingerprint(), conv, pid, targetJSON(&dest), tc.attempts); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if err := inTx(w.bob.store.db, closeDismissedApprovals); err != nil {
+				t.Fatal(err)
+			}
+		}
+		state, detail, due := tc.state, "original", 0
+		if state == stateAwaiting && tc.attempts == 0 && !tc.other {
+			state, detail, due = stateNotRun, dismissedApprovalDetail, 1
+		}
+		if inboxCount(t, w.bob, `id=? AND state=? AND detail=? AND attempts=? AND status_due=?`, id, state, detail, tc.attempts, due) != 1 {
+			t.Fatalf("incorrect recovery for %+v", tc)
+		}
+	}
+}

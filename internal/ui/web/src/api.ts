@@ -184,6 +184,7 @@ export function api(host: Host) {
     // Connecting coding sessions (hooks): read the tools, review a change, apply exactly that change.
     assistantSetup: (r?: T.AssistantSetupRequest) => (r ? post<T.AssistantSetupView>("/api/assistant-setup", r) : get<T.AssistantSetupView>("/api/assistant-setup")),
     // A folder on this computer and its subfolders, read-only: the folder browser (never a typed path).
+    createFolder: (path: string, name: string) => post<T.FolderView>("/api/folders", { path, name }),
     folders: (path?: string) => get<FoldersView>(path ? q("/api/folders", { path }) : "/api/folders"),
 
     // Reminders and notifications

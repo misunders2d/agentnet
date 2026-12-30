@@ -34,7 +34,12 @@ function checkLink(view: View, { open, topic }: Binding) {
 /** The host answered with another chat than the one asked for. */
 export class MovedChat extends Error {
   readonly to: string;
-  constructor(to: string) { super("This conversation is part of another chat now."); this.to = to; }
+  readonly view: T.DMThread;
+  constructor(view: T.DMThread) {
+    super("This conversation is part of another chat now.");
+    this.to = view.id;
+    this.view = view;
+  }
 }
 
 /** Read one conversation. The DMs of a person who recovered their account are
@@ -44,7 +49,8 @@ export class MovedChat extends Error {
 async function readView(api: Api, o: Destination): Promise<View> {
   if (o.kind !== "dm") return api.thread(o.id);
   const view = await api.dm(o.id);
-  if (view.id !== o.id) throw new MovedChat(view.id);
+  if (!view.peer && view.kind !== "group") throw Error("This chat’s recipient is unavailable. Try again.");
+  if (view.id !== o.id) throw new MovedChat(view);
   return view;
 }
 
@@ -132,12 +138,18 @@ export function failedLanding(s: State, error: string, e: unknown): Partial<Stat
 }
 
 export function exactLanding(d: {
+  alive: () => boolean;
+  get: () => State;
+  set: (patch: Partial<State>) => void;
+  errorText: (error: unknown) => string;
+  resolve: (target: MessageLanding["target"], current: () => boolean, automatic: boolean) => Promise<void>;
   api: () => Api;
   cached: (id: string) => View | undefined;
   self: () => string | undefined;
   publish: () => void;
   enter: (binding: Binding, view: View) => void;
 }) {
+  let messageRefresh: { target: MessageLanding["target"]; again: boolean; manual: boolean; promise: Promise<void> } | null = null;
   let pending: Binding | undefined;
   let shown: { source: State; value: State } | undefined;
   const clear = () => { pending = shown = undefined; };
@@ -147,6 +159,39 @@ export function exactLanding(d: {
     reminder(id: string, conv?: string, knownPeer?: string, from?: string, self?: string): Destination {
       if (conv) return { kind: "dm", id: conv };
       return { kind: "thread", id, peer: knownPeer || (from === self ? undefined : from) };
+    },
+    get messageRequest() { return messageRefresh && messageRefresh.target === d.get().messageLanding?.target ? messageRefresh.promise : undefined; },
+    recoveryTarget() {
+      // A pre-disconnect lookup can still be in flight. As for retryOpen,
+      // retire its identity so it cannot navigate after the new response.
+      const m = d.get().messageLanding;
+      if (m?.target.context?.conv && !m.target.reminder && m.busy)
+        d.set({ messageLanding: { ...m, target: { ...m.target } } });
+      return d.get().messageLanding?.target;
+    },
+    retryMessage(automatic = false, asked = false): Promise<void> {
+      const landing = d.get().messageLanding;
+      if (!landing || !d.alive() || landing.deleted || landing.final || landing.returned && !asked) return Promise.resolve();
+      if (messageRefresh?.target === landing.target) {
+        messageRefresh.again = true;
+        messageRefresh.manual ||= !automatic;
+        return messageRefresh.promise;
+      }
+      const run = { target: landing.target, again: false, manual: !automatic, promise: Promise.resolve() };
+      const current = () => d.alive() && d.get().messageLanding?.target === run.target;
+      run.promise = Promise.resolve().then(async () => {
+        do {
+          run.again = false;
+          if (!current()) return;
+          const pendingAutomatic = !run.manual;
+          run.manual = false;
+          d.set({ messageLanding: { ...d.get().messageLanding!, returned: false, opening: !pendingAutomatic && !!run.target.reminder, busy: true, error: "" } });
+          try { await d.resolve(run.target, current, pendingAutomatic); }
+          catch (e) { if (current()) d.set(failedLanding(d.get(), d.errorText(e), e)); }
+        } while (current() && run.again && !d.get().messageLanding?.deleted && !d.get().messageLanding?.final && !d.get().messageLanding?.returned);
+      }).finally(() => { if (messageRefresh === run) messageRefresh = null; });
+      messageRefresh = run;
+      return run.promise;
     },
     get active() { return !!pending; },
     get review() { return !!pending?.row; },

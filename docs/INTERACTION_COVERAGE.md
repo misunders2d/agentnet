@@ -1,5 +1,49 @@
 # Next-release interaction coverage and responsiveness
 
+## Connecting local agents and creating folders, December 30, 2026
+
+MEL-961 and MEL-962 reuse Telegram Desktop
+[`5ff61571` download path selection](https://github.com/telegramdesktop/tdesktop/blob/5ff615713d2178b8458e201778d23d7abe78db9b/Telegram/SourceFiles/boxes/download_path_box.cpp#L85-L140)
+and [Check now](https://github.com/telegramdesktop/tdesktop/blob/5ff615713d2178b8458e201778d23d7abe78db9b/Telegram/SourceFiles/settings/sections/settings_advanced.cpp#L1081-L1210).
+The directory dialog returns a choice, Cancel leaves the setting alone and
+Save commits it. A manual recheck reports progress, success or failure.
+AgentNet browses the daemon's filesystem instead of opening an OS dialog.
+A new directory survives canceling setup. The program check only rereads
+local detection and the catalog. Only the person can follow an external
+link to the CLI instructions. Verified the pages for
+[Antigravity](https://antigravity.google/docs/getting-started/?app=antigravity&tab=cli),
+[Claude](https://code.claude.com/docs/en/setup),
+[Codex](https://learn.chatgpt.com/docs/codex/cli#install-codex),
+[OMP](https://github.com/can1357/oh-my-pi#install) and
+[Pi](https://pi.dev/download) for Windows, macOS and Linux on December 30.
+
+| Control | Immediate result | Confirmation or recovery |
+|---|---|---|
+| Install for the displayed computer | External vendor link for missing CLI only | No setup write. The host's OS wins even on a different viewer OS. |
+| Check installed programs / Check again | Checking state, retains edits | Overview changes queue a follow-up read. Failed checks keep the picker open for retry. Later saves supersede older reads. |
+| New folder / Discard name / Escape while editing | Focus the name field or return focus to New folder | No filesystem write. Use is disabled while naming. |
+| Create folder / Enter | Show pending name once, keep navigation available | Enter returned child on success. Conflict refocuses the editable name. Up, Home, Close or other navigation supersede a late response. |
+| Use / Cancel | Select displayed folder or return unchanged | Neither saves the agent. |
+
+Linux Chromium, synthetic host, freshly built skins, using
+`assistant_setup_default_rendered.cjs` (the runner for
+`TestComicDefaultAgentSetupRendered`). Comic 1280 and Office 390 passed
+default, New agent and Connect link checks, a Windows host fixture,
+recheck, discard, conflict, held create, duplicate Enter, Up before late
+success, nested creation and explicit Use. Held creation feedback was 19 ms
+and 9 ms respectively. Both passed keyboard-only naming, held checks across
+overview changes, retry after responder failure and save before a late read
+in Agents and Connect. Standalone setup passed the 44 px link height,
+visible keyboard focus, relaunch guidance and recheck.
+`TestAgentInstallGuidance` covers all 15 mappings, rediscovery on the current
+PATH and an inert executable in a new directory that becomes visible only
+after updating the process PATH. `TestAgentFolderCreation` covers local guards, demo refusal,
+invalid names, missing and read-only parents, duplicate file, directory and
+symlink conflicts. `TestBrowserEngineInvites` and
+`TestPhoneProviderRejectsLocalExecution` cover browser and phone refusals.
+No installer ran. Native Windows/macOS, vendor sign-in, shell handoff,
+external skins and full responsiveness gates remain unverified here.
+
 ## Retrying an invitation lookup and closing audio, December 29, 2026
 
 In Bring someone in, Try again replaces the previous error with the pending
@@ -462,6 +506,35 @@ packs. No Telegram account, bot or Telegram media is bundled.
   GIF and WebP pixels. Installed mobile clients and live cross-device
   delivery of online picks remain unverified.
 
+## Retired devices and dismissed agents, December 30, 2026
+
+MEL-963 and MEL-964 reuse the exact message lookup in TDLib `03220f6b`
+and local reconciliation in Telegram Web A `f67a408` recorded below.
+AgentNet also checks signed membership and the exact agent invitation.
+
+- `TestAgentOtherMemberTaskKeyRetired` checks DM and group questions,
+  including an offline group member catching up after removal. Rekeying
+  uses a signed replacement roster without transport because the test Hub
+  reserves revoked addresses. `TestGroupRetiredTaskKeyBeforeAcceptance` and
+  `TestBrowserRoomMembershipHistorical` check the invitation before room
+  consent is recorded, the remaining grant, and inert history. A former
+  device needs its pinned person and exact signed group admission. An
+  unknown device or mismatched admission still holds the invitation.
+- `TestDismissedAgentAwaitingQuestion` and `TestDismissedApprovalRecovery`
+  check the host job, review, alerts, topic pending IDs and recovery. The
+  DM host reports the exact reason. A dismissed group host cannot publish
+  another status, so the asker settles the old approval from the signed
+  dismissal. Accepted, started and terminal outcomes remain unchanged.
+  `TestTopicGuestInvitesOwnAgent` and `TestBrowserGuestOwnAgent` exercise
+  signed human parent ends. An outside DM host cannot send a status.
+- `TestBrowserRoomMembershipHistorical` checks Main and named topics for
+  sent and replicated questions, including missing group proof.
+  `TestBrowserRequestCompletionExactReply` checks later signed statuses.
+  `TestDismissedApprovalRendered` runs the dismissal cases in
+  `group_guest_controls_rendered.cjs`. It verifies “Not run: the agent left the
+  chat” on live and stale host rows at 1280 and 390 CSS pixels in headless
+  Chromium, using temporary builds and synthetic data. No device run.
+
 ## Late turns, ended helpers and chat order, December 21, 2026
 
 MEL-952. A browser device asks the relay for recent messages first, so a
@@ -520,6 +593,39 @@ prove that the phone showed it. Copies already refused on a device stay
 refused. The reported copies were refused while their messages showed through
 history; which check refused them is not known.
 
+### MEL-952 follow-up, December 30
+
+Reused the Telegram Android account recovery flow recorded under MEL-911
+(`7606ec2c`) and the TDLib ordering flow above. AgentNet derives the relay's
+sender list from verified local membership. Its signed withdrawals, device
+pins and per-device sender list are AgentNet-specific.
+
+Two reopens over the same store showed that one frozen or unproved roster
+could clear every sender in the group. The browser now uses the existing
+participation resolver to check each signed admission separately, including
+the reader's verified account recovery. It still requires the current
+group head and exact device pins. A local withdrawal removes group-only
+senders immediately, preserving independent DMs. Connected roster pins and
+freezes refresh preferences too.
+
+- `TestBrowserGroupCarrierEngineMatchesGo` and
+  `TestBrowserGroupCarrierRealIndexedDB/carriers` cover reopens, missing
+  and stale rosters, pending and mismatched pins, recovered self, a head
+  gap, an active outside agent, connected withdrawal and reconnect.
+- `TestBrowserNotifyReconnect` holds the sender read and relay response
+  separately. A queued change discards an unsent snapshot. A PUT already
+  in flight finishes before the next starts. Original and queued callers
+  wait for the fresh response, including failure. A missing relay offer
+  leaves the revision pending. `TestBrowserEngineNotify` checks DM
+  preferences with a local relay.
+- Earlier Hub `TestNotify` cases for eligibility, grace, dispatch and
+  rechecks and `TestServiceWorker` passed with synthetic delivery.
+- First-batch realm, newest-first participation and Recent order checks
+  passed. No old refusals were released. These fixtures do not identify the
+  cause of the reported missing banner. A locked iPhone still needs separate
+  group and DM sends, provider outcomes, presentation times, visible-chat
+  suppression and first visible rows across reopen cycles.
+
 ## Outbox recovery on Linux, December 21, 2026
 
 Two separate failures at v0.11.34 led to the same loading screen in
@@ -534,6 +640,33 @@ Telegram Web A `f67a408` and TDLib `03220f6b`'s exact message lookup,
 inspected under **Opening a reminder** below. The host's verified recovery
 can combine DMs. A stored draft belongs to its original conversation, topic
 and agent. It never moves automatically with a returned chat ID.
+
+MEL-965, December 30, 2026. An explicit Drafts open reuses the Telegram
+selection and exact lookup flow above. The preview opens locally. A fresh
+DMPage response must name both conversations in the person's continuity
+family (ChatViewMark or engine.mjs readView), match the listed person, and
+retain the topic, reply and agent targets. Only then may an empty composer
+receive text and files. The destination is saved and checked before the
+earlier copy clears. No send or upload runs. File bytes have the ordinary
+draft lifetime in this window.
+
+Retry repeats the selected draft and workspace checks. The verified view
+opens directly, without a second navigation read. A failed source clear
+opens the restored copy and warns that both drafts remain. Only member DMs
+qualify. Activity-only overview updates reuse the lookup. A changed identity
+invalidates the label. `merged_drafts_store_check.cjs`, run by
+`TestConversationLinkStore`, checks absent peers, rejected roles, exact
+reply IDs and outgoing local IDs, agent authors and continuations, ordinary
+replies, quoted text, file-only drafts and superseded reads.
+
+`outbox_workflows_rendered.cjs` covers the earlier chat name, opening,
+unchanged file bytes, discarded staging handles, conflicting drafts,
+Delete draft, Keep it, storage refusal and retry, failed source clear,
+changed person, missing peer, activity pushes, wrong group, missing topic,
+agent or reply, leaving during a held read and retrying a failed read. Synthetic
+Chromium runs used Office dark at 1280 px with native DM fields and Comic
+light at 390 px with omitted browser DM kind. They do not exercise a device
+or live account recovery.
 
 | Outbox control | Expected result | Regression coverage |
 | --- | --- | --- |
@@ -8573,6 +8706,35 @@ WebView focus arrives. After a stream drop, the first recovery read starts
 immediately. The overview and the current chat load in parallel, as in the
 normal change path. Marking messages read still requires the visible focused
 view. This uses the existing native visibility callback and recovery backoff.
+
+December 30 follow-up using the same Telegram local recovery flow. When
+the first exact chat lookup missed a notification, a restart left its retry
+prompt up past 1,100 ms with the overview blocked, even after the row was
+available. A successful chat refresh now completes the same pending tap
+when the chat, message and direction match. The legacy search still gets
+the refreshed list. An unfocused refresh sends no read acknowledgement.
+
+`TestComicNotificationLanding` also holds the overview after an offline
+miss with no chat or another chat open. It checks a superseding view,
+a stalled first lookup, deletion, wrong direction, Back, navigation and
+a second tap. Only a visible row in a focused visit is acknowledged.
+These are Store checks. The rendered measurements below predate this
+extended recovery coverage.
+
+`TestComicNotificationLandingRendered` ran against freshly bundled source in
+390 px Chromium with the Android host fixture. Times in ms from navigation
+or resume. The direct row includes the deliberate stylesheet hold.
+
+| Stored rows | Cold direct preview | Direct row | Warm group preview | Launcher resume | Pending group tap on resume |
+| --- | --- | --- | --- | --- | --- |
+| 100 | 63 | 326 | 58 | 16 | 30 |
+| 1,000 | 63 | 319 | 55 | 17 | 37 |
+
+`TestComicNotificationLanding` and the local relay's
+`TestPhoneNotificationRouteResolvesExactThread` passed. The rendered fixture
+supplies already stored data. It measures neither background receipt nor a
+physical phone's process-cold start and cannot explain the full reported
+40–60 seconds.
 
 Telegram Android at `4a0740dc2a41e53bbb563eee9dafdcf3999bb8d7` opens the
 chat or topic from the ordinary notification intent (`NotificationsController.java`

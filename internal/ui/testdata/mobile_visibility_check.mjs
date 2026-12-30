@@ -36,7 +36,7 @@ async function storeJourney(platform) {
   let push, completeLoad;
   const deferred = new Promise(resolve => { completeLoad = resolve; });
   let firstLoad = true;
-  const view = () => ({ id: 'conversation', messages: messages.map(m => ({ ...m })), agents: [] });
+  const view = () => ({ id: 'conversation', peer: { person: 'brin' }, messages: messages.map(m => ({ ...m })), agents: [] });
   const host = { platform, ...(platform === 'android' ? { android: env.native.api() } : {}), workspace: { id: 'default' }, listen: fn => { push = fn; return () => { push = null; }; },
     async api(path, body) {
       if (path.startsWith('/api/overview')) return { version: 'test', me: {}, threads: [], dms: [] };

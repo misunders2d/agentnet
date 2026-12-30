@@ -404,12 +404,12 @@ func (a *Agent) tellStatus(ctx context.Context, id string) bool {
 	var conv, lid sql.NullString
 	var local, replica, selected, ownTarget bool
 	var editOf, editID string
-	var handover, unconfirmed, silent bool
+	var handover, unconfirmed, silent, dismissed bool
 	err = a.store.db.QueryRow(`SELECT status_due, sender, coalesce(verified_by, ''), kind, `+editShownState("inbox")+`, conv, lid, `+executionLocal+`, replica, attempts,
 		EXISTS (SELECT 1 FROM reply_receiver_inputs WHERE inbox_id = inbox.id),
 		coalesce(json_extract(target,'$.address')=? AND json_extract(target,'$.fingerprint')=?,0),
-		`+editJobParent+`,coalesce(ref_id,''),steering_parent IS NOT NULL,coalesce(`+editUnconfirmed("inbox")+`,0),coalesce(`+editSilent("inbox")+`,0) FROM inbox WHERE id = ?`, a.Address, a.Self().Fingerprint(), id).
-		Scan(&due, &sender, &key, &kind, &state, &conv, &lid, &local, &replica, &attempt, &selected, &ownTarget, &editOf, &editID, &handover, &unconfirmed, &silent)
+		`+editJobParent+`,coalesce(ref_id,''),steering_parent IS NOT NULL,coalesce(`+editUnconfirmed("inbox")+`,0),coalesce(`+editSilent("inbox")+`,0), coalesce(detail,'') = ? FROM inbox WHERE id = ?`, a.Address, a.Self().Fingerprint(), dismissedApprovalDetail, id).
+		Scan(&due, &sender, &key, &kind, &state, &conv, &lid, &local, &replica, &attempt, &selected, &ownTarget, &editOf, &editID, &handover, &unconfirmed, &silent, &dismissed)
 	if err != nil || due == 0 {
 		return true
 	}
@@ -421,6 +421,9 @@ func (a *Agent) tellStatus(ctx context.Context, id string) bool {
 		}
 	}
 	public, detail, ok := statusOf(state)
+	if dismissed && state == stateNotRun && attempt == 0 && conv.Valid {
+		detail = dismissedApprovalDetail
+	}
 	var steeringDetail string
 	if a.store.db.QueryRow(`SELECT coalesce(detail,'') FROM inbox WHERE id=? AND steering_parent IS NOT NULL AND detail LIKE 'Accepted correction to request %'`, id).Scan(&steeringDetail) == nil {
 		detail = steeringDetail

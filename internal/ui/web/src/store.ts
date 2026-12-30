@@ -6,18 +6,19 @@
 // again with a new host when the person switches workspace, so nothing here
 // can act on another workspace by accident.
 import { pendingSends, sendID } from "./optimistic.mjs";
-import { savedSendDrafts, readPending, sameRealm, type SavedDraftOwner, type SavedSendDraft } from "./send-journal.mjs";
+import { savedSendDrafts, readPending, type SavedDraftOwner, type SavedSendDraft } from "./send-journal.mjs";
 import { savedStorage, savedReadOnly, readOnlyTitle } from "./saved-storage";
 import { useSyncExternalStore } from "react";
 import { api, errorText, type Api, type ReminderResult, type T } from "./api";
 import type { Host, HostEvent, OpenContext } from "./host";
+import { draftRecovery, draftOwner, loadDrafts, type DraftOpen } from "./draft-recovery";
 import { currentCatalogAgents, directChatKey, messageProof, messageTarget, latestReviewReport } from "./model";
 import { mainPreferences, personRoots } from "./person-topics.mjs";
 import { skin as brand } from "./skin/brand";
 import { share } from "./structural";
 import { scheduleSaves, type ScheduleSave } from "./schedule-saves";
 import { chatPreferences } from "./chat-preferences";
-import { checkMoved, deletedMessage, exactLanding, failedLanding, failedOpen, leaveUnloaded, nothingOpen, startLanding, viewRequests } from "./exact-landing";
+import { MovedChat, checkMoved, deletedMessage, exactLanding, failedOpen, leaveUnloaded, nothingOpen, startLanding, viewRequests } from "./exact-landing";
 import { clearScheduledDraft, type ScheduleAttempt } from "./features/Composer.schedule-model";
 import { replyText } from "./reply-quote.mjs";
 import { canRetireMessageChange, contentVersion, messageChangeKey, messageVersion, messageMatches, changeConfirmed, presentMessage, queuedRev, type MessageChange } from "./message-changes";
@@ -122,11 +123,12 @@ export class Store {
   private toastSeq = 0;
   private focusSeq = 0;
   private topicFocusSeq = 0;
-  private messageRefresh: { target: MessageLanding["target"]; again: boolean; manual: boolean; promise: Promise<void> } | null = null;
   private alive = true;
   private unreadReturn: Open = null;
   private landing = exactLanding({
     api: () => this.api, cached: id => this.state.views[id], self: () => this.state.overview?.me.fingerprint,
+    alive: () => this.alive, get: () => this.state, set: patch => this.set(patch), errorText,
+    resolve: (target, current, automatic) => this.resolveMessageLanding(target, current, automatic),
     publish: () => { for (const fn of this.subs) fn(); },
     enter: ({ open, row, topic }, view) => {
       this.unreadReturn = row ? open : null;
@@ -179,7 +181,7 @@ export class Store {
       (id, conv) => this.releaseSendDraft(id, conv));
     this.state = {
       tab: "chats", overview: null, open: null, pending: null, views: {}, dm: null, thread: null, typing: null, invitations: [], attentionReplies: {}, reactionPending: {}, dismissPending: {}, messageChanges: {}, reminderChanges: {}, blockPending: {}, muteChanges: {},
-      conn: "loading", version: "", newVersion: "", unsent: false, drafts: this.loadDrafts(), scheduleSaves:{}, toasts: [], working: false, messageLanding: null, loadError: "", groupContextPending: "", invite: null, topicBusy: {}, topicPreviews: {}, panel: false, section: "", agentNames: {}, readVisit: null, contentRevision: 0,
+      conn: "loading", version: "", newVersion: "", unsent: false, drafts: loadDrafts(host, this.savedDrafts, this.draftWrites, () => { this.draftStorageError = true; }), scheduleSaves:{}, toasts: [], working: false, messageLanding: null, loadError: "", groupContextPending: "", invite: null, topicBusy: {}, topicPreviews: {}, panel: false, section: "", agentNames: {}, readVisit: null, contentRevision: 0,
     };
     const saved=host.workspaces?.state?.(host.workspace.id)?.comicDrafts as {handle?:string;open:Open;dm:T.DMThread|null;thread:T.Thread|null;tab:State['tab'];draftWrites?:Map<string,string>}|undefined;
     if(saved&&saved.handle===host.workspace.handle){
@@ -1649,9 +1651,16 @@ export class Store {
         if (!this.alive) return;
         try {
           this.namesRead.clear();
-          await Promise.all([this.reload(false), this.refreshOpen()]);
+          // A bound tap never waits for the list or an unrelated chat.
+          const target = this.landing.recoveryTarget(), conv = !target?.reminder && target?.context?.conv;
+          const open = this.state.open;
+          const same = conv && open?.kind === "dm" && open.id === conv;
+          const chat = same ? this.loadOpen(open, true) : this.refreshOpen();
+          const tap = conv && !same ? this.retryMessageLanding(true) : undefined;
+          await Promise.all([this.reload(false), chat, tap]);
           this.listen();
-          await this.retryMessageLanding();
+          // Legacy lookup needs the refreshed list. Never retry a later tap.
+          if (target && this.state.messageLanding?.target === target) await this.retryMessageLanding();
           return;
         } catch (e) {
           // The daemon was replaced under a workspace of this computer: the
@@ -1706,7 +1715,7 @@ export class Store {
 
   // A new destination appears on input; cached content is shown immediately,
   // otherwise its header/loading view appears while the exact request runs.
-  async open(o: Open, fresh = false) {
+  async open(o: Open, fresh = false, recover?: DraftOpen) {
     this.unreadReturn=null;this.savedDrafts.flush();this.namesRead.clear();
     this.dismissMessageLanding();
     if (!o) { this.close(); return; }
@@ -1714,6 +1723,8 @@ export class Store {
     if (o.focus || o.kind === "dm" && o.preview) o = { ...o, focusSeq: ++this.focusSeq };
     if (o.kind === "thread" && !o.peer) o = { ...o, peer: this.threadPeer(o.id) };
     const cur = this.state.open;
+    const views = recover && o.kind === "dm" && this.recoveryDrafts.bind(o, recover);
+    if (views) this.set({ views });
     const cached = this.state.views[o.id];
     const differentPending = this.state.pending && (this.state.pending.kind !== o.kind || this.state.pending.id !== o.id);
     if (!cur || cur.kind !== o.kind || cur.id !== o.id || differentPending) this.beginReadVisit(undefined, o);
@@ -1723,7 +1734,7 @@ export class Store {
     } else {
       this.set({ tab: "chats", open: o, pending: o, failedOpen: null, dm: null, thread: null, typing: null });
     }
-    await this.loadOpen(o, fresh);
+    await this.loadOpen(o, fresh, recover);
     if (this.state.open === o && this.state.views[o.id] && !this.refreshed.has(o.id)) { // once per open: receipts the server still holds
       this.refreshed.add(o.id);
       this.api.refresh(o.id).catch(() => {});
@@ -1763,7 +1774,7 @@ export class Store {
       return;
     }
     const m = this.state.messageLanding;
-    if (m?.target.reminder !== o) return this.open({ ...o }, true);
+    if (m?.target.reminder !== o) return this.open({ ...o }, true, this.recoveryDrafts.retry(o));
     this.set({ messageLanding: { ...m, target: { ...m.target, reminder: { ...o } } } });
     await this.retryMessageLanding(false, true);
   }
@@ -1861,7 +1872,7 @@ export class Store {
     }
     const previous = this.state.messageLanding;
     if (previous?.busy && !!previous.target.reminder === !!source && previous.target.id === id && previous.target.context?.conv === context?.conv && previous.target.context?.dir === context?.dir) {
-      await (this.messageRefresh?.promise || this.retryMessageLanding()); return;
+      await (this.landing.messageRequest || this.retryMessageLanding()); return;
     }
     this.dismissMessageLanding();
     const reminder = source && this.landing.reminder(id, context?.conv, this.threadPeer(id), source.from, this.state.overview?.me.address);
@@ -1873,30 +1884,7 @@ export class Store {
 
   dismissMessageLanding() { this.landing.cancel(); if (this.state.messageLanding) this.set({ messageLanding: null }); }
 
-  retryMessageLanding(automatic = false, asked = false): Promise<void> {
-    const landing = this.state.messageLanding;
-    if (!landing || !this.alive || landing.deleted || landing.final || landing.returned && !asked) return Promise.resolve();
-    if (this.messageRefresh?.target === landing.target) {
-      this.messageRefresh.again = true;
-      this.messageRefresh.manual ||= !automatic;
-      return this.messageRefresh.promise;
-    }
-    const run = { target: landing.target, again: false, manual: !automatic, promise: Promise.resolve() };
-    const current = () => this.alive && this.state.messageLanding?.target === run.target;
-    run.promise = Promise.resolve().then(async () => {
-      do {
-        run.again = false;
-        if (!current()) return;
-        const pendingAutomatic = !run.manual;
-        run.manual = false;
-        this.set({ messageLanding: { ...this.state.messageLanding!, returned: false, opening: !pendingAutomatic && !!run.target.reminder, busy: true, error: "" } });
-        try { await this.resolveMessageLanding(run.target, current, pendingAutomatic); }
-        catch (e) { if (current()) this.set(failedLanding(this.state, errorText(e), e)); }
-      } while (current() && run.again && !this.state.messageLanding?.deleted && !this.state.messageLanding?.final && !this.state.messageLanding?.returned);
-    }).finally(() => { if (this.messageRefresh === run) this.messageRefresh = null; });
-    this.messageRefresh = run;
-    return run.promise;
-  }
+  retryMessageLanding = this.landing.retryMessage;
 
   private async resolveMessageLanding(target: MessageLanding["target"], current: () => boolean, automatic = false) {
     const { id, context } = target;
@@ -1956,10 +1944,14 @@ export class Store {
     if (!current()) return;
     const o: NonNullable<Open> = kind === "dm" ? { kind, id: view.id, focus: id, focusSeq: ++this.focusSeq }
       : { kind, id: view.id, focus: id, focusSeq: ++this.focusSeq, peer: target.reminder?.kind === "thread" && !target.reminder.peer ? undefined : (view as T.Thread).peer };
+    this.enterVerified(o, view);
+  }
+
+  private enterVerified(o: NonNullable<Open>, view: View) {
     this.beginReadVisit(view);
-    this.set({ ...this.viewPatch(o, view, this.state.open?.id === o.id), open: o, pending: null, tab: "chats", messageLanding: null });
+    this.set({ ...this.viewPatch(o, view, this.state.open?.id === o.id), open: o, pending: null, failedOpen: null, tab: "chats", messageLanding: null });
     this.markOpenRead();
-    if (kind === "dm") void this.loadTyping();
+    if (o.kind === "dm") void this.loadTyping();
   }
 
   // openChannel opens the conversation a browser notification's channel
@@ -1989,9 +1981,10 @@ export class Store {
   // loadOpen loads o (the open conversation, or the one being opened) and
   // shows it while it is still the one wanted; a load that lost the race is
   // only remembered.
-  private async loadOpen(o: Open = this.state.open, fresh = false): Promise<boolean> {
+  private async loadOpen(o: Open = this.state.open, fresh = false, recover?: DraftOpen): Promise<boolean> {
     if (!o) return false;
     const visit = this.readAcknowledged;
+    const target = this.recovering ? this.state.messageLanding?.target : undefined;
     const wanted = () => this.alive && (this.state.open === o || this.state.pending === o);
     const { result: ahead, seq: fetchSeq } = this.views.read(this.api, o, fresh);
     try {
@@ -2031,6 +2024,11 @@ export class Store {
       const group = o.kind === "thread" ? this.archivedRead(v) : undefined;
       if (this.confirmedReads.has(group ? "archived:" + group.group : JSON.stringify([o.kind, o.id]))) this.confirmReadOverview(o, v);
       if (newHost) void this.loadAgentNames();
+      // A newer view may finish before the recovery read it superseded.
+      // Only the applied view can prove the bound row or its deletion.
+      if (applied && target && !target.reminder && target.context?.conv === o.id &&
+          this.state.messageLanding?.target === target && messageProof(v, target.id, target.context.dir) !== "unknown")
+        void this.retryMessageLanding(true);
       this.markOpenRead();
       if (o.kind === "dm") void this.loadTyping();
       return applied;
@@ -2038,6 +2036,14 @@ export class Store {
       const groupPending = o.kind === "dm" && e !== null && typeof e === "object" && "code" in e && e.code === "group_context_pending";
       if (this.views.latest(o.id) !== ahead) return false;
       if (!wanted()) return false;
+      if (recover && e instanceof MovedChat && this.get().open === o && this.state.tab === "chats") {
+        const restored = this.recoveryDrafts.restore(o, e.view);
+        if (!wanted() || this.get().open !== o) return false;
+        if (restored) {
+          this.enterVerified({ kind: "dm", id: e.to, unread: true }, e.view);
+          return false;
+        }
+      }
       const said = this.state.failedOpen === o; // later changes read it again: say it once
       this.set(failedOpen(this.state, o, e, groupPending));
       if (groupPending) { this.set({groupContextPending: o.id}); return false; }
@@ -2247,35 +2253,7 @@ export class Store {
   private namesBackoff = new Map<string, { fails: number; until: number; agents: Set<string> }>();
 
   // ---- drafts, kept per workspace and conversation; File objects stay in memory
-  private loadDrafts(): Record<string, Draft> {
-    const saved=this.host.workspaces?.state?.(this.host.workspace.id)?.comicDrafts as
-      {handle?:string;drafts:Record<string,Draft>;draftWrites?:Map<string,string>}|undefined;
-    try {
-      const persisted=this.savedDrafts.all();
-      return Object.fromEntries(Object.entries(persisted).map(([conv,value])=>{
-        this.draftWrites.set(conv,value.revision);
-        const memory=saved && saved.handle===this.host.workspace.handle && saved.draftWrites?.get(conv)===value.revision ? saved.drafts[conv] : undefined;
-        const draft=memory || value.draft;
-        return [conv,{...draft,files:memory?.files?.map(f=>f.preparing?{...f,preparing:false,mediaProgress:undefined,mediaNote:"Preparation was interrupted. The original file is kept."}:f)}];
-      }));
-    } catch {
-      this.draftStorageError=true;
-      return saved && saved.handle===this.host.workspace.handle ? {...saved.drafts} : {};
-    }
-  }
-
-  private draftOwner(): SavedDraftOwner | undefined {
-    const me=this.state.overview?.me,workspace=this.host.workspace,members=this.host.workspaces;
-    if(!me?.address || !me.fingerprint || (workspace.handle || "")!==this.draftHandle
-      || workspace.address && workspace.address!==me.address || workspace.state && workspace.state!=="enrolled")return;
-    if(members?.has && !members.has(workspace.id))return;
-    if(members?.list){
-      const current=members.list().find(w=>w.id===workspace.id);
-      if(!current || current.state!=="enrolled" || (current.handle || "")!==this.draftHandle
-        || current.address && current.address!==me.address || current.endpoint!==workspace.endpoint || !sameRealm(workspace.realm,current.realm))return;
-    }
-    return {workspace:this.host.workspace.id,handle:this.draftHandle,endpoint:this.host.workspace.endpoint || "",realm:this.host.workspace.realm || "",address:me.address,fingerprint:me.fingerprint};
-  }
+  private draftOwner() { return draftOwner(this.host, this.draftHandle, this.state.overview); }
   private draftStorageChanged = (event: StorageEvent) => {
     if(this.alive && this.savedDrafts.isStorageKey(event.key)){
       // Every older write is recorded (a reload trusts only the last one seen); the notice shows once.
@@ -2313,6 +2291,14 @@ export class Store {
   }
 
   draft(conv: string): Draft { return this.state.drafts[conv] || { text: "" }; }
+
+  private recoveryDrafts = draftRecovery({
+    state: () => this.state, owner: () => this.alive ? this.draftOwner() : undefined,
+    saved: () => this.savedDrafts, writes: () => this.draftWrites,
+    save: (id, draft) => this.saveDraftNow(id, draft), warn: message => this.toast(message, "error"),
+  });
+
+  deleteDraft = this.recoveryDrafts.remove;
 
   private captureQueuedSendDraft(conv: string, message: NonNullable<T.DMThread["messages"]>[number], prior?: PendingSendDraft): PendingSendDraft | undefined {
     const owner=this.draftOwner();if(!owner)throw Error("Current workspace identity is unavailable. The message was kept.");

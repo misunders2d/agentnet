@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"net/http"
+	"runtime"
 	"strings"
 
 	"github.com/misunders2d/agentnet/internal/client"
@@ -44,7 +45,10 @@ type AgentCatalogChangeResult struct {
 func catalogHarnesses() []HarnessView {
 	out := []HarnessView{}
 	for _, h := range client.ListHarnesses() {
-		out = append(out, HarnessView{Name: h.Name, Found: h.Path != "", Path: h.Path, TestedLive: h.Tested, QuestionMode: h.Limits})
+		out = append(out, HarnessView{
+			Name: h.Name, Found: h.Path != "", Path: h.Path, TestedLive: h.Tested, QuestionMode: h.Limits,
+			Install: harnessInstall(runtime.GOOS, h.Name, h.Path != ""),
+		})
 	}
 	return out
 }

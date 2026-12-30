@@ -524,6 +524,15 @@ for (const state of ["agent-host","removed","frozen"]) {
  check(p.state==="active"&&p.held===0&&p.taskKeys.length===0,"an invitation naming a since-removed own device counts; it lets nobody use another person's agent: "+JSON.stringify({state:p.state,held:p.held,keys:p.taskKeys}));
  const answer=await output(pid);
  check(!!(await f.store.get("inbox",answer))&&!(await f.store.get("held",answer)),"the participation's answer is admitted, not held for an invitation");
+ // The peer's own invitation lists two of our devices. Only the
+ // current one may still use that agent (MEL-963).
+ const peerPID=id(),author={...host,roster:f.peer.hash};
+ const own=await wire.signEvent(f.peerKeys,{conv:f.conv,pid:peerPID,type:"invite",ts,author,host,audience:"conversation",task_keys:[e.fp,oldFP]});
+ const consent=await wire.signEvent(f.peerKeys,{conv:f.conv,pid:peerPID,type:"accept",prev:await wire.eventHash(own),ts,author});
+ for(const ev of [own,consent])await f.receive(await f.fromPeer({v:2,kind:"message",conv:f.conv,lid:id(),root:f.c.root,sub:"event",pid:peerPID,body:wire.eventJSON(ev)}));
+ const current=await resolved(peerPID);
+ check(current.state==="active"&&!current.held,"the other member's removed phone cannot block the agent");
+ assert.deepEqual(current.taskKeys,[e.fp]);
  const unknown=(await wire.fingerprint(await wire.publicEntry(await wire.newKeys(),"self/never")));
  for(const [name,step,keys] of [["a key in no roster",withOld,[e.fp,unknown]],["a device added after the signed step",f.selfRoster,[oldFP]],["a removed device the signed step no longer lists",withoutOld,[oldFP]]]){
   const held=await invite(step,keys),q=await resolved(held);

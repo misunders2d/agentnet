@@ -678,10 +678,13 @@ types are the Go structs in `internal/ui/*.go`, generated into
   answers `{version, detected?, platforms[{id, label, url}]}`
   (`static/getapp.json`, the one table). Folders, for Connect an agent: GET
   `/api/folders?path=` (empty: the person's home) answers `{path, parent?,
-  home, roots?, dirs[{name, path}], truncated?}`, subfolders only, hidden
-  ones left out; read-only, and only on this computer's program (a browser
-  refuses it). A folder the person picks goes to `POST /api/responder` as
-  today; never ask for a typed path.
+  home, roots?, dirs[{name, path}], truncated?, can_create?}`. Hidden folders
+  are omitted. Only when `can_create` is true, offer New folder. On explicit
+  Create folder, POST `/api/folders` with `{path, name}` using the displayed
+  path and one visible child name. Never ask for a typed path. Enter the
+  returned `{name, path}` by GET, allowing another level. Keep the name
+  editable on error. Navigation supersedes late replies. Creation does not
+  choose the folder or save an agent. Android, browser and demo cannot write.
 - Agents: `/api/dm/agent/invite`, `/decide`, `/dismiss`, `/ask` under that prefix.
 - Notifications: `/api/notify/enable`, `/disable`, `/mute`, `/allow`, `/seen`,
   optional native `/preview`, plus, in a browser only, GET `/api/notify/resolve?chan=...`.
@@ -822,8 +825,11 @@ types are the Go structs in `internal/ui/*.go`, generated into
   Read the tool list first: `local: false` (nothing can be installed here)
   means show `note` and skip `/api/agents`. A browser does not serve this
   route ("Unknown request."): treat that like `local: false`. Say an agent is ready only when
-  its `responder.ready` says so. The folder is chosen by browsing GET
-  `/api/folders?path=` (read-only), never typed; say so when `truncated` is
+  its `responder.ready` says so. In all local program pickers offer the
+  missing harness's optional `install.url` as an external link labeled with
+  `install.os`. Use the execution computer's values. Run no installer.
+  Refresh detection through the existing GETs without applying changes.
+  The folder is chosen by browsing GET `/api/folders?path=` as above; say so when `truncated` is
   set, and when a folder can't be read (deleted, or closed to the person)
   still offer Up and Home, not only a retry. Setup approves nobody, shares
   no history and keeps the default agent.

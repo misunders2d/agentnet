@@ -3,7 +3,7 @@
 // nobody anything: approvals stay where they are, and the person's own
 // tool permissions stay the authority.
 import { IconBolt, IconLock, IconMessageQuestion } from "@tabler/icons-react";
-import { type ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import type { T } from "../api";
 import { useApp } from "../context";
 import { useStore } from "../store";
@@ -43,10 +43,16 @@ export function AssistantSection({ titleRef }: { titleRef?: React.Ref<HTMLHeadin
 function AssistantForm({ view, saved }: { view: T.ResponderView; saved: (view: T.ResponderView) => void }) {
   const store = useApp();
   const me = useStore(store, (s) => s.overview?.person);
+  const current = useRef(view);
+  current.current = view;
+  const refresh = async () => {
+    const next = await store.api.responder();
+    if (store.isActive() && current.current === view) saved(next);
+  };
   return (
     <div className="space-y-6">
       <Status view={view} me={me} />
-      <DefaultAgentChoice view={view} saved={saved} extra={(choice) => <Limits harness={choice !== MANUAL ? choice : ""} view={view} />} />
+      <DefaultAgentChoice view={view} refresh={refresh} saved={saved} extra={(choice) => <Limits harness={choice !== MANUAL ? choice : ""} view={view} />} />
     </div>
   );
 }
@@ -59,7 +65,7 @@ function Status({ view, me }: { view: T.ResponderView; me?: T.PersonView }) {
   if (!view.chosen) { face = myFace; title = "Nobody answers yet"; sub = "Questions and tasks wait for you until you choose below."; tone = "surface"; }
   else if (view.manual) { face = myFace; title = "You answer yourself"; sub = "Questions and tasks wait for you in Requests."; tone = "surface"; }
   else if (view.ready) { face = <AgentAvatar seed={h} size={56} mood="done" device="laptop" />; title = harnessName(h) + " answers for you"; sub = "Installed here, and its folder exists. That doesn’t check its sign-in."; tone = "ok"; }
-  else { face = <AgentAvatar seed={h} size={56} mood="waiting" device="laptop" />; title = harnessName(h) + " can’t start"; sub = !found ? harnessName(h) + " isn’t installed where AgentNet can find it. Until it is, questions and tasks fail." : "Its folder doesn’t exist. Until it does, questions and tasks fail."; tone = "danger"; }
+  else { face = <AgentAvatar seed={h} size={56} mood="waiting" device="laptop" />; title = harnessName(h) + " can’t start"; sub = !found ? harnessName(h) + " wasn’t found on AgentNet’s PATH. Until it is, questions and tasks fail." : "Its folder doesn’t exist. Until it does, questions and tasks fail."; tone = "danger"; }
   return (
     <Card tone={tone} className="p-4">
       <div className="flex items-center gap-4">

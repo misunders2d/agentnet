@@ -111,6 +111,7 @@ const calls=[],host={workspace:{id:'default',handle:'a'.repeat(32)},platform:'da
  reading.state={...reading.state,open:{kind:'thread',id:ids.topic}};present();await tick();
  assert(reads.at(-1).includes(ids.question),'reopening a topic can acknowledge its exact displayed IDs again');
  reading.stop();
+ await require('./merged_drafts_store_check.cjs')(Store,host,records);
  console.log('conversation link store read check PASS: exact IDs, sibling isolation, dedup, retry, topic-scoped retention');
  console.log('conversation link store check PASS: exact local landing, failure identity, draft/agent/reply/files, remount binding, no action/history refresh');
 })().catch(e=>{console.error(e);process.exitCode=1;});

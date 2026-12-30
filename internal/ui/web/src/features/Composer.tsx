@@ -31,7 +31,7 @@ import { coarse, useFieldFocus } from "./Composer.focus";
 import { usePortal } from "../owned";
 import { TrustNotice } from "./Trust";
 import { AgentModelReport } from "./AgentModelReport";
-import { currentComposerFollowup, currentDirectComposerFollowup, replyAgentAuthor, replyFollowupAgent, type ComposerFollowup } from "./Composer.followup";
+import { composerReply, currentComposerFollowup, currentDirectComposerFollowup, replyAgentAuthor, replyFollowupAgent, type ComposerFollowup } from "./Composer.followup";
 import type { Ctx } from "./Message.model";
 import { ScheduleDialogs, type SchedulePane } from "./Composer.schedule";
 import { useTextFormatting } from "./TextFormatting";
@@ -1407,7 +1407,7 @@ function deviceAgent(address: string, o: T.Overview | null, names: Record<string
 function messageOf(id: string, w: Words, dm?: T.DMThread, thread?: T.Thread): { who: string; text: string; id?: string } | undefined {
   if (dm) {
     // A reply chosen while its message was sending names its lid; the stored row keeps that lid.
-    const m = (dm.messages || []).find((x) => x.id === id) || (dm.messages || []).find((x) => x.dir === "out" && x.lid === id);
+    const m = composerReply(dm, id);
     if (!m) return undefined;
     const me = w.overview?.person;
     // An agent wrote it only when the message says so (m.pid alone is also

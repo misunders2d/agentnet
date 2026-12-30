@@ -1390,6 +1390,7 @@ func (a *Agent) decorateConvIn(conv string, msgs []ConvMessage, scoped bool) err
 		return err
 	}
 	execs := execViews(rows)
+	awaiting := map[string]ParticipationInfo{}
 	for i := range msgs {
 		msg := &msgs[i]
 		if msg.Sub != "" {
@@ -1407,6 +1408,22 @@ func (a *Agent) decorateConvIn(conv string, msgs []ConvMessage, scoped bool) err
 				e.settle(a.hostConnected(e.Host), status, at, time.Now().Unix())
 				if err := a.projectRevokedExec(&e, e.sourceKey); err != nil {
 					return err
+				}
+				// A verified dismissal ends this approval even if the host
+				// cannot send another status (notably in a closed group).
+				// Settle answers first. Never infer whether a run finished.
+				if msg.Dir == "out" && msg.PID != "" && e.State == stateAwaiting && e.Attempt == 0 {
+					p, seen := awaiting[msg.PID]
+					if !seen {
+						p, err = participationIn(a.store.db, conv, msg.PID, m, self)
+						if err != nil && !errors.Is(err, ErrNoParticipation) && !errors.Is(err, ErrGroupContextPending) {
+							return err
+						}
+						awaiting[msg.PID] = p
+					}
+					if p.dismissedTarget(msg.Target) {
+						e.State, e.Detail = stateNotRun, dismissedApprovalDetail
+					}
 				}
 				msg.Exec = &e
 			}

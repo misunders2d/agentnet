@@ -179,7 +179,7 @@ function Loading({ o }: { o: NonNullable<Open> }) {
   // Its messages are part of another chat now. That chat opens only when asked, and a draft here is not carried into it.
   // Until the chat list has it, it has no name to give and is not opened; asking for this one again changes nothing.
   const movedTo = useStore(store, s => s.failedOpen === o && s.movedOpen || "");
-  const moved = useStore(store, s => movedTo ? s.overview?.dms?.find(d => d.id === movedTo) : undefined);
+  const moved = useStore(store, s => movedTo ? s.overview?.dms?.find(d => d.id === movedTo && d.peer) : undefined);
   const drafted = useStore(store, s => !!s.drafts[o.id]?.text || !!s.drafts[o.id]?.files?.length);
   const [phase, setPhase] = useState<"opening" | "slow" | "retry">("opening");
   useEffect(() => {

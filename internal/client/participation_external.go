@@ -182,6 +182,9 @@ func (m *dmMembers) loadHostsIn(q dbq, events []protocol.ParticipationEvent, roo
 	if err := m.loadGuestParents(q, events); err != nil {
 		return err
 	}
+	if err := m.loadDepartedTaskKeys(q, events); err != nil {
+		return err
+	}
 	m.groupInvites = map[string]bool{}
 	for _, ev := range events {
 		if (ev.Type == protocol.EventInvite || ev.Type == protocol.EventScope || ev.Type == protocol.EventShare) && m.group != nil { // a room scope carries its invite's binding
@@ -192,7 +195,7 @@ func (m *dmMembers) loadHostsIn(q dbq, events []protocol.ParticipationEvent, roo
 			m.groupInvites[ev.Hash()] = valid
 		}
 	}
-	return m.loadDepartedTaskKeys(q, events)
+	return nil
 }
 
 func readRoomMembershipIndex(q dbq, conv string) (map[string]bool, error) {
@@ -1670,8 +1673,8 @@ func (a *Agent) admitExternalParticipation(ctx context.Context, env envelope.Env
 		}
 		a.kickNow()
 		a.wakeWorker()
-		if statusDue(state, in.Kind) != 0 {
-			a.wakeStatus() // its requester hears it waits here (stored with it)
+		if ev != nil && ev.Type == protocol.EventDismiss || statusDue(state, in.Kind) != 0 {
+			a.wakeStatus()
 		}
 		if ev != nil {
 			a.consentAway(ctx, in.PID) // an invite of this person's own agent, hosted here (a group's)
