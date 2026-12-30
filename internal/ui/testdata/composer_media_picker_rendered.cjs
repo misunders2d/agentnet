@@ -453,6 +453,9 @@ async function online(browser, skin, phone, picture, pack) {
       await page.getByRole('button', {name}).first().click();
       await page.locator('form[data-conv="' + left + '"]').waitFor({state: 'detached'});
     }
+    // Reopening at the latest message can leave the first clip above the
+    // scrollport. Like the first visit, bring it into view before checking it.
+    await received.scrollIntoViewIfNeeded();
     await received.locator('img,canvas').first().waitFor();
     assert.deepEqual(asked, [], 'a clip just seen is not asked for again');
 
