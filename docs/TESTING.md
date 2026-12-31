@@ -79,9 +79,10 @@ and fix reproducible failures. Every required test still gates publication.
   stands for those six leaves and a repeated shard runs once, so `["others"]`
   still includes ui-1's Chrome check and `["others","ui-1"]` runs ui-1 once. CI's native job runs `go test` while
   `native-rendered` runs the browser-rendered checks on the same three OSes.
-  The rendered recovery tests run in four sequential groups at 600 seconds
-  each. The second includes saved startup, the third the GIF picker and the
-  fourth the emoji picker.
+  The rendered recovery tests run in five sequential groups at 600 seconds
+  each. The second includes saved startup. The fourth runs the GIF picker
+  and reply quotes separately from the third group's Android and composer
+  tests. The fifth includes the emoji picker.
   `TestComposerLatencyRendered` uses one invocation per built-in skin
   with both widths and all chat and draft variants in each invocation.
   The older four/six/twelve/eighteen/twenty-four partitions outgrew that bound; do not reuse their
