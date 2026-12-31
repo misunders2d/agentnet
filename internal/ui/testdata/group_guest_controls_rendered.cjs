@@ -621,7 +621,7 @@ const server=http.createServer((req,res)=>{if(req.url==='/native-result'&&req.me
     for(const type of events)target.removeEventListener(type,begin,true);
     const now=performance.now(),stamp=event.timeStamp;
     const start=stamp>0&&stamp<=now?stamp:now;
-    let activated=kind!=='click',previous=false;
+    let activated=kind!=='click',previous=false,frames=0,firstFrameMs,firstVisibleMs;
     if(!activated)root.addEventListener('click',click=>{
      activated=click.isTrusted&&click.composedPath().includes(target);
     },{capture:true,once:true});
@@ -634,9 +634,12 @@ const server=http.createServer((req,res)=>{if(req.url==='/native-result'&&req.me
      });
      const ready=activated&&shown(selector,text)!==hidden&&(!also||shown(also));
      const end=performance.now(),elapsed=end-start;
+     frames++;
+     firstFrameMs??=elapsed;
+     if(ready)firstVisibleMs??=elapsed;
      if((ready&&previous)||elapsed>=1100){
       window.replyJourney?.stages.push([start,end]);
-      window.replyFeedback={elapsed,visible:ready&&previous};
+      window.replyFeedback={elapsed,visible:ready&&previous,inputAtMs:start,dispatchMs:now-start,frames,firstFrameMs,firstVisibleMs};
       return;
      }
      previous=ready;
@@ -658,10 +661,10 @@ const server=http.createServer((req,res)=>{if(req.url==='/native-result'&&req.me
   if(clickAtCenter)await page.mouse.click(point.x,point.y);
   else await action(point);
   const feedback=await page.waitForFunction(()=>window.replyFeedback,null,{timeout:1100});
-  const {elapsed,visible}=await feedback.jsonValue();
+  const {elapsed,visible,...frameInfo}=await feedback.jsonValue();
   const driverMs=Math.round(performance.now()-start);
-  assert(visible&&elapsed<1100,`${skin} ${room} ${width} ${name}: ${elapsed} ms browser, ${driverMs} ms driver, visible=${visible}`);
-  return {browserMs:elapsed,driverMs};
+  assert(visible&&elapsed<1100,`${skin} ${room} ${width} ${name}: ${elapsed} ms browser, ${driverMs} ms driver, visible=${visible} ${JSON.stringify(frameInfo)}`);
+  return {browserMs:elapsed,driverMs,...frameInfo};
  };
 
 if(process.env.AGENTNET_REPLY_QUOTE==='1'){
@@ -949,6 +952,12 @@ if(process.env.AGENTNET_REPLY_AGENT_TAG==='1'){
     const action=(width===390?page.getByRole('dialog'):menu?page.locator('[data-message-menu]'):row).getByRole(menu?'menuitem':'button',{name:'Reply',exact:true});
     await observe('reply',action,'click',()=>action.click({timeout:3000}),chipSelector,{also:'[data-part=composer] button[aria-label="Cancel reply"]'});
    };
+   // openCase waits for a different message. Give the actual input target
+   // its initial paint, as in the responsiveness fixture, before aiming at it.
+   const answer=page.locator('[data-mid="foreign-answer"] [data-message-bubble]').first();
+   await answer.waitFor({state:'visible'});
+   await settle(page);
+   assert(await answer.isVisible(),'the answer disappeared before the first input');
    const timings={};
    await page.evaluate(()=>{
     const journey=window.replyJourney={last:performance.now(),gaps:[],stages:[],frame:0};
