@@ -9241,6 +9241,12 @@ leaves that action on the unchanged MEL-966 hover bar.
 | Android | Android 16 emulator `an14test`, WebView 133, disposable Comic group fixture. Trusted touch drag highlighted “relay, then”. Dragging the end handle extended it to “relay, then as”. Quote showed the reply with zero sends. Explicit Send captured the bold first word, offset 19, length 14, logical parent in the marker and stored parent in both reply fields. |
 | Android Back | On the same emulator at `16e8ef34`, Back after tapping a message dismissed the selection prompt and kept the chat and draft open. This offline check stopped before dragging or submitting a quote. |
 
+On December 31, a short drag of the end handle produced a second click
+on the message and closed the selection in 5 of 12 Chromium trials. The
+handle now consumes its own touch release. All 12 trials passed at normal
+speed and with 3×, 6× and 10× CPU throttling. The rendered test checks
+for a stray click before tapping Quote and verifying the exact draft text.
+
 On December 30 the four trusted Chromium touch cases took 50–74 ms from
 Quote to the visible reply chip. The handles use WebView caret positions
 and DOM ranges. The gesture uses the existing 200 ms AgentNet hold instead

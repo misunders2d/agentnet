@@ -374,7 +374,14 @@ async function oversizedHandle(page, layer, quote) {
   await adjust(finish, here);
   assert(await quote.isEnabled());
   // A small refinement ends inside the handle's own hit area.
+  // A synthesized click can hit the text while the handle is transparent
+  // to hit testing, closing the selection instead of refining it.
+  await handle.evaluate(el => {
+    window.handleClick = false;
+    el.getRootNode().addEventListener('click', () => { window.handleClick = true; }, { capture: true, once: true });
+  });
   await adjust(here, await glyph(prose, 'here', 'right'));
+  assert.equal(await page.evaluate(() => window.handleClick), false, 'handle release must not produce a click');
   await quote.tap();
   const form = page.locator('[data-part=composer]');
   await form.getByText('Start here', { exact: true }).waitFor({ timeout: 1100 });

@@ -99,7 +99,14 @@ export function InlineQuote({ bubble, begin, cancel, read, conv, y }: {
       if (!r.collapsed) setSelection(r);
     };
     // WebView can coalesce the last movement into the release.
-    const end = (e: TouchEvent) => { move(e); drag.current = null; setMoving(false); };
+    const end = (e: TouchEvent) => {
+      // A short handle drag can synthesize a tap on the message underneath
+      // before the handle resumes hit testing. That tap would cancel selection.
+      if (drag.current?.edge && e.cancelable) e.preventDefault();
+      move(e);
+      drag.current = null;
+      setMoving(false);
+    };
     const stop = new AbortController(), options = { signal: stop.signal, capture: true };
     root.addEventListener("pointerdown", outside, options);
     root.addEventListener("keydown", escape, options);
@@ -107,7 +114,7 @@ export function InlineQuote({ bubble, begin, cancel, read, conv, y }: {
     window.addEventListener("resize", cancel, options);
     for (const target of [el, layer]) {
       target.addEventListener("touchmove", move, { ...options, passive: false });
-      target.addEventListener("touchend", end, options);
+      target.addEventListener("touchend", end, { ...options, passive: false });
       target.addEventListener("touchcancel", cancel, options);
     }
     return () => { stop.abort(); begin.current = null; };
