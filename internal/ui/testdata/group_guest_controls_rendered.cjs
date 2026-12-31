@@ -609,8 +609,8 @@ const server=http.createServer((req,res)=>{if(req.url==='/native-result'&&req.me
 
  // Time real input through a paint opportunity. The next actionable control
  // must be visible before a menu/reveal stage ends.
- const replyStage=(page,room)=>async(name,input,kind,action,selector,{hidden=false,text,also}={})=>{
-  const point=await input.evaluate((target,{kind,selector,hidden,text,also})=>{
+ const replyStage=(page,room)=>async(name,input,kind,action,selector,{hidden=false,text,also,clickAtCenter=false}={})=>{
+  const point=await input.evaluate((target,{kind,selector,hidden,text,also,clickAtCenter})=>{
    const root=target.getRootNode();
    window.replyFeedback=null;
    const events=kind==='hover'?['pointerenter']:kind==='key'?['keydown']:['pointerdown','mousedown'];
@@ -645,16 +645,18 @@ const server=http.createServer((req,res)=>{if(req.url==='/native-result'&&req.me
     requestAnimationFrame(frame);
    }
    for(const type of events)target.addEventListener(type,begin,true);
-   // Use the target we just instrumented. A second locator.hover() lookup
-   // would scroll and wait for stability again between real pointer moves.
-   if(kind==='hover'){
+   // The previous stage already checked the next control across two frames.
+   // Hit-test it here instead of asking Playwright to locate and stabilize
+   // it a second time between pointer inputs.
+   if(kind==='hover'||clickAtCenter){
     const rect=target.getBoundingClientRect(),x=rect.left+rect.width/2,y=rect.top+rect.height/2;
-    if(!target.contains(root.elementFromPoint(x,y)))throw Error('Reply hover target is not under the pointer');
+    if(!target.contains(root.elementFromPoint(x,y)))throw Error('Reply target is not under the pointer');
     return {x,y};
    }
-  },{kind,selector,hidden,text,also});
+  },{kind,selector,hidden,text,also,clickAtCenter});
   const start=performance.now();
-  await action(point);
+  if(clickAtCenter)await page.mouse.click(point.x,point.y);
+  else await action(point);
   const feedback=await page.waitForFunction(()=>window.replyFeedback,null,{timeout:1100});
   const {elapsed,visible}=await feedback.jsonValue();
   const driverMs=Math.round(performance.now()-start);
@@ -925,7 +927,7 @@ if(process.env.AGENTNET_REPLY_AGENT_TAG==='1'){
    const reply=async(id,measure=false)=>{
     const row=page.locator('[data-mid="'+id+'"]');
     const observe=async(name,input,kind,action,selector,options)=>{
-     if(measure)timings[name]=await stage(name,input,kind,action,selector,options);
+     if(measure)timings[name]=await stage(name,input,kind,action,selector,{...options,clickAtCenter:width!==390&&kind==='click'});
      else await action();
     };
     const menu=width!==390&&!await row.locator('[data-part=message-tools]').getByRole('button',{name:'React',exact:true}).count();
