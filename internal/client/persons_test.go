@@ -166,8 +166,11 @@ func TestDeviceLinkJourney(t *testing.T) {
 		t.Fatalf("role %q", role)
 	}
 	// The code is used up.
-	if _, err := JoinAndLink(tctx(t), t.TempDir(), code, "tablet"); err == nil {
-		t.Fatal("a used code joined another device")
+	tabletHome := t.TempDir()
+	seedFixtureStore(t, tabletHome)
+	var he *HubError
+	if _, err := JoinAndLink(tctx(t), tabletHome, code, "tablet"); !errors.As(err, &he) || he.Status != http.StatusForbidden {
+		t.Fatalf("expected the Hub to refuse the used code, got %v", err)
 	}
 	runAgent(t, phone)
 	if _, err := w.bob.SendConv(tctx(t), conv, ConvOutgoing{Body: "to both of you"}); err != nil {
@@ -215,7 +218,11 @@ func TestDeviceLinkRefusals(t *testing.T) {
 	}
 	forged, _ := protocol.DecodeLinkOffer(o.Code)
 	forged.Secret[0] ^= 1
-	forgedDevice, err := JoinAndLink(tctx(t), t.TempDir(), forged.Encode(), "forged")
+	// Use the same empty store as linkPhone. Schema creation under -race
+	// can exhaust the request deadline before the forged offer reaches the Hub.
+	forgedHome := t.TempDir()
+	seedFixtureStore(t, forgedHome)
+	forgedDevice, err := JoinAndLink(tctx(t), forgedHome, forged.Encode(), "forged")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -390,6 +397,7 @@ func TestDaemonHearsRefusal(t *testing.T) {
 		t.Fatal(err)
 	}
 	home := t.TempDir()
+	seedFixtureStore(t, home)
 	tablet, err := JoinAndLink(tctx(t), home, o.Code, "tablet")
 	if err != nil {
 		t.Fatal(err)

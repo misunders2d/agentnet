@@ -607,6 +607,66 @@ const server=http.createServer((req,res)=>{if(req.url==='/native-result'&&req.me
   for(const skin of (process.env.AGENTNET_TEST_SKINS||'comic').split(','))for(const width of (process.env.AGENTNET_GUEST_INLINE==='1'?[1024,1279,390]:[1280,390])){
   const openCase=async (variant,platform,touch)=>{const phone=width===390;const context=await browser.newContext({viewport:{width,height:900},isMobile:phone,hasTouch:phone||!!touch,reducedMotion:process.env.AGENTNET_GUI_INVITE_LABELS==='1'?'no-preference':'reduce'});await context.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());if(platform)await context.addInitScript(p=>Object.defineProperty(navigator,'platform',{get:()=>p}),platform);if(process.env.AGENTNET_EMOJI_LAYOUT==='1')await context.addInitScript(()=>{window.pixelReads=0;const read=CanvasRenderingContext2D.prototype.getImageData;CanvasRenderingContext2D.prototype.getImageData=function(...a){window.pixelReads++;return read.apply(this,a);};});const page=await context.newPage();page.setDefaultTimeout(8000);page.on('pageerror',e=>errors.push(skin+': '+e.stack));if(process.env.AGENTNET_GUI_INVITE_LABELS==='1'||process.env.AGENTNET_GUEST_EVENTS==='1')page.on('console',m=>{if(m.type()==='error')errors.push(skin+': '+m.text());});if(process.env.AGENTNET_GUI_INVITE_LABELS==='1'||process.env.AGENTNET_GUEST_EVENTS==='1'){page.on('response',r=>{if(r.status()>=400)errors.push(skin+': HTTP '+r.status()+' '+r.url());});page.on('requestfailed',r=>errors.push(skin+': '+r.url()+' '+r.failure()?.errorText));}await page.goto(origin+'/?skin='+skin+'&case='+variant);try{await page.waitForFunction(()=>window.ready);}catch(e){console.error(JSON.stringify({skin,width,variant,errors,text:await page.locator('body').innerText()}));throw e;}if(variant.startsWith('v32-direct-')||variant==='completion'||variant==='direct-files'||variant==='device-oks'||variant.startsWith('delivery-')||variant.startsWith('decline-invite-'))return {page,context};await page.evaluate(()=>openGroup());if(variant.startsWith('guest-events-')){await page.getByRole('log',{name:'Messages',exact:true}).waitFor();return {page,context};}try{await page.getByText(variant==='oks'?'Main flow conversation':'Selected warehouse context',{exact:false}).first().waitFor();}catch(e){console.error(JSON.stringify({errors,text:await page.locator('#skin').evaluate(e=>e.shadowRoot.innerText||e.shadowRoot.textContent)}));throw e;}return {page,context};};
 
+ // Time real input through a paint opportunity. The next actionable control
+ // must be visible before a menu/reveal stage ends.
+ const replyStage=(page,room)=>async(name,input,kind,action,selector,{hidden=false,text,also,clickAtCenter=false}={})=>{
+  const point=await input.evaluate((target,{kind,selector,hidden,text,also,clickAtCenter})=>{
+   const root=target.getRootNode();
+   window.replyFeedback=null;
+   const events=kind==='hover'?['pointerenter']:kind==='key'?['keydown']:['pointerdown','mousedown'];
+   function begin(event){
+    if(!event.isTrusted||(kind==='key'&&event.key!=='Enter'))return;
+    // Firefox's touch-enabled context can send a real mouse press and click
+    // without pointerdown. On engines emitting both, the first press wins.
+    for(const type of events)target.removeEventListener(type,begin,true);
+    const now=performance.now(),stamp=event.timeStamp;
+    const start=stamp>0&&stamp<=now?stamp:now;
+    let activated=kind!=='click',previous=false,frames=0,firstFrameMs,firstVisibleMs;
+    if(!activated)root.addEventListener('click',click=>{
+     activated=click.isTrusted&&click.composedPath().includes(target);
+    },{capture:true,once:true});
+    function frame(){
+     const shown=(query,match)=>Array.from(root.querySelectorAll(query)).some(el=>{
+      const rect=el.getBoundingClientRect();
+      return (!match||el.textContent.includes(match))
+       &&el.checkVisibility({opacityProperty:true,visibilityProperty:true,contentVisibilityAuto:true})
+       &&rect.width>0&&rect.height>0&&rect.left<innerWidth&&rect.right>0&&rect.top<innerHeight&&rect.bottom>0;
+     });
+     const ready=activated&&shown(selector,text)!==hidden&&(!also||shown(also));
+     const end=performance.now(),elapsed=end-start;
+     frames++;
+     firstFrameMs??=elapsed;
+     if(ready)firstVisibleMs??=elapsed;
+     if((ready&&previous)||elapsed>=1100){
+      window.replyJourney?.stages.push([start,end]);
+      window.replyFeedback={elapsed,visible:ready&&previous,inputAtMs:start,dispatchMs:now-start,frames,firstFrameMs,firstVisibleMs};
+      return;
+     }
+     previous=ready;
+     requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+   }
+   for(const type of events)target.addEventListener(type,begin,true);
+   // The previous stage already checked the next control across two frames.
+   // Hit-test it here instead of asking Playwright to locate and stabilize
+   // it a second time between pointer inputs.
+   if(kind==='hover'||clickAtCenter){
+    const rect=target.getBoundingClientRect(),x=rect.left+rect.width/2,y=rect.top+rect.height/2;
+    if(!target.contains(root.elementFromPoint(x,y)))throw Error('Reply target is not under the pointer');
+    return {x,y};
+   }
+  },{kind,selector,hidden,text,also,clickAtCenter});
+  const start=performance.now();
+  if(clickAtCenter)await page.mouse.click(point.x,point.y);
+  else await action(point);
+  const feedback=await page.waitForFunction(()=>window.replyFeedback,null,{timeout:1100});
+  const {elapsed,visible,...frameInfo}=await feedback.jsonValue();
+  const driverMs=Math.round(performance.now()-start);
+  assert(visible&&elapsed<1100,`${skin} ${room} ${width} ${name}: ${elapsed} ms browser, ${driverMs} ms driver, visible=${visible} ${JSON.stringify(frameInfo)}`);
+  return {browserMs:elapsed,driverMs,...frameInfo};
+ };
+
 if(process.env.AGENTNET_REPLY_QUOTE==='1'){
  const touch=require('./touch_quote.cjs');
  if(width===390){
@@ -703,13 +763,12 @@ if(process.env.AGENTNET_REPLY_QUOTE==='1'){
     document.getSelection().setBaseAndExtent(a,'drain the '.length,b,2);
    },{src});
    const sheet=await actions();
+   const button=sheet.getByRole(item,{name:quoteLabel,exact:true}),words='relay, then ask @Brinny';
+   await button.waitFor({timeout:1100});
    if(width!==390)assert.equal(await sheet.getByRole(item,{name:'Reply',exact:true}).count(),0);
-   const chip=form.getByText('relay, then ask @Brinny',{exact:true});
-   const start=performance.now();
-   await sheet.getByRole(item,{name:quoteLabel,exact:true}).click();
-   await chip.waitFor({timeout:1100});
-   const feedback=Math.round(performance.now()-start);
-   assert(feedback<1100,'quote local feedback took '+feedback+' ms');
+   // Measure the trusted press, excluding Playwright's pre-click actionability wait.
+   const feedback=await replyStage(page,room)('quote',button,'click',()=>button.click(),'[data-part=composer] p',{text:words});
+   await form.getByText(words,{exact:true}).waitFor({timeout:1100});
    assert.equal(await page.evaluate(()=>fixture.requests.filter(r=>r.path==='/api/dm/send').length),0,'choosing Quote never sends');
    const shot=path.join(evidence,skin+'-reply-quote-'+room+'-'+width+'.png');await page.screenshot({path:shot});shots.push(shot);
    await field.fill('Which relay?');
@@ -866,65 +925,12 @@ if(process.env.AGENTNET_REPLY_AGENT_TAG==='1'){
    const chip=form.getByRole('button',{name:/Don’t ask .*Analyst/});
    const quote=form.getByRole('button',{name:'Cancel reply',exact:true});
    const calls=()=>page.evaluate(()=>fixture.requests.filter(r=>['/api/dm/agent/ask','/api/dm/send','/api/request/followup'].includes(r.path)));
-   // Time real input through a paint opportunity. The next actionable control
-   // must be visible before a menu/reveal stage ends.
-   const stage=async(name,input,kind,action,selector,{hidden=false,text,also}={})=>{
-    const point=await input.evaluate((target,{kind,selector,hidden,text,also})=>{
-     const root=target.getRootNode();
-     window.replyFeedback=null;
-     const events=kind==='hover'?['pointerenter']:kind==='key'?['keydown']:['pointerdown','mousedown'];
-     function begin(event){
-      if(!event.isTrusted||(kind==='key'&&event.key!=='Enter'))return;
-      // Firefox's touch-enabled context can send a real mouse press and click
-      // without pointerdown. On engines emitting both, the first press wins.
-      for(const type of events)target.removeEventListener(type,begin,true);
-      const now=performance.now(),stamp=event.timeStamp;
-      const start=stamp>0&&stamp<=now?stamp:now;
-      let activated=kind!=='click',previous=false;
-      if(!activated)root.addEventListener('click',click=>{
-       activated=click.isTrusted&&click.composedPath().includes(target);
-      },{capture:true,once:true});
-      function frame(){
-       const shown=(query,match)=>Array.from(root.querySelectorAll(query)).some(el=>{
-        const rect=el.getBoundingClientRect();
-        return (!match||el.textContent.includes(match))
-         &&el.checkVisibility({opacityProperty:true,visibilityProperty:true,contentVisibilityAuto:true})
-         &&rect.width>0&&rect.height>0&&rect.left<innerWidth&&rect.right>0&&rect.top<innerHeight&&rect.bottom>0;
-       });
-       const ready=activated&&shown(selector,text)!==hidden&&(!also||shown(also));
-       const end=performance.now(),elapsed=end-start;
-       if((ready&&previous)||elapsed>=1100){
-        window.replyJourney?.stages.push([start,end]);
-        window.replyFeedback={elapsed,visible:ready&&previous};
-        return;
-       }
-       previous=ready;
-       requestAnimationFrame(frame);
-      }
-      requestAnimationFrame(frame);
-     }
-     for(const type of events)target.addEventListener(type,begin,true);
-     // Use the target we just instrumented. A second locator.hover() lookup
-     // would scroll and wait for stability again between real pointer moves.
-     if(kind==='hover'){
-      const rect=target.getBoundingClientRect(),x=rect.left+rect.width/2,y=rect.top+rect.height/2;
-      if(!target.contains(root.elementFromPoint(x,y)))throw Error('Reply hover target is not under the pointer');
-      return {x,y};
-     }
-    },{kind,selector,hidden,text,also});
-    const start=performance.now();
-    await action(point);
-    const feedback=await page.waitForFunction(()=>window.replyFeedback,null,{timeout:1100});
-    const {elapsed,visible}=await feedback.jsonValue();
-    const driverMs=Math.round(performance.now()-start);
-    assert(visible&&elapsed<1100,`${skin} ${room} ${width} ${name}: ${elapsed} ms browser, ${driverMs} ms driver, visible=${visible}`);
-    return {browserMs:elapsed,driverMs};
-   };
+   const stage=replyStage(page,room);
    const chipSelector='[data-part=composer] button[aria-label^="Don’t ask "][aria-label*="Analyst"]';
    const reply=async(id,measure=false)=>{
     const row=page.locator('[data-mid="'+id+'"]');
     const observe=async(name,input,kind,action,selector,options)=>{
-     if(measure)timings[name]=await stage(name,input,kind,action,selector,options);
+     if(measure)timings[name]=await stage(name,input,kind,action,selector,{...options,clickAtCenter:width!==390&&kind==='click'});
      else await action();
     };
     const menu=width!==390&&!await row.locator('[data-part=message-tools]').getByRole('button',{name:'React',exact:true}).count();
@@ -946,6 +952,12 @@ if(process.env.AGENTNET_REPLY_AGENT_TAG==='1'){
     const action=(width===390?page.getByRole('dialog'):menu?page.locator('[data-message-menu]'):row).getByRole(menu?'menuitem':'button',{name:'Reply',exact:true});
     await observe('reply',action,'click',()=>action.click({timeout:3000}),chipSelector,{also:'[data-part=composer] button[aria-label="Cancel reply"]'});
    };
+   // openCase waits for a different message. Give the actual input target
+   // its initial paint, as in the responsiveness fixture, before aiming at it.
+   const answer=page.locator('[data-mid="foreign-answer"] [data-message-bubble]').first();
+   await answer.waitFor({state:'visible'});
+   await settle(page);
+   assert(await answer.isVisible(),'the answer disappeared before the first input');
    const timings={};
    await page.evaluate(()=>{
     const journey=window.replyJourney={last:performance.now(),gaps:[],stages:[],frame:0};

@@ -25,7 +25,7 @@ async function tapWord(page, text, last = false) {
 const selected = page => picker(page).locator('mark').evaluateAll(nodes => nodes.map(n => n.textContent).join(''));
 
 async function hold(page, prose, move = false) {
-  await prose.evaluate(el => {
+  if (!move) await prose.evaluate(el => {
     if (!el.hasAttribute('data-quote-picker')) el.scrollIntoView({ block: 'center' });
   });
   const point = await prose.evaluate(el => {
@@ -71,13 +71,27 @@ async function touchQuotes(page, skin, room) {
   const requests = () => page.evaluate(() => fixture.requests.filter(r => r.path === '/api/dm/send'));
   const cancel = async () => { await button(page, 'Cancel').tap(); await dlg.waitFor({ state: 'hidden' }); };
   const prose = page.locator('[data-mid="' + src + '"] [data-quote-root]');
-  const before = await prose.evaluate(el => { el.scrollIntoView({ block: 'center' }); return el.getBoundingClientRect().top; });
+  // Flush setup scrolling before arming the chat swipe. Nothing may pause
+  // between touchStart and touchMove or the app can interpret a long press.
+  const before = await prose.evaluate(async el => {
+    el.scrollIntoView({ block: 'center', behavior: 'instant' });
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const chat = el.closest('[data-part="timeline"]').parentElement;
+    window.scrollFinished = false;
+    chat.addEventListener('scrollend', () => { window.scrollFinished = true; }, { once: true });
+    return el.getBoundingClientRect().top;
+  });
   await hold(page, prose, true);
+  // Only the next chat hold needs a stationary target. Picker feedback is
+  // measured at the first visible movement, before the fling ends.
+  await page.waitForFunction(() => window.scrollFinished, null, { timeout: 1100 });
   assert.equal(await dlg.count(), 0, 'a scroll opens no sheet');
   assert(await prose.evaluate(el => el.getBoundingClientRect().top) < before, 'the chat scrolled');
   await field.fill('Keep my draft');
   await openPicker(page, src);
-  assert.equal((await picker(page).innerText()).match(/secret word/g).length, 1, 'only public words appear');
+  const visible = await picker(page).innerText();
+  assert(visible.includes('The secret word is plain here.'), 'picker opened the intended message');
+  assert.equal(visible.match(/secret word/g).length, 1, 'only public words appear');
   await tapWord(page, 'Check');
   await tapWord(page, 'after');
   assert(await button(page, 'Quote').isDisabled(), 'never cross a spoiler');
@@ -360,7 +374,14 @@ async function oversizedHandle(page, layer, quote) {
   await adjust(finish, here);
   assert(await quote.isEnabled());
   // A small refinement ends inside the handle's own hit area.
+  // A synthesized click can hit the text while the handle is transparent
+  // to hit testing, closing the selection instead of refining it.
+  await handle.evaluate(el => {
+    window.handleClick = false;
+    el.getRootNode().addEventListener('click', () => { window.handleClick = true; }, { capture: true, once: true });
+  });
   await adjust(here, await glyph(prose, 'here', 'right'));
+  assert.equal(await page.evaluate(() => window.handleClick), false, 'handle release must not produce a click');
   await quote.tap();
   const form = page.locator('[data-part=composer]');
   await form.getByText('Start here', { exact: true }).waitFor({ timeout: 1100 });
