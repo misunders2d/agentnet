@@ -215,7 +215,11 @@ func TestDeviceLinkRefusals(t *testing.T) {
 	}
 	forged, _ := protocol.DecodeLinkOffer(o.Code)
 	forged.Secret[0] ^= 1
-	forgedDevice, err := JoinAndLink(tctx(t), t.TempDir(), forged.Encode(), "forged")
+	// Use the same empty store as linkPhone. Schema creation under -race
+	// can exhaust the request deadline before the forged offer reaches the Hub.
+	forgedHome := t.TempDir()
+	seedFixtureStore(t, forgedHome)
+	forgedDevice, err := JoinAndLink(tctx(t), forgedHome, forged.Encode(), "forged")
 	if err != nil {
 		t.Fatal(err)
 	}

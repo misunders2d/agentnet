@@ -1510,7 +1510,8 @@ try {
   if(query.get('runtimeCrawl')==='1'&&await trustedCheckpoint('runtime-crawl','actions/dm-open/messages-visible'))return {ok:true,...reports};
   if((trustedFile==='Conversation.header.tsx'||query.get('runtimeWide')==='1')&&await trustedCheckpoint('conversation-header','actions/dm-open/header-visible'))return {ok:true,...reports};
   if((trustedFile==='Approvals.card.tsx'||query.get('runtimeWide')==='1')&&await trustedCheckpoint('approval-card','actions/dm-open/pending-approval-card-visible'))return {ok:true,...reports};
-  const item=name=>[...scope().querySelectorAll('button,[role="menuitem"]')].find(b=>shown(b)&&!b.closest('[data-ending-style]')&&label(b)===name);
+  // Only measure layout and ancestor styles for matching menu labels.
+  const item=name=>[...scope().querySelectorAll('button,[role="menuitem"]')].find(b=>label(b)===name&&!b.closest('[data-ending-style]')&&shown(b));
   const settled=()=>until(()=>!scope().querySelector('[data-ending-style]'),'previous popup retired');
   let menus=0;const menu=async()=>{await settled();row().querySelector('[data-message-bubble]').dispatchEvent(new PointerEvent('pointerover',{bubbles:true,pointerType:'mouse'}));await reveal(row());await until(()=>row().querySelector('button[aria-label="More actions"],button[aria-label="Message actions"]'),'message action control');const more=row().querySelector('button[aria-label="More actions"],button[aria-label="Message actions"]');more.focus();await measure('message.menu-open-'+menus++,()=>more.click(),()=>!!item('Details'),'message action menu visible');};
   // The chat's unread mark shows before the server answers (TDLib sets its own
