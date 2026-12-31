@@ -758,9 +758,10 @@ if(process.env.AGENTNET_REPLY_QUOTE==='1'){
     document.getSelection().setBaseAndExtent(a,'drain the '.length,b,2);
    },{src});
    const sheet=await actions();
+   const button=sheet.getByRole(item,{name:quoteLabel,exact:true}),words='relay, then ask @Brinny';
+   await button.waitFor({timeout:1100});
    if(width!==390)assert.equal(await sheet.getByRole(item,{name:'Reply',exact:true}).count(),0);
    // Measure the trusted press, excluding Playwright's pre-click actionability wait.
-   const button=sheet.getByRole(item,{name:quoteLabel,exact:true}),words='relay, then ask @Brinny';
    const feedback=await replyStage(page,room)('quote',button,'click',()=>button.click(),'[data-part=composer] p',{text:words});
    await form.getByText(words,{exact:true}).waitFor({timeout:1100});
    assert.equal(await page.evaluate(()=>fixture.requests.filter(r=>r.path==='/api/dm/send').length),0,'choosing Quote never sends');

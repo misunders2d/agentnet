@@ -25,7 +25,7 @@ async function tapWord(page, text, last = false) {
 const selected = page => picker(page).locator('mark').evaluateAll(nodes => nodes.map(n => n.textContent).join(''));
 
 async function hold(page, prose, move = false) {
-  await prose.evaluate(el => {
+  if (!move) await prose.evaluate(el => {
     if (!el.hasAttribute('data-quote-picker')) el.scrollIntoView({ block: 'center' });
   });
   const point = await prose.evaluate(el => {
@@ -40,19 +40,12 @@ async function hold(page, prose, move = false) {
   const send = (type, p) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: p ? [p] : [] });
   await send('touchStart', point);
   try {
-    // A swipe can keep scrolling after touchEnd. Do not aim the next hold
-    // at a moving message. Listen after touchStart so setup scrolls don't count.
-    if (move) await prose.evaluate(el => {
-      window.scrollFinished = false;
-      el.getRootNode().addEventListener('scrollend', () => { window.scrollFinished = true; }, { capture: true, once: true });
-    });
     if (move) for (let i = 1; i <= 6; i++) await send('touchMove', { ...point, y: point.y - 20 * i });
     if (!move) await page.waitForTimeout(350);
   } finally {
     await send('touchEnd');
     await cdp.detach();
   }
-  if (move) await page.waitForFunction(() => window.scrollFinished, null, { timeout: 1100 });
 }
 
 async function openPicker(page, id) {
@@ -78,8 +71,20 @@ async function touchQuotes(page, skin, room) {
   const requests = () => page.evaluate(() => fixture.requests.filter(r => r.path === '/api/dm/send'));
   const cancel = async () => { await button(page, 'Cancel').tap(); await dlg.waitFor({ state: 'hidden' }); };
   const prose = page.locator('[data-mid="' + src + '"] [data-quote-root]');
-  const before = await prose.evaluate(el => { el.scrollIntoView({ block: 'center' }); return el.getBoundingClientRect().top; });
+  // Flush setup scrolling before arming the chat swipe. Nothing may pause
+  // between touchStart and touchMove or the app can interpret a long press.
+  const before = await prose.evaluate(async el => {
+    el.scrollIntoView({ block: 'center', behavior: 'instant' });
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const chat = el.closest('[data-part="timeline"]').parentElement;
+    window.scrollFinished = false;
+    chat.addEventListener('scrollend', () => { window.scrollFinished = true; }, { once: true });
+    return el.getBoundingClientRect().top;
+  });
   await hold(page, prose, true);
+  // Only the next chat hold needs a stationary target. Picker feedback is
+  // measured at the first visible movement, before the fling ends.
+  await page.waitForFunction(() => window.scrollFinished, null, { timeout: 1100 });
   assert.equal(await dlg.count(), 0, 'a scroll opens no sheet');
   assert(await prose.evaluate(el => el.getBoundingClientRect().top) < before, 'the chat scrolled');
   await field.fill('Keep my draft');
